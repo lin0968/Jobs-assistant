@@ -60,7 +60,7 @@ def img_bars() -> Image.Image:
 CASES = [
     ("shapes-zh", img_shapes, "這張圖裡有哪些形狀？各是什麼顏色？", ["紅", "藍", "綠"]),
     ("shapes-en", img_shapes, "What shapes are in this picture, and what colour is each?", ["red", "blue", "green"]),
-    ("sign-zh", img_sign_zh, "這個牌子寫什麼？幾點開門？", ["9"]),
+    ("sign-zh", img_sign_zh, "這個牌子寫什麼？幾點開門？", ["9", "九"]),
     ("sign-en", img_sign_en, "Which platform is this and when is the next train?", ["3", "14:25"]),
     ("bars-en", img_bars, "Which bar is the tallest?", ["B"]),
     ("bars-zh", img_bars, "哪一根長條最高？是什麼顏色？", ["B", "橘", "橙"]),
