@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  status: $("status"), reset: $("reset"), video: $("video"), photo: $("photo"), viewerEmpty: $("viewerEmpty"),
+  status: $("status"), reset: $("reset"), logout: $("logout"), who: $("who"), video: $("video"), photo: $("photo"), viewerEmpty: $("viewerEmpty"),
   liveBadge: $("liveBadge"), photoBadge: $("photoBadge"), camToggle: $("camToggle"), camFlip: $("camFlip"),
   upload: $("upload"), clearPhoto: $("clearPhoto"), imagePanel: $("imagePanel"), log: $("log"),
   textForm: $("textForm"), textInput: $("textInput"), sendBtn: $("sendBtn"), speakToggle: $("speakToggle"),
@@ -24,13 +24,19 @@ const state = {
   audioCtx: null, playing: [], nextTime: 0, abort: null,
 };
 
+// ---------- session ----------
+// Any 401 means the login session ended (logout elsewhere, idle 30 min, or 12 h): back to the login form.
+function toLogin(reason) { location.replace(reason ? `/login?${reason}=1` : "/login"); }
+function checkAuth(r) { if (r.status === 401) { toLogin("expired"); throw new Error("session ended"); } return r; }
+
 // ---------- status ----------
 function setStatus(text, s) { els.status.textContent = text; els.status.dataset.state = s; }
 
 async function pollHealth() {
   try {
-    const r = await fetch("/api/health", { cache: "no-store" });
+    const r = checkAuth(await fetch("/api/health", { cache: "no-store" }));
     const h = await r.json();
+    if (h.user) els.who.textContent = h.user;
     state.browserImage = h.browser_image;
     document.getElementById("langTaigi").hidden = !h.taigi;
     els.imagePanel.hidden = !h.browser_image;
@@ -271,7 +277,7 @@ async function send({ audio, audioName, text, image }) {
   let botLi = null, replyText = "";
   const buffers = [];
   try {
-    const r = await fetch("/api/turn", { method: "POST", body: fd, signal: ctrl.signal });
+    const r = checkAuth(await fetch("/api/turn", { method: "POST", body: fd, signal: ctrl.signal }));
     if (!r.ok) {
       let msg = `Error ${r.status}`;
       try { msg = (await r.json()).error || msg; } catch { /* not JSON */ }
@@ -306,7 +312,7 @@ async function send({ audio, audioName, text, image }) {
       }
     }
   } catch (e) {
-    if (e.name !== "AbortError") sys("Connection problem. Please try again.", true);
+    if (e.name !== "AbortError" && e.message !== "session ended") sys("Connection problem. Please try again.", true);
   } finally {
     if (botLi) botLi.classList.remove("pending");
     if (state.abort === ctrl) { state.abort = null; state.busy = false; updateButtons(); setStatus("Ready", "ready"); }
@@ -330,8 +336,16 @@ function addMeta(li, t, buffers) {
 
 els.reset.addEventListener("click", async () => {
   stopPlayback(); if (state.abort) state.abort.abort();
-  await fetch("/api/reset", { method: "POST" });
+  try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
   els.log.replaceChildren(); sys("New conversation.");
+});
+
+els.logout.addEventListener("click", async () => {
+  stopPlayback(); if (state.abort) state.abort.abort();
+  stopCamera();
+  if (state.micStream) state.micStream.getTracks().forEach((t) => t.stop());
+  try { await fetch("/api/logout", { method: "POST" }); } catch { /* server unreachable: still leave */ }
+  toLogin("logout");
 });
 
 // ---------- start ----------

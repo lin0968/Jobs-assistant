@@ -28,6 +28,17 @@ import os  # noqa: E402
 
 # Use a scratch instance, not the live service, e.g. VV_TEST_URL=http://127.0.0.1:7871
 URL = os.environ.get("VV_TEST_URL", "http://127.0.0.1:7871").rstrip("/") + "/"
+USER, PASSWORD = os.environ.get("VV_TEST_USER", ""), os.environ.get("VV_TEST_PASSWORD", "")
+
+
+def ui_login(page, password: str | None = None, expect_ok: bool = True) -> None:
+    """Fill the login form (the page at /login) and submit."""
+    page.wait_for_selector("#loginForm")
+    page.fill("#username", USER)
+    page.fill("#password", password or PASSWORD)
+    page.click("#loginBtn")
+    if expect_ok:
+        page.wait_for_url(URL, timeout=15000)
 SHOTS = ROOT / "data" / "phase3_shots"
 CLIPS = ROOT / "data" / "test_clips"
 TMP = Path(tempfile.mkdtemp(prefix="vv-p3-"))
@@ -98,7 +109,8 @@ def run_case(pw, name: str, viewport: dict, mobile: bool, video_img, clip: str, 
     console: list[str] = []
     page.on("console", lambda m: console.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
     page.on("pageerror", lambda e: console.append(f"pageerror: {e}"))
-    page.goto(URL)
+    page.goto(URL)  # -> redirected to /login
+    ui_login(page)
     page.wait_for_function("document.getElementById('status').dataset.state === 'ready'", timeout=30000)
     page.screenshot(path=str(SHOTS / f"{name}_1_loaded.png"))
     report = [f"== {name} ({viewport['width']}x{viewport['height']}{', touch' if mobile else ''})"]
@@ -176,6 +188,7 @@ def csp_check(pw) -> list[str]:
     page.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errs.append(str(e)))
     page.goto(URL)
+    ui_login(page)  # login page and its script under the enforced CSP
     page.wait_for_timeout(1500)
     page.click("#camToggle")
     page.wait_for_timeout(1500)
@@ -200,6 +213,32 @@ def taigi_steps(page, hold, report):
     page.screenshot(path=str(SHOTS / "taigi_1_voice.png"))
 
 
+def auth_steps(page, hold, report):
+    """Logout, wrong password, protected page, expired session (session ended on the server)."""
+    report.append(f"  header shows user: {page.inner_text('#who')!r}, logout button: {page.inner_text('#logout')!r}")
+    page.click("#logout")
+    page.wait_for_url("**/login?logout=1", timeout=10000)
+    report.append(f"  after 登出: url={page.url.replace(URL, '/')} notice={page.inner_text('#notice')!r}")
+    page.screenshot(path=str(SHOTS / "auth_1_logged_out.png"))
+    page.goto(URL)
+    report.append(f"  / without session -> {page.url.replace(URL, '/')}")
+    ui_login(page, password="wrong-password-0", expect_ok=False)
+    page.wait_for_selector("#error:not([hidden])", timeout=10000)
+    report.append(f"  wrong password -> error={page.inner_text('#error')!r}, still at {page.url.replace(URL, '/')}")
+    page.screenshot(path=str(SHOTS / "auth_2_wrong_password.png"))
+    ui_login(page)
+    page.wait_for_function("document.getElementById('status').dataset.state === 'ready'", timeout=30000)
+    report.append("  correct password -> page ready")
+    # Session ends on the server (as after the idle/absolute timeout): the next action returns to /login.
+    page.request.post(URL + "api/logout")
+    page.click("#reset")
+    page.wait_for_url("**/login?expired=1", timeout=10000)
+    report.append(f"  expired session + action -> {page.url.replace(URL, '/')} notice={page.inner_text('#notice')!r}")
+    cookies = [c for c in page.context.cookies() if c["name"] == "vv_session"]
+    report.append(f"  cookie flags at login: httpOnly/secure/sameSite checked in tests/test_auth.py; "
+                  f"after logout cookie present={bool(cookies)}")
+
+
 def main() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     out: list[str] = []
@@ -211,6 +250,8 @@ def main() -> None:
                         phone_steps)
         out += run_case(pw, "taigi", {"width": 390, "height": 844}, True, img_shapes(), "q5_text_zh",
                         taigi_steps)
+        out += run_case(pw, "auth", {"width": 390, "height": 844}, True, img_shapes(), "q1_shapes_zh",
+                        auth_steps)
     print("\n".join(out))
     print(f"\nscreenshots: {SHOTS}")
 

@@ -1,84 +1,133 @@
 #!/usr/bin/env bash
-# Test scripts/add_web_user.sh on a COPY of the Caddyfile in a temp folder (no sudo, real file untouched).
+# Tests (no sudo, temp files only; the real users file and Caddyfile are never written):
+#  - scripts/add_web_user.sh on a temp users file (add, update, list, check, remove, input errors, mode 0600)
+#  - scripts/migrate_caddy_users.py on a copy of the live Caddyfile and on a fixture with a known password
+#  - scripts/caddy_remove_basic_auth.sh on a copy of the live Caddyfile (removal, other sites unchanged,
+#    validation/reload failure restore, refusal when the in-app login is not active)
 # Run: bash tests/test_add_web_user.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
-S=scripts/add_web_user.sh
-T="$(mktemp -d)"; trap 'kill $CPID 2>/dev/null; rm -rf "$T"' EXIT; CPID=""
-export CADDYFILE="$T/Caddyfile" CADDY_RELOAD_CMD=true XDG_DATA_HOME="$T/xdg" XDG_CONFIG_HOME="$T/xdg"
+T="$(mktemp -d)"; STUBS=()
+# Set FIRST, so nothing below can ever touch the real data/users.json.
+export VV_USERS_FILE="$T/users.json" XDG_DATA_HOME="$T/xdg" XDG_CONFIG_HOME="$T/xdg"
+REAL_USERS="$PWD/data/users.json"
+real_before="$(sha256sum "$REAL_USERS" 2>/dev/null || echo absent)"
+trap 'for p in "${STUBS[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
+A=scripts/add_web_user.sh
 pass=0; fail=0
 ok()   { echo "  ok   $1"; pass=$((pass+1)); }
 bad()  { echo "  FAIL $1"; fail=$((fail+1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-run()  { printf '%b' "$1" | bash "$S" "${@:2}" 2>&1; }   # stdin answers: username, password, password
+run()  { printf '%b' "$1" | bash "$A" "${@:2}" 2>&1; }
+mode() { stat -c %a "$1"; }
 
-# Fixture: a copy of the live Caddyfile. If it has no vision block yet, append one with a test user.
-cp /etc/caddy/Caddyfile "$CADDYFILE"
-H0="$(printf '%s' 'initial-pass-123' | caddy hash-password)"
-if ! grep -q '^vision\.104-155-230-247\.sslip\.io' "$CADDYFILE"; then
-  sed "s|REPLACE_WITH_CADDY_HASH|$H0|" deploy/Caddyfile.vision.snippet >> "$CADDYFILE"
-fi
-cp "$CADDYFILE" "$T/start"
-# One-user fixture (other sites + vision block with a single user) for the "last user" case.
-{ grep -v '^vision' /dev/null; sed "s|REPLACE_WITH_CADDY_HASH|$H0|" deploy/Caddyfile.vision.snippet; } > "$T/one_user"
-outside_vision() { awk '/^vision\.104-155-230-247\.sslip\.io/{v=1} !v{print} v&&/^}/{v=0}' "$1"; }
-U0="$(bash $S --list | tr "\n" " ")"
-
-echo "== list / add / update"
-check "list shows existing users (${U0% })" '[[ -n "$U0" && "$U0" != *alice* ]]'
+echo "== add_web_user.sh (users file)"
 out="$(run 'alice\nalice-password-1\nalice-password-1\n')"
-check "add prints only 'user alice added'" '[[ "$out" == *"user alice added" && "$out" != *"\$2a\$"* ]]'
-check "list shows the new user after the existing ones" '[[ "$(bash $S --list | tr "\n" " ")" == "${U0}alice " ]]'
-check "other sites unchanged (byte for byte)" 'diff -q <(outside_vision "$T/start") <(outside_vision "$CADDYFILE") >/dev/null'
-added="$(diff "$T/start" "$CADDYFILE" | grep '^[<>]')"
-check "diff is exactly one added line: <tab><tab>alice <bcrypt hash>" '[[ "$(wc -l <<<"$added")" == 1 ]] && grep -qP "^> \t\talice \\\$2a\\\$14\\\$[./A-Za-z0-9]{53}\$" <<<"$added"'
-check "a timestamped backup exists" 'ls "$CADDYFILE".bak-* >/dev/null 2>&1'
-check "result still validates" 'caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1'
-h1="$(grep -P "^\t\talice " "$CADDYFILE" | awk "{print \$2}")"
-out="$(run 'alice\nnew-password-22\nnew-password-22\n')"
-h2="$(grep -P "^\t\talice " "$CADDYFILE" | awk "{print \$2}")"
-check "update prints 'user alice updated'" '[[ "$out" == *"user alice updated" ]]'
-check "update replaced the hash, still one alice line" '[[ -n "$h1" && "$h1" != "$h2" && "$(grep -cP "^\s*alice\s" "$CADDYFILE")" == 1 ]]'
+check "add -> 'user alice added'" '[[ "$out" == *"user alice added" ]]'
+check "users file created with mode 600" '[[ "$(mode "$VV_USERS_FILE")" == 600 ]]'
+check "no hash or password printed" '[[ "$out" != *"\$2"* && "$out" != *alice-password-1* ]]'
+run 'bob\nbob-password-22\nbob-password-22\n' >/dev/null
+check "list -> alice bob" '[[ "$(bash $A --list | tr "\n" " ")" == "alice bob " ]]'
+h1="$(grep -o '"hash": "[^"]*"' "$VV_USERS_FILE" | head -1)"
+out="$(run 'alice\nnew-password-33\nnew-password-33\n')"
+h2="$(grep -o '"hash": "[^"]*"' "$VV_USERS_FILE" | head -1)"
+check "update -> 'user alice updated', hash changed" '[[ "$out" == *"user alice updated" && "$h1" != "$h2" ]]'
+check "a timestamped backup exists (mode 600)" 'b=$(ls "$VV_USERS_FILE".bak-* | head -1); [[ -n "$b" && "$(mode "$b")" == 600 ]]'
+out="$(run 'new-password-33\n' --check alice)";  check "--check right password -> password OK" '[[ "$out" == *"password OK" ]]'
+out="$(run 'alice-password-1\n' --check alice)"; check "--check old password -> wrong password" '[[ "$out" == *"wrong password" ]]'
+out="$(run 'x\n' --check nobody)";               check "--check unknown user -> error" '[[ "$out" == *"does not exist"* ]]'
+cp "$VV_USERS_FILE" "$T/before"
+out="$(run 'carol\npassword-one-1\npassword-two-2\n')"; check "mismatched passwords rejected" '[[ "$out" == *"do not match"* ]]'
+out="$(run 'carol\nshort\nshort\n')";                  check "short password rejected" '[[ "$out" == *"at least 10"* ]]'
+out="$(run 'carol x\nxxxxxxxxxxxx\nxxxxxxxxxxxx\n')";  check "bad username rejected" '[[ "$out" == *"letters or digits"* ]]'
+out="$(run 'c\$(id)\nxxxxxxxxxxxx\nxxxxxxxxxxxx\n')";  check "shell characters rejected" '[[ "$out" == *"letters or digits"* ]]'
+long="$(printf 'é%.0s' $(seq 1 40))"
+out="$(run "carol\n$long\n$long\n")";                  check "password over 72 bytes rejected" '[[ "$out" == *"72 bytes"* ]]'
+check "users file unchanged after input errors" 'cmp -s "$T/before" "$VV_USERS_FILE"'
+out="$(bash $A --remove bob 2>&1)";    check "remove -> 'user bob removed'" '[[ "$out" == "user bob removed" ]]'
+out="$(bash $A --remove bob 2>&1)";    check "remove unknown -> error" '[[ "$out" == *"does not exist"* ]]'
+out="$(bash $A --remove alice 2>&1)";  check "remove last user -> error" '[[ "$out" == *"last user"* ]]'
+check "app login code accepts the stored hash" '.venv/bin/python -c "
+import sys; sys.path.insert(0, \".\"); from vv.auth import UserStore
+s = UserStore(\"$VV_USERS_FILE\"); sys.exit(0 if s.verify(\"alice\", \"new-password-33\") and not s.verify(\"alice\", \"x\") else 1)"'
 
-echo "== input errors (file must not change)"
-cp "$CADDYFILE" "$T/before"
-out="$(run 'bob\npassword-one-1\npassword-two-2\n')"; check "mismatched passwords rejected" '[[ "$out" == *"do not match"* ]]'
-out="$(run 'bob\nshort\nshort\n')";                    check "short password rejected" '[[ "$out" == *"at least 10"* ]]'
-out="$(run 'bob smith\nxxxxxxxxxxxx\nxxxxxxxxxxxx\n')"; check "bad username rejected" '[[ "$out" == *"letters or digits"* ]]'
-out="$(run 'b\$(id)\nxxxxxxxxxxxx\nxxxxxxxxxxxx\n')";  check "shell characters in username rejected" '[[ "$out" == *"letters or digits"* ]]'
-check "file unchanged after input errors" 'cmp -s "$T/before" "$CADDYFILE"'
+echo "== migrate_caddy_users.py"
+cp /etc/caddy/Caddyfile "$T/live.caddy"
+export VV_USERS_FILE="$T/migrated.json"
+out="$(.venv/bin/python scripts/migrate_caddy_users.py --caddyfile "$T/live.caddy" 2>&1)"
+check "prints usernames only (no hash)" '[[ "$out" == migrated:* && "$out" != *"\$2"* ]]'
+live_users="$(awk '/^vision\.104-155-230-247\.sslip\.io/{v=1} v&&/basic_auth/{a=1;next} a&&/^[ \t]*}/{a=0;v=0} a{print $1}' "$T/live.caddy" | sort | tr "\n" " ")"
+check "migrated users == users in the Caddyfile vision block (${live_users% })" '[[ -n "$live_users" && "$(bash $A --list | sort | tr "\n" " ")" == "$live_users" ]]'
+check "migrated hashes identical to the Caddyfile hashes" '.venv/bin/python - "$T/live.caddy" "$VV_USERS_FILE" <<"PY"
+import json, re, sys
+text = open(sys.argv[1]).read()
+block = text[text.index("vision.104-155-230-247.sslip.io"):]
+caddy = dict(re.findall(r"^\s*([A-Za-z0-9]+)\s+(\$2[aby]\$\d\d\$[./A-Za-z0-9]{53})\s*$", block, re.M))
+users = json.load(open(sys.argv[2]))["users"]
+sys.exit(0 if users and set(users) == set(caddy) and all(caddy[n] == r["hash"] for n, r in users.items()) else 1)
+PY'
+check "migrated hashes are valid bcrypt the app can load" '.venv/bin/python -c "
+import sys; sys.path.insert(0, \".\"); from vv.auth import UserStore
+s = UserStore(\"$VV_USERS_FILE\"); n = s.names(); sys.exit(0 if n and all(not s.verify(u, \"definitely-wrong-pw\") for u in n) else 1)"'
+check "migrated file mode 600" '[[ "$(mode "$VV_USERS_FILE")" == 600 ]]'
+out="$(.venv/bin/python scripts/migrate_caddy_users.py --caddyfile "$T/live.caddy" 2>&1)"
+check "second run changes nothing ('migrated: -')" '[[ "$out" == "migrated: -;"* ]]'
+hk="$(printf '%s' 'known-pass-1234' | caddy hash-password)"
+printf 'other.example {\n\trespond "x"\n}\nvision.104-155-230-247.sslip.io {\n\tbasic_auth {\n\t\tkim %s\n\t}\n\treverse_proxy 127.0.0.1:7870\n}\n' "$hk" > "$T/fixture.caddy"
+export VV_USERS_FILE="$T/fixture.json"
+.venv/bin/python scripts/migrate_caddy_users.py --caddyfile "$T/fixture.caddy" >/dev/null 2>&1
+out="$(run 'known-pass-1234\n' --check kim)"; check "migrated Caddy hash: --check right password -> OK" '[[ "$out" == *"password OK" ]]'
+out="$(run 'other-pass-9999\n' --check kim)"; check "migrated Caddy hash: --check wrong password -> wrong" '[[ "$out" == *"wrong password" ]]'
 
-echo "== validation / reload failures restore the backup"
+echo "== caddy_remove_basic_auth.sh"
+R=scripts/caddy_remove_basic_auth.sh
+stub() {  # $1 port, $2 status, $3 location
+  .venv/bin/python -c "
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response($2); self.send_header('Location', '$3'); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(('127.0.0.1', $1), H).serve_forever()" & STUBS+=($!)
+  for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$1/" && return; sleep 0.1; done
+}
+stub 18091 303 /login; stub 18092 200 /
+export CADDYFILE="$T/c1" CADDY_RELOAD_CMD=true
+cp "$T/live.caddy" "$CADDYFILE"; cp "$CADDYFILE" "$T/c1.orig"
+out="$(APP_URL=http://127.0.0.1:18092 bash $R 2>&1)"
+check "refuses when the in-app login is not active" '[[ "$out" == *"not active"* ]] && cmp -s "$T/c1.orig" "$CADDYFILE"'
+out="$(APP_URL=http://127.0.0.1:18099 bash $R 2>&1)"
+check "refuses when the app is not reachable" '[[ "$out" == *"not active"* ]] && cmp -s "$T/c1.orig" "$CADDYFILE"'
 cat > "$T/caddy-stub" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1" == "validate" ]] && exit 1
 exec caddy "$@"
 EOF
 chmod +x "$T/caddy-stub"
-out="$(printf 'carol\ncarol-password-1\ncarol-password-1\n' | CADDY_BIN="$T/caddy-stub" bash "$S" 2>&1)"
-check "invalid config -> error, backup restored" '[[ "$out" == *"did not validate"* ]] && cmp -s "$T/before" "$CADDYFILE"'
-out="$(printf 'carol\ncarol-password-1\ncarol-password-1\n' | CADDY_RELOAD_CMD=false bash "$S" 2>&1)"
-check "reload failure -> error, backup restored" '[[ "$out" == *"reload failed"* ]] && cmp -s "$T/before" "$CADDYFILE"'
+out="$(APP_URL=http://127.0.0.1:18091 CADDY_BIN="$T/caddy-stub" bash $R 2>&1)"
+check "invalid result -> backup restored" '[[ "$out" == *"did not validate"* ]] && cmp -s "$T/c1.orig" "$CADDYFILE"'
+out="$(APP_URL=http://127.0.0.1:18091 CADDY_RELOAD_CMD=false bash $R 2>&1)"
+check "reload failure -> backup restored" '[[ "$out" == *"reload failed"* ]] && cmp -s "$T/c1.orig" "$CADDYFILE"'
+rm -f "$CADDYFILE".bak-*
+out="$(APP_URL=http://127.0.0.1:18091 bash $R 2>&1)"
+check "removal -> 'basic_auth removed'" '[[ "$out" == "basic_auth removed from vision."* ]]'
+outside() { awk '/^vision\.104-155-230-247\.sslip\.io/{v=1} !v{print} v&&/^}/{v=0}' "$1"; }
+vision()  { awk '/^vision\.104-155-230-247\.sslip\.io/{v=1} v{print} v&&/^}/{v=0}' "$1"; }
+check "other sites unchanged byte for byte" 'diff -q <(outside "$T/c1.orig") <(outside "$CADDYFILE") >/dev/null'
+check "vision block has no basic_auth and no hashes left" '! vision "$CADDYFILE" | grep -qE "basic_auth|\\\$2[aby]\\\$"'
+check "vision block keeps proxy, flush, headers, request_body" 'v=$(vision "$CADDYFILE"); [[ "$v" == *"reverse_proxy 127.0.0.1:7870"* && "$v" == *"flush_interval -1"* && "$v" == *Strict-Transport-Security* && "$v" == *max_size* ]]'
+removed="$(diff "$T/c1.orig" "$CADDYFILE" | grep '^<' | sed -E 's/\$2[aby]\$[^ ]+/<hash>/')"
+check "only lines were removed, all from basic_auth (basic_auth {, user lines, })" '[[ -z "$(diff "$T/c1.orig" "$CADDYFILE" | grep "^>")" ]] && ! grep -vqE "^< \s*(basic_auth \{|[A-Za-z0-9]+ <hash>|\})\s*$" <<<"$removed"'
+check "result validates" 'caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1'
+check "timestamped backup equals the original" 'cmp -s "$T/c1.orig" "$(ls "$CADDYFILE".bak-* | head -1)"'
+out="$(APP_URL=http://127.0.0.1:18091 bash $R 2>&1)"
+check "second run -> already removed, nothing changed" '[[ "$out" == *"already removed"* ]]'
+out="$(env -u CADDYFILE APP_URL=http://127.0.0.1:18091 bash $R 2>&1)"
+check "real file requires sudo" '[[ "$out" == *"run with sudo"* ]]'
+check "snippet in deploy/ has no basic_auth directive" '! grep -qE "^[[:space:]]*basic_auth" deploy/Caddyfile.vision.snippet'
 
-echo "== remove"
-out="$(bash $S --remove nobody 2>&1)";  check "removing unknown user -> error" '[[ "$out" == *"does not exist"* ]]'
-out="$(bash $S --remove alice 2>&1)";   check "remove prints 'user alice removed'" '[[ "$out" == "user alice removed" ]]'
-check "after remove the original users are left" '[[ "$(bash $S --list | tr "\n" " ")" == "$U0" ]]'
-check "after remove the file equals the starting file" 'cmp -s "$T/start" "$CADDYFILE"'
-out="$(CADDYFILE="$T/one_user" bash $S --remove vision 2>&1)"
-check "removing the last user -> error, file unchanged" '[[ "$out" == *"last user"* ]] && [[ "$(CADDYFILE="$T/one_user" bash $S --list)" == vision ]]'
-
-echo "== without sudo on the real file"
-out="$(env -u CADDYFILE bash $S --remove x 2>&1)"; check "real file requires sudo" '[[ "$out" == *"run with sudo"* ]]'
-
-echo "== the stored hash really accepts the password (throwaway Caddy on 127.0.0.1:18089)"
-run 'dave\ndave-password-9\ndave-password-9\n' >/dev/null
-hd="$(grep -P "^\t\tdave " "$CADDYFILE" | awk "{print \$2}")"
-printf '{\n\tadmin off\n\tauto_https off\n}\nhttp://127.0.0.1:18089 {\n\tbasic_auth {\n\t\tdave %s\n\t}\n\trespond "ok"\n}\n' "$hd" > "$T/login.caddy"
-caddy run --config "$T/login.caddy" --adapter caddyfile >/dev/null 2>&1 & CPID=$!
-for _ in $(seq 1 50); do curl -s -o /dev/null 127.0.0.1:18089 && break; sleep 0.1; done
-check "right password -> 200" '[[ "$(curl -s -o /dev/null -w "%{http_code}" -u "dave:dave-password-9" http://127.0.0.1:18089/)" == 200 ]]'
-check "wrong password -> 401" '[[ "$(curl -s -o /dev/null -w "%{http_code}" -u "dave:wrong-password" http://127.0.0.1:18089/)" == 401 ]]'
+echo "== real files untouched"
+check "data/users.json not created or changed by the tests" '[[ "$(sha256sum "$REAL_USERS" 2>/dev/null || echo absent)" == "$real_before" ]]'
 
 echo; echo "passed $pass, failed $fail"
 [[ $fail -eq 0 ]]

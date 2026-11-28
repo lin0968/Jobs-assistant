@@ -1,12 +1,8 @@
 
-# vision-voice: HTTPS + basic auth in front of the app on 127.0.0.1:7870.
-# Appended to /etc/caddy/Caddyfile by the user (see deploy/DEPLOY.md); the existing site blocks stay unchanged.
-# REPLACE_WITH_CADDY_HASH is replaced at install time with the output of `caddy hash-password`
-# (never commit the real hash).
+# vision-voice: HTTPS in front of the app on 127.0.0.1:7870. The login is done by the app itself
+# (login form, session cookie, 登出), so there is no basic_auth here any more.
+# Appended to /etc/caddy/Caddyfile by the user (see deploy/DEPLOY.md); the other site blocks stay unchanged.
 vision.104-155-230-247.sslip.io {
-	basic_auth {
-		vision REPLACE_WITH_CADDY_HASH
-	}
 	# Voice clip + photo per request; the app enforces its own smaller limits.
 	request_body {
 		max_size 20MB

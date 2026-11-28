@@ -1,0 +1,176 @@
+"""GPU-free tests of the in-app login (vv/auth.py + vv/server.py) with a fake Assistant and a fake clock.
+Run: .venv/bin/python -m pytest -q tests/test_auth.py
+"""
+from __future__ import annotations
+
+import subprocess
+import time
+
+import bcrypt
+import pytest
+
+import vv.auth as auth
+from conftest import PASSWORDS, login, wav_bytes, write_users
+
+PROTECTED_GET = ["/api/health", "/static/app.js"]
+PROTECTED_POST = ["/api/turn", "/api/reset"]
+
+
+def test_login_page_and_redirect(app_client):
+    c = app_client
+    r = c.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    r = c.get("/login")
+    assert r.status_code == 200 and "loginForm" in r.text
+    assert c.get("/static/style.css").status_code == 200 and c.get("/static/login.js").status_code == 200
+    assert c.get("/static/index.html").status_code == 404  # only whitelisted static files
+
+
+def test_protected_endpoints_without_session(app_client):
+    c = app_client
+    for path in PROTECTED_GET:
+        assert c.get(path).status_code == 401, path
+    for path in PROTECTED_POST:
+        assert c.post(path, data={"text": "hi"}).status_code == 401, path
+    r = c.post("/api/turn", files={"audio": ("a.wav", wav_bytes(), "audio/wav")})
+    assert r.status_code == 401  # voice/audio path too
+    c.cookies.set("vv_session", "forged-token-value", domain="testserver")
+    assert c.get("/api/health").status_code == 401
+    assert c.get("/", follow_redirects=False).status_code == 303
+
+
+def test_login_ok_cookie_flags_and_logout(app_client):
+    c = app_client
+    r = login(c)
+    assert r.status_code == 200 and r.json() == {"ok": True, "user": "alice"}
+    sc = r.headers["set-cookie"].lower()
+    assert "vv_session=" in sc and "httponly" in sc and "secure" in sc and "samesite=strict" in sc and "path=/" in sc
+    token = c.cookies.get("vv_session")
+    assert len(token) >= 40
+    assert c.get("/api/health").json()["user"] == "alice"
+    assert c.get("/", follow_redirects=False).status_code == 200
+    assert c.get("/login", follow_redirects=False).status_code == 303  # already logged in
+    r = c.post("/api/logout")
+    assert r.status_code == 200 and "max-age=0" in r.headers["set-cookie"].lower()
+    c.cookies.set("vv_session", token, domain="testserver")  # replaying the old token must fail
+    assert c.get("/api/health").status_code == 401
+
+
+def test_wrong_password_and_unknown_user(app_client):
+    c = app_client
+    for user, pw in (("alice", "wrong-password"), ("nobody", "whatever-123"), ("bad name!", "x"), ("", "")):
+        r = c.post("/api/login", json={"username": user, "password": pw})
+        assert r.status_code == 401 and "Wrong username or password" in r.json()["error"]
+        assert "vv_session" not in r.headers.get("set-cookie", "")
+    assert c.post("/api/login", content=b"not json", headers={"content-type": "application/json"}).status_code == 400
+    assert c.get("/api/health").status_code == 401
+
+
+def test_unknown_user_takes_as_long_as_wrong_password(users_file):
+    # Use real-cost hashes (12) so the timing comparison is meaningful.
+    write_users(users_file, {"alice": bcrypt.hashpw(b"alice-password-1", bcrypt.gensalt(12)).decode()})
+    store = auth.UserStore(users_file)
+    store.names()
+
+    def timed(user):
+        t = time.perf_counter()
+        assert not store.verify(user, "wrong-password")
+        return time.perf_counter() - t
+
+    known = min(timed("alice") for _ in range(3))
+    unknown = min(timed("nobody") for _ in range(3))
+    assert 0.5 < unknown / known < 2.0, (known, unknown)
+
+
+def test_rate_limit(app_client, clock):
+    c = app_client
+    for _ in range(5):
+        assert c.post("/api/login", json={"username": "alice", "password": "wrong-pass"}).status_code == 401
+    r = c.post("/api/login", json={"username": "alice", "password": PASSWORDS["alice"]})
+    assert r.status_code == 429 and "Too many attempts" in r.json()["error"]  # even the right password
+    # another username from the same IP is limited too (per-IP key)
+    assert c.post("/api/login", json={"username": "bob", "password": PASSWORDS["bob"]}).status_code == 429
+    clock[0] += 15 * 60 + 1
+    assert login(c).status_code == 200
+
+
+def test_rate_limit_per_username_across_ips(users_file, clock):
+    lim = auth.RateLimiter(5, 900)
+    for i in range(5):
+        lim.fail(f"ip:10.0.0.{i}", "user:alice")
+    assert lim.blocked("ip:10.0.0.99", "user:alice") > 0
+    assert lim.blocked("ip:10.0.0.99", "user:bob") == 0
+
+
+def test_idle_timeout(app_client, clock):
+    c = app_client
+    assert login(c).status_code == 200
+    clock[0] += 29 * 60
+    assert c.get("/api/health").status_code == 200  # activity refreshes the idle timer
+    clock[0] += 29 * 60
+    assert c.get("/api/health").status_code == 200
+    clock[0] += 30 * 60 + 1
+    assert c.get("/api/health").status_code == 401
+    assert c.get("/", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_absolute_timeout(app_client, clock):
+    c = app_client
+    assert login(c).status_code == 200
+    for _ in range(12 * 3):  # active every 20 minutes up to exactly 12 hours: still valid
+        clock[0] += 20 * 60
+        assert c.get("/api/health").status_code == 200
+    clock[0] += 60  # 12 h + 1 min, although the session was used a minute ago
+    assert c.get("/api/health").status_code == 401
+
+
+def test_cross_site_post_refused(app_client):
+    c = app_client
+    login(c)
+    r = c.post("/api/reset", headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    assert c.post("/api/reset", headers={"origin": "https://testserver"}).status_code == 200
+    assert c.post("/api/login", json={"username": "alice", "password": PASSWORDS["alice"]},
+                  headers={"origin": "https://evil.example"}).status_code == 403
+
+
+def test_users_file_reload_and_removed_user_logged_out(app_client, users_file):
+    c = app_client
+    assert login(c, "bob").status_code == 200
+    # add carol, remove bob: no restart needed
+    write_users(users_file, {"alice": bcrypt.hashpw(b"alice-password-1", bcrypt.gensalt(4)).decode(),
+                             "carol": bcrypt.hashpw(b"carol-password-3", bcrypt.gensalt(4)).decode()})
+    assert c.get("/api/health").status_code == 401  # bob's open session ended
+    assert login(c, "bob").status_code == 401
+    assert c.post("/api/login", json={"username": "carol", "password": "carol-password-3"}).status_code == 200
+
+
+def test_history_ends_with_logout(app_client):
+    c = app_client
+    login(c)
+    c.post("/api/turn", data={"text": "hello", "speak": "0"})
+    c.post("/api/turn", data={"text": "again", "speak": "0"})
+    assert c.fake.calls[-1]["history"] == 2
+    c.post("/api/logout")
+    login(c)
+    c.post("/api/turn", data={"text": "new", "speak": "0"})
+    assert c.fake.calls[-1]["history"] == 0
+
+
+def test_caddy_format_hash_works(users_file):
+    """Hashes made by `caddy hash-password` (what the Caddyfile holds) verify in the app."""
+    h = subprocess.run(["caddy", "hash-password"], input=b"caddy-made-pass-1", capture_output=True,
+                       check=True).stdout.decode().strip()
+    assert h.startswith("$2a$14$")
+    write_users(users_file, {"jobs": h})
+    store = auth.UserStore(users_file)
+    assert store.verify("jobs", "caddy-made-pass-1")
+    assert not store.verify("jobs", "caddy-made-pass-2")
+
+
+@pytest.mark.parametrize("bad", ['{"users": {"x y": {"hash": "$2a$04$abc"}}}', "not json", ""])
+def test_bad_users_file_is_safe(users_file, bad):
+    users_file.write_text(bad)
+    store = auth.UserStore(users_file)
+    assert store.names() == []
+    assert not store.verify("x", "anything-at-all")

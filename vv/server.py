@@ -1,9 +1,12 @@
-"""FastAPI web app: the page, and one streaming endpoint per turn.
+"""FastAPI web app: login, the page, and one streaming endpoint per turn.
 
-Listens on 127.0.0.1 only; Caddy adds HTTPS and the login (basic_auth) in front.
+Listens on 127.0.0.1 only; Caddy adds HTTPS in front. The login is done here (vv/auth.py): a login form,
+an HttpOnly/Secure/SameSite=Strict session cookie, sessions kept in memory with idle and absolute timeouts,
+a 登出 (logout) button, and a rate limit on failed logins. Everything except the login page needs a session.
+
 Privacy: no image, audio or transcript is written to disk. Conversation history is text only, kept in memory
-per browser session (cookie), capped, and dropped after inactivity or on "New chat". Logs contain timings and
-sizes only, never content.
+inside the login session, capped, and dropped on logout, timeout or "New chat". Logs contain timings and
+sizes only, never content, passwords or tokens.
 
 Run:  .venv/bin/python -m vv.server
 """
@@ -13,16 +16,15 @@ import asyncio
 import base64
 import json
 import logging
-import secrets
 import time
-from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
+from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
 from .config import CONFIG
 from .images import ImageError, make_image_source
 from .llm import Turn
@@ -35,34 +37,10 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_AUDIO_SECONDS = 60
 MAX_TEXT_CHARS = 1000
-MAX_SESSIONS = 100
-SESSION_IDLE_S = 2 * 3600
-COOKIE = "vv_sid"
-
-
-class Sessions:
-    """In-memory, text-only conversation history per browser session."""
-
-    def __init__(self):
-        self._d: OrderedDict[str, tuple[float, list[Turn]]] = OrderedDict()
-
-    def get(self, sid: str) -> list[Turn]:
-        now = time.time()
-        for k in [k for k, (t, _) in self._d.items() if now - t > SESSION_IDLE_S]:
-            del self._d[k]
-        _, hist = self._d.pop(sid, (now, []))
-        self._d[sid] = (now, hist)
-        while len(self._d) > MAX_SESSIONS:
-            self._d.popitem(last=False)
-        return hist
-
-    def append(self, sid: str, user: str, assistant: str) -> None:
-        hist = self.get(sid)
-        hist += [Turn("user", user), Turn("assistant", assistant)]
-        del hist[: max(0, len(hist) - 2 * CONFIG.history_turns)]
-
-    def reset(self, sid: str) -> None:
-        self._d.pop(sid, None)
+COOKIE = "vv_session"
+# Static files: the login page may load only these without a session.
+PUBLIC_STATIC = {"style.css", "login.js"}
+PRIVATE_STATIC = {"app.js"}
 
 
 class State:
@@ -70,7 +48,10 @@ class State:
     ready = False
     error = ""
     image_source = make_image_source(CONFIG)
-    sessions = Sessions()
+    users = UserStore(CONFIG.users_file)
+    sessions = SessionStore(CONFIG.session_idle_s, CONFIG.session_max_s)
+    limiter = RateLimiter(CONFIG.login_fail_limit, CONFIG.login_fail_window_s)
+    cookie_secure = True  # always Secure (browsers accept Secure cookies on http://127.0.0.1 for local tests)
 
 
 S = State()
@@ -79,11 +60,15 @@ S = State()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     t0 = time.perf_counter()
+    n_users = len(S.users.names())
+    if n_users == 0:
+        log.warning("no users in %s: nobody can log in (add one with scripts/add_web_user.sh)", CONFIG.users_file)
     S.assistant = Assistant(CONFIG)
     try:
         S.assistant.start()  # blocking (~1 min with warm caches); port opens when models are loaded
         S.ready = True
-        log.info("models loaded in %.1fs; image source: %s", time.perf_counter() - t0, S.image_source.name)
+        log.info("models loaded in %.1fs; image source: %s; %d login user(s)",
+                 time.perf_counter() - t0, S.image_source.name, n_users)
     except Exception as e:  # noqa: BLE001
         S.error = f"{type(e).__name__}: {e}"
         log.exception("model start failed")
@@ -104,53 +89,148 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
        "frame-ancestors 'none'; form-action 'self'")
 
 
+def _same_origin(request: Request) -> bool:
+    """Browsers send Origin on POST; it must match the Host the request was sent to (CSRF defence in
+    addition to SameSite=Strict). Requests without Origin (curl, scripts) are allowed."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return True
+    return urlsplit(origin).netloc.lower() == request.headers.get("host", "").lower()
+
+
 @app.middleware("http")
 async def headers(request: Request, call_next):
-    resp = await call_next(request)
+    if request.method == "POST" and not _same_origin(request):
+        resp: Response = JSONResponse({"error": "Cross-site request refused."}, status_code=403)
+    else:
+        resp = await call_next(request)
     resp.headers["Content-Security-Policy"] = CSP
     resp.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
     resp.headers["X-Frame-Options"] = "DENY"
-    if request.url.path.startswith("/api/"):
+    if request.url.path.startswith("/api/") or request.url.path in ("/", "/login"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
-def session_id(request: Request) -> tuple[str, bool]:
-    sid = request.cookies.get(COOKIE, "")
-    if len(sid) == 43 and sid.replace("-", "").replace("_", "").isalnum():
-        return sid, False
-    return secrets.token_urlsafe(32), True
+# ---------------------------------------------------------------- sessions
+
+def current_session(request: Request) -> Session | None:
+    s = S.sessions.get(request.cookies.get(COOKIE))
+    if s is not None and s.user not in S.users.names():  # user removed from the users file
+        S.sessions.delete(s.token)
+        return None
+    return s
 
 
-def set_cookie(resp, request: Request, sid: str) -> None:
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-    resp.set_cookie(COOKIE, sid, httponly=True, samesite="strict", secure=secure, max_age=SESSION_IDLE_S)
+def require_session(request: Request) -> Session:
+    s = current_session(request)
+    if s is None:
+        raise HTTPException(status_code=401, detail="Please log in.")
+    return s
 
 
-@app.get("/")
-async def index(request: Request):
-    resp = FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
-    sid, new = session_id(request)
-    if new:
-        set_cookie(resp, request, sid)
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException):
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+
+def _set_cookie(resp: Response, token: str) -> None:
+    resp.set_cookie(COOKIE, token, httponly=True, secure=S.cookie_secure, samesite="strict",
+                    max_age=CONFIG.session_max_s, path="/")
+
+
+def _clear_cookie(resp: Response) -> None:
+    resp.delete_cookie(COOKIE, httponly=True, secure=S.cookie_secure, samesite="strict", path="/")
+
+
+def client_ip(request: Request) -> str:
+    # uvicorn applies X-Forwarded-For only from 127.0.0.1 (Caddy), see main()
+    return request.client.host if request.client else "?"
+
+
+# ---------------------------------------------------------------- login / logout
+
+@app.get("/login")
+async def login_page(request: Request):
+    if current_session(request) is not None:
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC / "login.html")
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    try:
+        body = await request.json()
+        username, password = str(body.get("username", ""))[:64], str(body.get("password", ""))[:256]
+    except Exception:  # noqa: BLE001
+        return _err("Bad request.")
+    ip = client_ip(request)
+    keys = (f"ip:{ip}",) + ((f"user:{username.lower()}",) if USERNAME_RE.match(username) else ())
+    wait = S.limiter.blocked(*keys)
+    if wait > 0:
+        log.warning("login rate-limited (ip=%s)", ip)
+        mins = max(1, round(wait / 60))
+        return _err(f"嘗試次數過多，請 {mins} 分鐘後再試。Too many attempts; try again in {mins} min.", 429)
+    ok = await asyncio.to_thread(S.users.verify, username, password)
+    if not ok:
+        S.limiter.fail(*keys)
+        log.info("login failed (ip=%s)", ip)  # the typed username is not logged
+        return _err("帳號或密碼錯誤。Wrong username or password.", 401)
+    S.limiter.clear(*keys)
+    old = request.cookies.get(COOKIE)
+    if old:
+        S.sessions.delete(old)
+    s = S.sessions.create(username)
+    log.info("login ok user=%s (ip=%s)", username, ip)
+    resp = JSONResponse({"ok": True, "user": username})
+    _set_cookie(resp, s.token)
     return resp
 
 
+@app.post("/api/logout")
+async def logout(request: Request):
+    s = current_session(request)
+    if s is not None:
+        S.sessions.delete(s.token)
+        log.info("logout user=%s", s.user)
+    resp = JSONResponse({"ok": True})
+    _clear_cookie(resp)
+    return resp
+
+
+# ---------------------------------------------------------------- page and static files
+
+@app.get("/")
+async def index(request: Request):
+    if current_session(request) is None:
+        return RedirectResponse("/login", status_code=303)
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/static/{name}")
+async def static_file(name: str, request: Request):
+    if name in PRIVATE_STATIC:
+        require_session(request)
+    elif name not in PUBLIC_STATIC:
+        raise HTTPException(status_code=404, detail="Not found.")
+    return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
+
+
+# ---------------------------------------------------------------- API (session required)
+
 @app.get("/api/health")
-async def health():
+async def health(request: Request):
+    s = require_session(request)
     taigi = bool(S.ready and S.assistant and S.assistant.asr.taigi_available)
     return {"ready": S.ready, "error": S.error, "image_source": S.image_source.name,
-            "browser_image": S.image_source.uses_browser_image, "taigi": taigi}
+            "browser_image": S.image_source.uses_browser_image, "taigi": taigi, "user": s.user}
 
 
 @app.post("/api/reset")
 async def reset(request: Request):
-    sid, new = session_id(request)
-    S.sessions.reset(sid)
-    resp = JSONResponse({"ok": True})
-    if new:
-        set_cookie(resp, request, sid)
-    return resp
+    s = require_session(request)
+    s.history.clear()
+    return {"ok": True}
 
 
 def _err(msg: str, status: int = 400) -> JSONResponse:
@@ -166,6 +246,11 @@ async def _read_limited(f: UploadFile | None, limit: int) -> bytes | None:
     return data or None
 
 
+def _remember(s: Session, user_text: str, reply: str) -> None:
+    s.history += [Turn("user", user_text), Turn("assistant", reply)]
+    del s.history[: max(0, len(s.history) - 2 * CONFIG.history_turns)]
+
+
 @app.post("/api/turn")
 async def turn(request: Request,
                audio: UploadFile | None = File(None),
@@ -173,9 +258,9 @@ async def turn(request: Request,
                text: str = Form(""),
                speak: str = Form("1"),
                lang: str = Form("")):
+    sess = require_session(request)
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
-    sid, new = session_id(request)
     text = text.strip()[:MAX_TEXT_CHARS]
     # Speech language chosen on the page: 國語 "zh", 台語 "nan", English "en"; empty = auto (zh/en).
     if lang not in ("", "zh", "en", "nan"):
@@ -207,7 +292,7 @@ async def turn(request: Request,
             return _err(f"The recording is too long (max {MAX_AUDIO_SECONDS} s).")
 
     a = S.assistant
-    history = list(S.sessions.get(sid))
+    history = list(sess.history)
     want_audio = speak == "1"
 
     async def events():
@@ -245,20 +330,13 @@ async def turn(request: Request,
             yield _line({"type": "error", "message": "Something went wrong. Please try again."})
         finally:
             if user_text and reply:
-                S.sessions.append(sid, user_text, reply)
+                _remember(sess, user_text, reply)
 
-    resp = StreamingResponse(events(), media_type="application/x-ndjson",
-                             headers={"X-Accel-Buffering": "no"})
-    if new:
-        set_cookie(resp, request, sid)
-    return resp
+    return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
 
 
 def _line(obj: dict) -> bytes:
     return (json.dumps(obj, ensure_ascii=False) + "\n").encode()
-
-
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 def main() -> None:

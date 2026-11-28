@@ -65,6 +65,13 @@ class Config:
     host: str = _env("VV_HOST", "127.0.0.1")
     port: int = int(_env("VV_PORT", "7870"))
 
+    # --- login (in-app; users file outside git, see vv/auth.py and scripts/add_web_user.sh) ---
+    users_file: Path = Path(_env("VV_USERS_FILE", str(ROOT / "data" / "users.json")))
+    session_idle_s: int = int(_env("VV_SESSION_IDLE_S", str(30 * 60)))     # 30 minutes
+    session_max_s: int = int(_env("VV_SESSION_MAX_S", str(12 * 3600)))     # 12 hours
+    login_fail_limit: int = int(_env("VV_LOGIN_FAIL_LIMIT", "5"))
+    login_fail_window_s: int = int(_env("VV_LOGIN_FAIL_WINDOW_S", str(15 * 60)))
+
     @property
     def llm_path(self) -> Path:
         return self.models_dir / "Qwen3.5-2B"

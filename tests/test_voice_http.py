@@ -5,9 +5,11 @@ at all (auto), it POSTs a test clip (data/test_clips, see scripts/make_test_clip
 /api/turn and checks: HTTP 200, a transcript event with the right language and a sensible transcript,
 reply text, audio chunks that decode as WAV, and a final "done" event with timings.
 
-Point it at a scratch instance, never the live service:
-    VV_TEST_URL=http://127.0.0.1:7871 .venv/bin/python -m pytest -q tests/test_voice_http.py -s
-Skipped when nothing is listening at VV_TEST_URL.
+Point it at a scratch instance, never the live service, with a test login:
+    VV_TEST_URL=http://127.0.0.1:7871 VV_TEST_USER=... VV_TEST_PASSWORD=... \
+        .venv/bin/python -m pytest -q tests/test_voice_http.py -s
+Skipped when nothing is listening at VV_TEST_URL. With VV_TEST_IDLE_S set to the instance's
+VV_SESSION_IDLE_S, it also checks that a session really expires after that idle time.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from vv.config import ROOT  # noqa: E402
 from vv.tts import has_chinese  # noqa: E402
 
 URL = os.environ.get("VV_TEST_URL", "http://127.0.0.1:7871").rstrip("/")
+USER, PASSWORD = os.environ.get("VV_TEST_USER", ""), os.environ.get("VV_TEST_PASSWORD", "")
 CLIPS = ROOT / "data" / "test_clips"
 
 # (lang field or None, clip, image factory, expected transcript language, words the transcript must contain,
@@ -41,14 +44,24 @@ CASES = [
 ]
 
 
+def login() -> dict:
+    """Log in; return the Cookie header. (The session cookie is Secure, so an http:// test client would not
+    send it back by itself; on the live site it travels over HTTPS.)"""
+    r = httpx.post(f"{URL}/api/login", json={"username": USER, "password": PASSWORD}, timeout=10)
+    assert r.status_code == 200, r.text
+    return {"Cookie": f"vv_session={r.cookies['vv_session']}"}
+
+
 def _server_up() -> bool:
     try:
-        return httpx.get(f"{URL}/api/health", timeout=3).json().get("ready", False)
+        r = httpx.get(f"{URL}/login", timeout=3)
+        return r.status_code == 200 and bool(USER and PASSWORD) and \
+            httpx.get(f"{URL}/api/health", headers=login(), timeout=3).json().get("ready", False)
     except Exception:  # noqa: BLE001
         return False
 
 
-pytestmark = pytest.mark.skipif(not _server_up(), reason=f"no ready instance at {URL}")
+pytestmark = pytest.mark.skipif(not _server_up(), reason=f"no ready instance or no VV_TEST_USER at {URL}")
 
 
 def _jpeg(img) -> bytes:
@@ -60,15 +73,15 @@ def _jpeg(img) -> bytes:
 @pytest.mark.parametrize("lang,clip,mk,want_lang,words,zh_reply", CASES,
                          ids=[c[0] or "no-lang-field" for c in CASES])
 def test_voice_turn(lang, clip, mk, want_lang, words, zh_reply):
-    if lang == "nan" and not httpx.get(f"{URL}/api/health").json().get("taigi"):
+    auth = login()
+    if lang == "nan" and not httpx.get(f"{URL}/api/health", headers=auth).json().get("taigi"):
         pytest.skip("台語 not enabled on this instance")
     data = {"speak": "1"}
     if lang is not None:
         data["lang"] = lang
     files = {"audio": (f"{clip}.wav", (CLIPS / f"{clip}.wav").read_bytes(), "audio/wav"),
              "image": ("frame.jpg", _jpeg(mk()), "image/jpeg")}
-    with httpx.Client(timeout=60) as c:
-        c.get(f"{URL}/")  # session cookie, like the page
+    with httpx.Client(timeout=60, headers=auth) as c:
         r = c.post(f"{URL}/api/turn", data=data, files=files)
     assert r.status_code == 200, r.text
     events = [json.loads(line) for line in r.text.splitlines() if line.strip()]
@@ -89,3 +102,29 @@ def test_voice_turn(lang, clip, mk, want_lang, words, zh_reply):
     assert seconds > 0.5
     print(f"\n  [{lang or 'no lang'}] heard={tr['text']!r}\n    reply={done['text']!r}"
           f"\n    audio {seconds:.1f}s, timings {done['timings']}")
+
+
+def test_protected_without_session():
+    assert httpx.get(f"{URL}/api/health").status_code == 401
+    r = httpx.post(f"{URL}/api/turn", files={"audio": ("a.wav", (CLIPS / "q1_shapes_zh.wav").read_bytes(), "audio/wav")})
+    assert r.status_code == 401
+    assert httpx.get(f"{URL}/", follow_redirects=False).headers["location"] == "/login"
+    assert httpx.post(f"{URL}/api/login", json={"username": USER, "password": "wrong-password"}).status_code == 401
+
+
+def test_logout_ends_session():
+    auth = login()
+    assert httpx.get(f"{URL}/api/health", headers=auth).status_code == 200
+    assert httpx.post(f"{URL}/api/logout", headers=auth).status_code == 200
+    assert httpx.get(f"{URL}/api/health", headers=auth).status_code == 401
+
+
+@pytest.mark.skipif(not os.environ.get("VV_TEST_IDLE_S"), reason="VV_TEST_IDLE_S not set")
+def test_real_idle_timeout():
+    import time
+    idle = int(os.environ["VV_TEST_IDLE_S"])
+    auth = login()
+    time.sleep(idle / 2)
+    assert httpx.get(f"{URL}/api/health", headers=auth).status_code == 200  # refreshes the idle timer
+    time.sleep(idle + 2)
+    assert httpx.get(f"{URL}/api/health", headers=auth).status_code == 401
