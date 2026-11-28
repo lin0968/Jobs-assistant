@@ -32,6 +32,14 @@ class Config:
     history_turns: int = int(_env("VV_HISTORY_TURNS", "6"))
     image_max_side: int = int(_env("VV_IMAGE_MAX_SIDE", "768"))
 
+    # --- speech recognition (faster-whisper large-v3-turbo, CTranslate2, pinned revision) ---
+    asr_repo: str = "deepdml/faster-whisper-large-v3-turbo-ct2"
+    asr_revision: str = "4df90f75321148c3a29a9e2351b7ddf8f5b115a8"
+
+    # --- text-to-speech (MeloTTS zh_en via sherpa-onnx, CPU) ---
+    tts_threads: int = int(_env("VV_TTS_THREADS", "8"))
+    tts_speed: float = float(_env("VV_TTS_SPEED", "1.0"))
+
     # --- image source: "browser" (camera frame / upload from the page) or "ipcam" (stub, later) ---
     image_source: str = _env("VV_IMAGE_SOURCE", "browser")
     ipcam_mode: str = _env("VV_IPCAM_MODE", "http_snapshot")  # rtsp | http_snapshot | relay_push
@@ -44,6 +52,18 @@ class Config:
     @property
     def llm_path(self) -> Path:
         return self.models_dir / "Qwen3.5-2B"
+
+    @property
+    def asr_path(self) -> Path:
+        return self.models_dir / "whisper-large-v3-turbo"
+
+    @property
+    def tts_melo_path(self) -> Path:
+        return self.models_dir / "tts" / "vits-melo-tts-zh_en"
+
+    @property
+    def tts_kokoro_path(self) -> Path:  # used only to generate test clips
+        return self.models_dir / "tts" / "kokoro-multi-lang-v1_1"
 
 
 CONFIG = Config()

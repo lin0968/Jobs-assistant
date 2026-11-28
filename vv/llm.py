@@ -18,11 +18,21 @@ from .textnorm import to_taiwan
 
 SYSTEM_PROMPT = (
     "You are a helpful voice assistant that can see images from the user's camera or photos. "
-    "Answer briefly and naturally, as speech: 1 to 3 short sentences, no lists, no markdown, no emoji. "
+    "Your reply will be spoken aloud, so answer briefly and naturally: 1 to 3 short, complete sentences "
+    "(never a single word), no lists, no markdown, no emoji. "
+    "When an image is provided, describe only what is actually visible in it; do not invent details. "
+    "If you are unsure, or you do not know a fact, say so plainly instead of guessing. "
+    "The user's words come from speech recognition and may contain errors: if the question is unclear or "
+    "contains words that make no sense, briefly ask the user to repeat instead of guessing what they meant. "
     "Reply in the user's language. When replying in Chinese, always use Traditional Chinese characters "
-    "and Taiwan usage (繁體中文、台灣用語). If an image is provided, base your answer on what is visible; "
-    "if you are unsure, say so."
+    "and Taiwan usage (繁體中文、台灣用語)."
 )
+
+# Added when the spoken language is known (speech recognition detects it); otherwise the model follows the text.
+LANGUAGE_HINT = {
+    "en": " The user is speaking English: reply in English.",
+    "zh": " The user is speaking Mandarin: reply in Traditional Chinese (Taiwan usage).",
+}
 
 
 @dataclass
@@ -69,8 +79,9 @@ class VisionLLM:
             finally:
                 self._engine = None
 
-    def build_prompt(self, text: str, history: list[Turn], has_image: bool) -> str:
-        msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]}]
+    def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
+        system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", "")
+        msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
         content: list[dict] = []
@@ -84,12 +95,12 @@ class VisionLLM:
         )
 
     async def stream(self, text: str, image: Image.Image | None = None,
-                     history: list[Turn] | None = None) -> AsyncIterator[str]:
+                     history: list[Turn] | None = None, language: str | None = None) -> AsyncIterator[str]:
         """Yield text deltas (already converted to Taiwan Traditional where Chinese)."""
         from vllm import SamplingParams
 
         assert self._engine is not None, "call start() first"
-        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None)}
+        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None, language)}
         if image is not None:
             prompt["multi_modal_data"] = {"image": prepare_image(image, self.cfg.image_max_side)}
         params = SamplingParams(
@@ -109,11 +120,11 @@ class VisionLLM:
             yield full[len(sent):]
 
     async def answer(self, text: str, image: Image.Image | None = None,
-                     history: list[Turn] | None = None) -> tuple[str, dict]:
+                     history: list[Turn] | None = None, language: str | None = None) -> tuple[str, dict]:
         t0 = time.perf_counter()
         first = None
         parts: list[str] = []
-        async for d in self.stream(text, image, history):
+        async for d in self.stream(text, image, history, language):
             if first is None:
                 first = time.perf_counter() - t0
             parts.append(d)

@@ -1,0 +1,111 @@
+"""One voice turn: audio (+ optional current frame) -> transcript -> LLM reply -> spoken audio.
+
+Yields events as they become available, so the page can show the transcript and start playing the first
+sentence while the rest of the reply is still being generated. Nothing is stored; the caller owns history.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass, field
+from typing import AsyncIterator
+
+import numpy as np
+from PIL import Image
+
+from .asr import SpeechRecognizer
+from .config import CONFIG, Config
+from .llm import Turn, VisionLLM
+from .tts import SpeechSynthesizer, split_sentences
+
+
+@dataclass
+class Event:
+    kind: str  # "transcript" | "text" | "audio" | "done" | "error"
+    text: str = ""
+    audio: np.ndarray | None = None
+    timings: dict = field(default_factory=dict)
+
+
+class Assistant:
+    def __init__(self, cfg: Config = CONFIG):
+        self.cfg = cfg
+        self.asr = SpeechRecognizer(cfg)
+        self.llm = VisionLLM(cfg)
+        self.tts = SpeechSynthesizer(cfg)
+        # One GPU, one user at a time for ASR (CTranslate2 model is not shared across threads here).
+        self._asr_lock = asyncio.Lock()
+
+    def start(self) -> None:
+        self.llm.start()
+        self.asr.start()
+        self.tts.start()
+
+    def shutdown(self) -> None:
+        self.tts.shutdown()
+        self.asr.shutdown()
+        self.llm.shutdown()
+
+    async def transcribe(self, audio: np.ndarray):
+        async with self._asr_lock:
+            return await asyncio.to_thread(self.asr.transcribe, audio)
+
+    async def reply(self, text: str, image: Image.Image | None, history: list[Turn],
+                    speak: bool = True, t0: float | None = None,
+                    language: str | None = None) -> AsyncIterator[Event]:
+        """Stream the LLM reply; synthesize each finished sentence while generation continues."""
+        t0 = t0 or time.perf_counter()
+        timings: dict = {}
+        full, pending = "", ""
+        tts_tasks: list[asyncio.Task] = []
+        next_to_emit = 0
+
+        async def drain(block: bool):
+            nonlocal next_to_emit
+            while next_to_emit < len(tts_tasks):
+                task = tts_tasks[next_to_emit]
+                if not block and not task.done():
+                    return
+                samples = await task
+                next_to_emit += 1
+                if "first_audio_s" not in timings:
+                    timings["first_audio_s"] = time.perf_counter() - t0
+                yield Event("audio", audio=samples)
+
+        async for delta in self.llm.stream(text, image, history, language):
+            if "first_token_s" not in timings:
+                timings["first_token_s"] = time.perf_counter() - t0
+            full += delta
+            pending += delta
+            yield Event("text", text=delta)
+            if speak:
+                sents = split_sentences(pending)
+                # all but the last piece are complete sentences (the last may still be growing)
+                if len(sents) > 1:
+                    for s in sents[:-1]:
+                        tts_tasks.append(asyncio.create_task(asyncio.to_thread(self.tts.synth, s)))
+                    pending = sents[-1]
+                async for ev in drain(block=False):
+                    yield ev
+        timings["llm_done_s"] = time.perf_counter() - t0
+        if speak and pending.strip():
+            tts_tasks.append(asyncio.create_task(asyncio.to_thread(self.tts.synth, pending)))
+        if speak:
+            async for ev in drain(block=True):
+                yield ev
+        timings["total_s"] = time.perf_counter() - t0
+        yield Event("done", text=full.strip(), timings=timings)
+
+    async def voice_turn(self, audio: np.ndarray, image: Image.Image | None,
+                         history: list[Turn]) -> AsyncIterator[Event]:
+        t0 = time.perf_counter()
+        tr = await self.transcribe(audio)
+        yield Event("transcript", text=tr.text, timings={"asr_s": tr.seconds_asr, "language": tr.language,
+                                                         "audio_s": tr.seconds_audio})
+        if not tr.text:
+            yield Event("error", text="no speech detected")
+            return
+        async for ev in self.reply(tr.text, image, history, speak=True, t0=t0, language=tr.language):
+            if ev.kind == "done":
+                ev.timings["asr_s"] = tr.seconds_asr
+            yield ev

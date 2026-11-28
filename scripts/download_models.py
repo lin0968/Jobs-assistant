@@ -18,6 +18,11 @@ def main() -> None:
     if "llm" in a.which:
         snapshot_download(CONFIG.llm_repo, revision=CONFIG.llm_revision, local_dir=CONFIG.llm_path)
         print("LLM ->", CONFIG.llm_path)
+    if "asr" in a.which:
+        snapshot_download(CONFIG.asr_repo, revision=CONFIG.asr_revision, local_dir=CONFIG.asr_path)
+        print("ASR ->", CONFIG.asr_path)
+    if "tts" in a.which:
+        print("TTS models are sherpa-onnx release tarballs; see README (models/tts/).")
 
 
 if __name__ == "__main__":
