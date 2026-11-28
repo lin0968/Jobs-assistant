@@ -1,0 +1,94 @@
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5f6b7a; --line: #dfe3ea;
+  --accent: #2864dc; --accent-text: #ffffff; --user: #e6eefc; --bot: #ffffff; --rec: #d93636;
+  --radius: 14px;
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --panel: #1b2029; --text: #e7eaf0; --muted: #9aa4b2; --line: #2c3340;
+          --accent: #5b8cff; --user: #24324d; --bot: #1f2530; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column;
+       min-height: 100dvh; }
+button, .button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  border-radius: 10px; padding: .5rem .85rem; cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; }
+button:hover, .button:hover { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button:focus-visible, .button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ghost { background: transparent; }
+
+.top { display: flex; align-items: center; gap: .75rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line);
+       background: var(--panel); }
+.top h1 { font-size: 1.1rem; margin: 0; font-weight: 650; }
+.top #reset { margin-left: auto; }
+.status { font-size: .8rem; color: var(--muted); padding: .15rem .55rem; border-radius: 99px; border: 1px solid var(--line); }
+.status[data-state="ready"] { color: #1a8a4a; border-color: #1a8a4a55; }
+.status[data-state="busy"] { color: var(--accent); border-color: var(--accent); }
+.status[data-state="error"] { color: var(--rec); border-color: var(--rec); }
+
+.layout { flex: 1; display: grid; grid-template-columns: minmax(280px, 400px) 1fr; gap: 1rem; padding: 1rem;
+          min-height: 0; max-width: 1200px; width: 100%; margin: 0 auto; }
+.image-panel, .chat-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: .75rem; min-height: 0; }
+.image-panel { display: flex; flex-direction: column; gap: .6rem; align-self: start; }
+.viewer { position: relative; aspect-ratio: 4 / 3; background: #0b0d12; border-radius: 10px; overflow: hidden;
+          display: grid; place-items: center; }
+.viewer video, .viewer img { width: 100%; height: 100%; object-fit: contain; }
+.viewer-empty { color: #aab3c0; text-align: center; padding: 1rem; font-size: .9rem; }
+.badge { position: absolute; top: .5rem; left: .5rem; background: #000a; color: #ff6b6b; font-size: .75rem;
+         padding: .15rem .5rem; border-radius: 99px; }
+.badge.photo { color: #fff; }
+.image-controls { display: flex; flex-wrap: wrap; gap: .5rem; }
+.hint { margin: 0; color: var(--muted); font-size: .8rem; }
+
+.chat-panel { display: flex; flex-direction: column; height: calc(100dvh - 9.5rem); min-height: 420px; }
+.log { list-style: none; margin: 0; padding: .25rem; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: .6rem; }
+.msg { max-width: 85%; padding: .55rem .8rem; border-radius: 12px; line-height: 1.5; white-space: pre-wrap;
+       overflow-wrap: anywhere; border: 1px solid var(--line); }
+.msg.user { align-self: flex-end; background: var(--user); border-color: transparent; }
+.msg.bot { align-self: flex-start; background: var(--bot); }
+.msg.sys { align-self: center; background: transparent; border: none; color: var(--muted); font-size: .85rem; text-align: center; }
+.msg.err { color: var(--rec); }
+.msg img.thumb { display: block; max-width: 160px; max-height: 120px; border-radius: 8px; margin-bottom: .35rem; }
+.msg .meta { display: block; font-size: .72rem; color: var(--muted); margin-top: .25rem; }
+.msg .replay { font-size: .75rem; padding: .1rem .5rem; margin-top: .3rem; }
+.msg.pending::after { content: "▍"; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+.composer { border-top: 1px solid var(--line); padding-top: .6rem; display: flex; flex-direction: column; gap: .6rem; }
+.text-form { display: flex; gap: .5rem; }
+.text-form input { flex: 1; min-width: 0; font: inherit; padding: .55rem .75rem; border-radius: 10px;
+                   border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.talk-row { display: flex; align-items: center; gap: .75rem; }
+.toggle { font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: .35rem; flex: 1;
+          white-space: nowrap; }
+.talk { flex: 0 0 auto; background: var(--accent); color: var(--accent-text); border: none; border-radius: 99px;
+        padding: .8rem 1.4rem; font-weight: 600; user-select: none; -webkit-user-select: none; touch-action: none;
+        -webkit-touch-callout: none; }
+.talk svg { width: 1.3rem; height: 1.3rem; fill: currentColor; }
+.talk.recording { background: var(--rec); transform: scale(1.05); box-shadow: 0 0 0 6px #d9363633; }
+.rec-time { flex: 1; font-variant-numeric: tabular-nums; color: var(--rec); font-size: .9rem; text-align: right; }
+
+.privacy { text-align: center; font-size: .75rem; color: var(--muted); padding: 0 1rem .8rem; }
+
+/* Phone / narrow screens: one column; small preview on top, chat fills the rest, talk button big. */
+@media (max-width: 760px) {
+  .layout { grid-template-columns: 1fr; gap: .5rem; padding: .5rem; }
+  .image-panel { padding: .5rem; gap: .4rem; }
+  .viewer { aspect-ratio: auto; height: 24dvh; }
+  .hint { display: none; }
+  .image-controls { flex-wrap: nowrap; gap: .35rem; }
+  .image-controls button, .image-controls .button { padding: .4rem .55rem; font-size: .82rem; flex: 1 1 0;
+    justify-content: center; white-space: nowrap; }
+  .chat-panel { height: auto; min-height: 0; flex: 1; padding: .5rem; }
+  .layout { display: flex; flex-direction: column; }
+  .chat-panel { min-height: 46dvh; }
+  .talk { padding: 1rem 1.6rem; font-size: 1.05rem; flex: 1 1 auto; justify-content: center; }
+  .toggle { flex: 0 0 auto; }
+  .rec-time { flex: 0 0 auto; }
+  .privacy { padding-bottom: calc(.6rem + env(safe-area-inset-bottom)); }
+  .msg { max-width: 92%; }
+}

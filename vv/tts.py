@@ -1,6 +1,7 @@
-"""Text-to-speech: MeloTTS zh_en (MIT) via sherpa-onnx, on the CPU (no GPU memory).
+"""Text-to-speech via sherpa-onnx, on the CPU (no GPU memory).
 
-Speaks Mandarin and English, including mixed sentences. MeloTTS has a single (mainland-accent) female voice.
+- Chinese and mixed Chinese/English sentences: MeloTTS zh_en (MIT), single female voice (mainland accent).
+- English replies: Kokoro v1.1 (Apache-2.0), female voice chosen to match MeloTTS (see config).
 Replies are split into sentences so the first sentence can play while the rest is still being made.
 """
 from __future__ import annotations
@@ -75,10 +76,18 @@ def spell_english_numbers(text: str) -> str:
     return re.sub(r"\d+", lambda m: _num_words(int(m.group(0))), text)
 
 
+def has_chinese(text: str) -> bool:
+    return bool(_CJK.search(text))
+
+
 class SpeechSynthesizer:
+    """synth(text, english=...) -> (samples, sample_rate). The two engines have different sample rates
+    (MeloTTS 44.1 kHz, Kokoro 24 kHz); each chunk carries its own rate."""
+
     def __init__(self, cfg: Config = CONFIG):
         self.cfg = cfg
         self._tts = None
+        self._en = None
 
     def start(self) -> None:
         import sherpa_onnx
@@ -90,23 +99,40 @@ class SpeechSynthesizer:
         model = sherpa_onnx.OfflineTtsModelConfig(vits=vits, num_threads=self.cfg.tts_threads, provider="cpu")
         fsts = ",".join(str(d / f) for f in ("phone.fst", "date.fst", "number.fst", "new_heteronym.fst"))
         self._tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=model, rule_fsts=fsts))
+        k = self.cfg.tts_kokoro_path
+        kok = sherpa_onnx.OfflineTtsKokoroModelConfig(
+            model=str(k / "model.onnx"), voices=str(k / "voices.bin"), tokens=str(k / "tokens.txt"),
+            lexicon=f"{k / 'lexicon-us-en.txt'},{k / 'lexicon-zh.txt'}",
+            data_dir=str(k / "espeak-ng-data"), dict_dir=str(k / "dict"),
+        )
+        self._en = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
+            model=sherpa_onnx.OfflineTtsModelConfig(kokoro=kok, num_threads=self.cfg.tts_threads, provider="cpu")))
 
     def shutdown(self) -> None:
         self._tts = None
+        self._en = None
 
-    @property
-    def sample_rate(self) -> int:
-        return self._tts.sample_rate
+    def synth(self, text: str, english: bool = False) -> tuple[np.ndarray, int]:
+        """Return (float32 mono samples, sample rate).
 
-    def synth(self, text: str) -> np.ndarray:
-        """Return float32 mono samples. Traditional Chinese is converted to Simplified internally only,
-        because the MeloTTS front-end (word segmentation, polyphones) is built for Simplified text."""
+        english=True uses the Kokoro English voice, unless the sentence contains Chinese characters
+        (Kokoro's English voice cannot say them), in which case MeloTTS is used.
+        Traditional Chinese is converted to Simplified internally only, because the MeloTTS front-end
+        (word segmentation, polyphones) is built for Simplified text."""
         assert self._tts is not None, "call start() first"
-        text = spell_english_numbers(clean_for_speech(to_simplified(text)))
+        text = clean_for_speech(text)
+        if english and not has_chinese(text):
+            if not text:
+                return np.zeros(0, dtype=np.float32), self._en.sample_rate
+            # Kokoro's lexicon has no digits (they are silently dropped): spell numbers out first.
+            audio = self._en.generate(spell_english_numbers(text), sid=self.cfg.tts_english_voice,
+                                      speed=self.cfg.tts_speed)
+            return np.asarray(audio.samples, dtype=np.float32), audio.sample_rate
+        text = spell_english_numbers(to_simplified(text))
         if not text:
-            return np.zeros(0, dtype=np.float32)
+            return np.zeros(0, dtype=np.float32), self._tts.sample_rate
         audio = self._tts.generate(text, sid=0, speed=self.cfg.tts_speed)
-        return np.asarray(audio.samples, dtype=np.float32)
+        return np.asarray(audio.samples, dtype=np.float32), audio.sample_rate
 
 
 def to_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:

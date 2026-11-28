@@ -69,18 +69,18 @@ async def main() -> None:
                     transcript = ev.text
                     tm.update(ev.timings)
                 elif ev.kind == "audio":
-                    chunks.append(ev.audio)
+                    # resample every chunk to 16 kHz (Whisper's rate) for the spoken-back check
+                    n = int(len(ev.audio) * 16000 / ev.sample_rate)
+                    chunks.append(np.interp(np.linspace(0, len(ev.audio) - 1, n), np.arange(len(ev.audio)),
+                                            ev.audio).astype(np.float32))
                 elif ev.kind == "done":
                     reply = ev.text
                     tm.update(ev.timings)
             speech = np.concatenate(chunks) if chunks else np.zeros(1, np.float32)
-            sf.write(OUT / f"{name}_reply.wav", speech, a.tts.sample_rate, subtype="PCM_16")
-            # intelligibility: resample 44.1k -> 16k by linear interpolation and transcribe the reply audio
-            n16 = int(len(speech) * 16000 / a.tts.sample_rate)
-            sp16 = np.interp(np.linspace(0, len(speech) - 1, n16), np.arange(len(speech)), speech).astype(np.float32)
-            back = (await a.transcribe(sp16)).text
+            sf.write(OUT / f"{name}_reply.wav", speech, 16000, subtype="PCM_16")
+            back = (await a.transcribe(speech)).text  # intelligibility: transcribe the spoken reply
             s_in, s_back = sim(transcript, to_taiwan(expected)), sim(back, reply)
-            rows.append((name, tm, s_in, s_back, len(speech) / a.tts.sample_rate))
+            rows.append((name, tm, s_in, s_back, len(speech) / 16000))
             print(f"\n[{name}] ({tm['language']}, clip {tm['audio_s']:.1f}s)\n  heard : {transcript}   (match {s_in:.0%})"
                   f"\n  reply : {reply}\n  spoken-back: {back}   (match {s_back:.0%})"
                   f"\n  ASR {tm['asr_s']:.2f}s | first token {tm['first_token_s']:.2f}s | first audio "

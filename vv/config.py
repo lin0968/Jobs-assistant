@@ -39,6 +39,9 @@ class Config:
     # --- text-to-speech (MeloTTS zh_en via sherpa-onnx, CPU) ---
     tts_threads: int = int(_env("VV_TTS_THREADS", "8"))
     tts_speed: float = float(_env("VV_TTS_SPEED", "1.0"))
+    # English replies use Kokoro v1.1 (Apache-2.0). Voice 1 = af_sol (American female): closest in pitch
+    # and contour to the single MeloTTS female voice, so both sound like one assistant.
+    tts_english_voice: int = int(_env("VV_TTS_EN_VOICE", "1"))
 
     # --- image source: "browser" (camera frame / upload from the page) or "ipcam" (stub, later) ---
     image_source: str = _env("VV_IMAGE_SOURCE", "browser")
@@ -62,7 +65,7 @@ class Config:
         return self.models_dir / "tts" / "vits-melo-tts-zh_en"
 
     @property
-    def tts_kokoro_path(self) -> Path:  # used only to generate test clips
+    def tts_kokoro_path(self) -> Path:  # English reply voice (and test clips)
         return self.models_dir / "tts" / "kokoro-multi-lang-v1_1"
 
 

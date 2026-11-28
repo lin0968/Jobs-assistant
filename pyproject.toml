@@ -16,7 +16,11 @@ dependencies = [
     "python-multipart",
     "numpy",
     "soundfile",
+    "av",
 ]
+
+[dependency-groups]
+dev = ["playwright"]  # browser test (scripts/phase3_browser_test.py)
 
 [tool.uv]
 package = false

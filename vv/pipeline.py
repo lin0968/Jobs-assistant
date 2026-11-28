@@ -16,7 +16,7 @@ from PIL import Image
 from .asr import SpeechRecognizer
 from .config import CONFIG, Config
 from .llm import Turn, VisionLLM
-from .tts import SpeechSynthesizer, split_sentences
+from .tts import SpeechSynthesizer, has_chinese, split_sentences
 
 
 @dataclass
@@ -24,6 +24,7 @@ class Event:
     kind: str  # "transcript" | "text" | "audio" | "done" | "error"
     text: str = ""
     audio: np.ndarray | None = None
+    sample_rate: int = 0
     timings: dict = field(default_factory=dict)
 
 
@@ -59,6 +60,15 @@ class Assistant:
         full, pending = "", ""
         tts_tasks: list[asyncio.Task] = []
         next_to_emit = 0
+        # Voice for the whole reply: English (Kokoro) when the user spoke English; Chinese/mixed (MeloTTS)
+        # when they spoke Mandarin; for typed input, decided by the first sentence of the reply.
+        english: bool | None = {"en": True, "zh": False}.get(language or "")
+
+        def speak_sentence(sent: str) -> None:
+            nonlocal english
+            if english is None:
+                english = not has_chinese(sent)
+            tts_tasks.append(asyncio.create_task(asyncio.to_thread(self.tts.synth, sent, english)))
 
         async def drain(block: bool):
             nonlocal next_to_emit
@@ -66,11 +76,11 @@ class Assistant:
                 task = tts_tasks[next_to_emit]
                 if not block and not task.done():
                     return
-                samples = await task
+                samples, sr = await task
                 next_to_emit += 1
                 if "first_audio_s" not in timings:
                     timings["first_audio_s"] = time.perf_counter() - t0
-                yield Event("audio", audio=samples)
+                yield Event("audio", audio=samples, sample_rate=sr)
 
         async for delta in self.llm.stream(text, image, history, language):
             if "first_token_s" not in timings:
@@ -83,13 +93,13 @@ class Assistant:
                 # all but the last piece are complete sentences (the last may still be growing)
                 if len(sents) > 1:
                     for s in sents[:-1]:
-                        tts_tasks.append(asyncio.create_task(asyncio.to_thread(self.tts.synth, s)))
+                        speak_sentence(s)
                     pending = sents[-1]
                 async for ev in drain(block=False):
                     yield ev
         timings["llm_done_s"] = time.perf_counter() - t0
         if speak and pending.strip():
-            tts_tasks.append(asyncio.create_task(asyncio.to_thread(self.tts.synth, pending)))
+            speak_sentence(pending)
         if speak:
             async for ev in drain(block=True):
                 yield ev

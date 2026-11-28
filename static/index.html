@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Vision Voice</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Vision Voice</h1>
+    <span id="status" class="status" data-state="loading">Starting…</span>
+    <button id="reset" class="ghost" type="button" title="Forget this conversation">New chat</button>
+  </header>
+
+  <main class="layout">
+    <section class="image-panel" id="imagePanel" aria-label="Image">
+      <div class="viewer" id="viewer">
+        <video id="video" playsinline muted autoplay hidden></video>
+        <img id="photo" alt="Uploaded photo" hidden>
+        <div id="viewerEmpty" class="viewer-empty">
+          <p>No image. Turn on the camera or upload a photo, or just talk.</p>
+        </div>
+        <span id="liveBadge" class="badge" hidden>● Camera on</span>
+        <span id="photoBadge" class="badge photo" hidden>Photo</span>
+      </div>
+      <div class="image-controls">
+        <button id="camToggle" type="button">Start camera</button>
+        <button id="camFlip" type="button" hidden title="Switch front/back camera">Flip</button>
+        <label class="button" for="upload">Upload photo</label>
+        <input id="upload" type="file" accept="image/*" hidden>
+        <button id="clearPhoto" type="button" hidden>Remove photo</button>
+      </div>
+      <p class="hint" id="imageHint">When the camera is on, a still frame is taken when you press the talk button.</p>
+    </section>
+
+    <section class="chat-panel" aria-label="Conversation">
+      <ol id="log" class="log" aria-live="polite"></ol>
+      <div class="composer">
+        <form id="textForm" class="text-form" autocomplete="off">
+          <input id="textInput" type="text" maxlength="1000" placeholder="Type a message…" aria-label="Message">
+          <button id="sendBtn" type="submit">Send</button>
+        </form>
+        <div class="talk-row">
+          <label class="toggle"><input id="speakToggle" type="checkbox" checked> Speak replies</label>
+          <button id="talk" class="talk" type="button" aria-label="Hold to talk" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg>
+            <span id="talkLabel">Hold to talk</span>
+          </button>
+          <span id="recTime" class="rec-time" aria-hidden="true"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="privacy">
+    Nothing is recorded or stored: the voice clip and the current image are used for one answer and then discarded.
+    Please tell people in view when the camera is on.
+  </footer>
+</body>
+</html>
