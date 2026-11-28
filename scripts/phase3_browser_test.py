@@ -185,6 +185,18 @@ def csp_check(pw) -> list[str]:
     return [f"== CSP enforced: photo shown={ok}, console errors: {errs or 'none'}"]
 
 
+def taigi_steps(page, hold, report):
+    """台語 selected: technical path only (Mandarin clip; real 台語 recordings come later)."""
+    visible = page.locator("#langTaigi").is_visible()
+    page.check('input[name="lang"][value="nan"]')
+    t0 = time.perf_counter()
+    hold_talk(page, hold)
+    r = wait_reply(page, 1)
+    report.append(f"  台語 option visible={visible}; voice turn: heard={r['user']!r}\n    reply={r['reply']!r}\n"
+                  f"    {r['meta']} | wall {time.perf_counter() - t0 - hold:.2f}s after release | errors={r['errors']}")
+    page.screenshot(path=str(SHOTS / "taigi_1_voice.png"))
+
+
 def main() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     out: list[str] = []
@@ -194,6 +206,8 @@ def main() -> None:
                         desktop_steps)
         out += run_case(pw, "phone", {"width": 390, "height": 844}, True, img_sign_zh(), "q2_sign_zh",
                         phone_steps)
+        out += run_case(pw, "taigi", {"width": 390, "height": 844}, True, img_shapes(), "q5_text_zh",
+                        taigi_steps)
     print("\n".join(out))
     print(f"\nscreenshots: {SHOTS}")
 

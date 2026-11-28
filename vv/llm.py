@@ -32,6 +32,9 @@ SYSTEM_PROMPT = (
 LANGUAGE_HINT = {
     "en": " The user is speaking English: reply in English.",
     "zh": " The user is speaking Mandarin: reply in Traditional Chinese (Taiwan usage).",
+    "nan": " The user is speaking Taiwanese Hokkien (台語). Their words were transcribed automatically into "
+           "Mandarin characters and may contain errors or Taiwanese expressions. Reply in Mandarin, in "
+           "Traditional Chinese (Taiwan usage). If the meaning is unclear, ask them to say it again.",
 }
 
 

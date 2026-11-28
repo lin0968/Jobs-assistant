@@ -138,8 +138,9 @@ async def index(request: Request):
 
 @app.get("/api/health")
 async def health():
+    taigi = bool(S.ready and S.assistant and S.assistant.asr.taigi_available)
     return {"ready": S.ready, "error": S.error, "image_source": S.image_source.name,
-            "browser_image": S.image_source.uses_browser_image}
+            "browser_image": S.image_source.uses_browser_image, "taigi": taigi}
 
 
 @app.post("/api/reset")
@@ -170,11 +171,17 @@ async def turn(request: Request,
                audio: UploadFile | None = File(None),
                image: UploadFile | None = File(None),
                text: str = Form(""),
-               speak: str = Form("1")):
+               speak: str = Form("1"),
+               lang: str = Form("")):
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
     sid, new = session_id(request)
     text = text.strip()[:MAX_TEXT_CHARS]
+    # Speech language chosen on the page: 國語 "zh", 台語 "nan", English "en"; empty = auto (zh/en).
+    if lang not in ("", "zh", "en", "nan"):
+        return _err("Unknown language.")
+    if lang == "nan" and not S.assistant.asr.taigi_available:
+        return _err("台語 recognition is not enabled on this server.")
     try:
         audio_b = await _read_limited(audio, MAX_AUDIO_BYTES)
         image_b = await _read_limited(image, 8 * 1024 * 1024)
@@ -208,7 +215,7 @@ async def turn(request: Request,
         user_text, reply = text, ""
         try:
             if pcm is not None:
-                tr = await a.transcribe(pcm)
+                tr = await a.transcribe(pcm, lang or None)
                 user_text = tr.text
                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
                 if not tr.text:
@@ -229,8 +236,8 @@ async def turn(request: Request,
                     reply = ev.text
                     tm = {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}
                     yield _line({"type": "done", "text": reply, "timings": tm})
-                    log.info("turn: voice=%s image=%s in_chars=%d out_chars=%d timings=%s",
-                             pcm is not None, frame is not None, len(user_text), len(reply), tm)
+                    log.info("turn: lang=%s voice=%s image=%s in_chars=%d out_chars=%d timings=%s",
+                             lang or "auto", pcm is not None, frame is not None, len(user_text), len(reply), tm)
         except asyncio.CancelledError:  # client went away
             raise
         except Exception:  # noqa: BLE001

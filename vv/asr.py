@@ -1,11 +1,16 @@
-"""Speech recognition: faster-whisper large-v3-turbo on the GPU (fp16), Mandarin + English.
+"""Speech recognition on the GPU (faster-whisper / CTranslate2).
 
+- 國語 (zh) and English (en): Whisper large-v3-turbo, fp16.
+- 台語 (nan): MediaTek Breeze-ASR-26 (Whisper large-v2 fine-tune), which hears Taiwanese Hokkien and writes
+  Mandarin characters. Optional (VV_TAIGI=1).
 Chinese output is converted to Traditional Chinese with Taiwan usage (OpenCC s2twp).
 Audio is processed in memory only; nothing is written to disk.
 """
 from __future__ import annotations
 
+import gc
 import io
+import re
 import time
 from dataclasses import dataclass
 
@@ -16,12 +21,15 @@ from .textnorm import to_taiwan
 
 SAMPLE_RATE = 16000
 ZH_PROMPT = "以下是繁體中文的對話，使用台灣用語。"
+LANGUAGES = ("zh", "en", "nan")
+# Breeze-ASR-26 separates phrases with spaces; remove spaces between CJK characters/punctuation.
+_CJK_SPACE = re.compile(r"(?<=[\u3000-\u303f\u3400-\u9fff\uff00-\uffef])\s+(?=[\u3000-\u303f\u3400-\u9fff\uff00-\uffef])")
 
 
 @dataclass
 class Transcript:
     text: str
-    language: str  # "zh" | "en"
+    language: str  # "zh" | "en" | "nan"
     seconds_audio: float
     seconds_asr: float
 
@@ -30,14 +38,21 @@ class SpeechRecognizer:
     def __init__(self, cfg: Config = CONFIG):
         self.cfg = cfg
         self._model = None
+        self._taigi = None
+
+    @property
+    def taigi_available(self) -> bool:
+        return self._taigi is not None
 
     def start(self) -> None:
         from faster_whisper import WhisperModel
         self._model = WhisperModel(str(self.cfg.asr_path), device="cuda", compute_type="float16")
+        if self.cfg.taigi_enabled:
+            self._taigi = WhisperModel(str(self.cfg.taigi_path), device="cuda", compute_type=self.cfg.taigi_compute)
 
     def shutdown(self) -> None:
         self._model = None  # CTranslate2 frees GPU memory when the model is garbage-collected
-        import gc
+        self._taigi = None
         gc.collect()
 
     @staticmethod
@@ -58,19 +73,32 @@ class SpeechRecognizer:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate(chunks).astype(np.float32) / 32768.0
 
-    def transcribe(self, audio: np.ndarray) -> Transcript:
+    def transcribe(self, audio: np.ndarray, language: str | None = None) -> Transcript:
+        """language: "zh" (國語), "en", "nan" (台語) or None (auto: Mandarin or English)."""
         assert self._model is not None, "call start() first"
         t0 = time.perf_counter()
-        # Restrict language to Mandarin or English: pick whichever of the two is more likely.
-        _, _, probs = self._model.detect_language(audio)
-        p = dict(probs)
-        lang = "zh" if p.get("zh", 0.0) >= p.get("en", 0.0) else "en"
+        if language == "nan":
+            return self._transcribe_taigi(audio, t0)
+        if language in ("zh", "en"):
+            lang = language
+        else:  # auto: restrict to Mandarin or English, whichever of the two is more likely
+            _, _, probs = self._model.detect_language(audio)
+            p = dict(probs)
+            lang = "zh" if p.get("zh", 0.0) >= p.get("en", 0.0) else "en"
         segments, _ = self._model.transcribe(
             audio, language=lang, beam_size=5, vad_filter=True,
             initial_prompt=ZH_PROMPT if lang == "zh" else None,
             condition_on_previous_text=False,
         )
-        text = "".join(s.text for s in segments).strip()
-        if lang == "zh":
-            text = to_taiwan(text)
+        # Always convert: even with English selected, Mandarin speech may come out as (Simplified) Chinese.
+        text = to_taiwan("".join(s.text for s in segments).strip())
         return Transcript(text, lang, len(audio) / SAMPLE_RATE, time.perf_counter() - t0)
+
+    def _transcribe_taigi(self, audio: np.ndarray, t0: float) -> Transcript:
+        if self._taigi is None:
+            raise RuntimeError("台語 recognition is not enabled (VV_TAIGI=0)")
+        # Breeze-ASR-26 has no Taigi language token; it was fine-tuned to write Mandarin characters ("zh").
+        segments, _ = self._taigi.transcribe(
+            audio, language="zh", beam_size=5, vad_filter=True, condition_on_previous_text=False)
+        text = _CJK_SPACE.sub("", to_taiwan("".join(s.text for s in segments).strip()))
+        return Transcript(text, "nan", len(audio) / SAMPLE_RATE, time.perf_counter() - t0)

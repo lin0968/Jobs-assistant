@@ -32,6 +32,7 @@ async function pollHealth() {
     const r = await fetch("/api/health", { cache: "no-store" });
     const h = await r.json();
     state.browserImage = h.browser_image;
+    document.getElementById("langTaigi").hidden = !h.taigi;
     els.imagePanel.hidden = !h.browser_image;
     if (h.ready) { state.ready = true; setStatus("Ready", "ready"); updateButtons(); return; }
     setStatus(h.error ? "Error" : "Starting…", h.error ? "error" : "loading");
@@ -231,13 +232,14 @@ for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
   els.talk.addEventListener(ev, () => { holding = false; pressEnd(); });
 }
 els.talk.addEventListener("contextmenu", (e) => e.preventDefault());
-// Desktop: hold the space bar (when not typing).
+// Desktop: hold the space bar (not while a form control such as the text box or language radio has focus).
+const inFormControl = () => ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
 document.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || e.repeat || document.activeElement === els.textInput) return;
+  if (e.code !== "Space" || e.repeat || inFormControl()) return;
   e.preventDefault(); holding = true; pressStart();
 });
 document.addEventListener("keyup", (e) => {
-  if (e.code !== "Space" || document.activeElement === els.textInput) return;
+  if (e.code !== "Space" || (inFormControl() && !state.recording)) return;
   e.preventDefault(); holding = false; pressEnd();
 });
 
@@ -261,6 +263,8 @@ async function send({ audio, audioName, text, image }) {
   if (text) fd.append("text", text);
   if (image) fd.append("image", image, "frame.jpg");
   fd.append("speak", els.speakToggle.checked ? "1" : "0");
+  // speech language chosen on the page (國語 / 台語 / English); 台語 replies come back in Mandarin
+  if (audio) fd.append("lang", document.querySelector('input[name="lang"]:checked').value);
 
   const thumb = image ? URL.createObjectURL(image) : null;
   const userLi = addMsg("user", text || "…", { thumb });

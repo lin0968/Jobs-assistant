@@ -36,6 +36,13 @@ class Config:
     asr_repo: str = "deepdml/faster-whisper-large-v3-turbo-ct2"
     asr_revision: str = "4df90f75321148c3a29a9e2351b7ddf8f5b115a8"
 
+    # --- Taiwanese (台語) speech input: MediaTek Breeze-ASR-26 (Apache-2.0), Taigi speech -> Mandarin text.
+    # Converted to CTranslate2 fp16 (scripts/convert_breeze.py). ~3.5 GB GPU (fp16) or ~1.8 GB (int8_float16).
+    taigi_repo: str = "MediaTek-Research/Breeze-ASR-26"
+    taigi_revision: str = "7b992682e7f5ceedd0a41ebec240f01ba469d19e"
+    taigi_enabled: bool = _env("VV_TAIGI", "1") == "1"
+    taigi_compute: str = _env("VV_TAIGI_COMPUTE", "float16")  # float16 | int8_float16
+
     # --- text-to-speech (MeloTTS zh_en via sherpa-onnx, CPU) ---
     tts_threads: int = int(_env("VV_TTS_THREADS", "8"))
     tts_speed: float = float(_env("VV_TTS_SPEED", "1.0"))
@@ -59,6 +66,10 @@ class Config:
     @property
     def asr_path(self) -> Path:
         return self.models_dir / "whisper-large-v3-turbo"
+
+    @property
+    def taigi_path(self) -> Path:
+        return self.models_dir / "breeze-asr-26-ct2"
 
     @property
     def tts_melo_path(self) -> Path:

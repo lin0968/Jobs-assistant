@@ -47,9 +47,9 @@ class Assistant:
         self.asr.shutdown()
         self.llm.shutdown()
 
-    async def transcribe(self, audio: np.ndarray):
+    async def transcribe(self, audio: np.ndarray, language: str | None = None):
         async with self._asr_lock:
-            return await asyncio.to_thread(self.asr.transcribe, audio)
+            return await asyncio.to_thread(self.asr.transcribe, audio, language)
 
     async def reply(self, text: str, image: Image.Image | None, history: list[Turn],
                     speak: bool = True, t0: float | None = None,
@@ -62,7 +62,7 @@ class Assistant:
         next_to_emit = 0
         # Voice for the whole reply: English (Kokoro) when the user spoke English; Chinese/mixed (MeloTTS)
         # when they spoke Mandarin; for typed input, decided by the first sentence of the reply.
-        english: bool | None = {"en": True, "zh": False}.get(language or "")
+        english: bool | None = {"en": True, "zh": False, "nan": False}.get(language or "")
 
         def speak_sentence(sent: str) -> None:
             nonlocal english
@@ -107,9 +107,10 @@ class Assistant:
         yield Event("done", text=full.strip(), timings=timings)
 
     async def voice_turn(self, audio: np.ndarray, image: Image.Image | None,
-                         history: list[Turn]) -> AsyncIterator[Event]:
+                         history: list[Turn], language: str | None = None) -> AsyncIterator[Event]:
+        """language: "zh" | "en" | "nan" (台語, replies in Mandarin) | None (auto Mandarin/English)."""
         t0 = time.perf_counter()
-        tr = await self.transcribe(audio)
+        tr = await self.transcribe(audio, language)
         yield Event("transcript", text=tr.text, timings={"asr_s": tr.seconds_asr, "language": tr.language,
                                                          "audio_s": tr.seconds_audio})
         if not tr.text:
