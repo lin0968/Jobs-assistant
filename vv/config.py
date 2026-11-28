@@ -5,7 +5,7 @@ This app needs no secrets: the login is done by Caddy (basic_auth) in front of 1
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

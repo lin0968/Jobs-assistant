@@ -224,8 +224,8 @@ async def turn(request: Request,
                 gen = a.reply(tr.text, frame, history, speak=want_audio, t0=t0, language=tr.language)
             else:
                 # typed text: Chinese characters -> reply in Chinese, otherwise English
-                lang = "zh" if has_chinese(text) else "en"
-                gen = a.reply(text, frame, history, speak=want_audio, t0=t0, language=lang)
+                text_lang = "zh" if has_chinese(text) else "en"
+                gen = a.reply(text, frame, history, speak=want_audio, t0=t0, language=text_lang)
             async for ev in gen:
                 if ev.kind == "text":
                     yield _line({"type": "delta", "text": ev.text})
