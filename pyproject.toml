@@ -1,0 +1,22 @@
+[project]
+name = "vision-voice"
+version = "0.1.0"
+description = "Voice + vision assistant web page (Qwen3.5-2B, faster-whisper, MeloTTS)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "vllm>=0.34",
+    "transformers>=5.0",
+    "huggingface_hub",
+    "pillow",
+    "opencc-python-reimplemented",
+    "faster-whisper>=1.2",
+    "sherpa-onnx>=2.0",
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "numpy",
+    "soundfile",
+]
+
+[tool.uv]
+package = false

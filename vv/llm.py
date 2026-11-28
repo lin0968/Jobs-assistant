@@ -1,0 +1,125 @@
+"""Qwen3.5-2B vision chat, run by vLLM inside this process.
+
+Input per turn: optional current image + user text + short text-only history.
+Only the current turn carries an image; earlier images are never kept.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from dataclasses import dataclass
+from typing import AsyncIterator
+
+from PIL import Image
+
+from .config import CONFIG, Config
+from .textnorm import to_taiwan
+
+SYSTEM_PROMPT = (
+    "You are a helpful voice assistant that can see images from the user's camera or photos. "
+    "Answer briefly and naturally, as speech: 1 to 3 short sentences, no lists, no markdown, no emoji. "
+    "Reply in the user's language. When replying in Chinese, always use Traditional Chinese characters "
+    "and Taiwan usage (繁體中文、台灣用語). If an image is provided, base your answer on what is visible; "
+    "if you are unsure, say so."
+)
+
+
+@dataclass
+class Turn:
+    role: str  # "user" | "assistant"
+    text: str
+
+
+def prepare_image(img: Image.Image, max_side: int) -> Image.Image:
+    img = img.convert("RGB")
+    w, h = img.size
+    scale = max_side / max(w, h)
+    if scale < 1:
+        img = img.resize((round(w * scale), round(h * scale)), Image.Resampling.LANCZOS)
+    return img
+
+
+class VisionLLM:
+    def __init__(self, cfg: Config = CONFIG):
+        self.cfg = cfg
+        self._engine = None
+        self._processor = None
+
+    def start(self) -> None:
+        from transformers import AutoProcessor
+        from vllm import AsyncEngineArgs, AsyncLLMEngine
+
+        path = str(self.cfg.llm_path)
+        self._processor = AutoProcessor.from_pretrained(path)
+        args = AsyncEngineArgs(
+            model=path,
+            gpu_memory_utilization=self.cfg.llm_gpu_memory_utilization,
+            max_model_len=self.cfg.llm_max_model_len,
+            limit_mm_per_prompt={"image": 1, "video": 0},
+            max_num_seqs=4,
+            disable_log_stats=True,
+        )
+        self._engine = AsyncLLMEngine.from_engine_args(args)
+
+    def shutdown(self) -> None:
+        if self._engine is not None:
+            try:
+                self._engine.shutdown()
+            finally:
+                self._engine = None
+
+    def build_prompt(self, text: str, history: list[Turn], has_image: bool) -> str:
+        msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]}]
+        for t in history[-2 * self.cfg.history_turns:]:
+            msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
+        content: list[dict] = []
+        if has_image:
+            content.append({"type": "image"})
+        content.append({"type": "text", "text": text})
+        msgs.append({"role": "user", "content": content})
+        return self._processor.apply_chat_template(
+            msgs, tokenize=False, add_generation_prompt=True,
+            enable_thinking=self.cfg.llm_enable_thinking,
+        )
+
+    async def stream(self, text: str, image: Image.Image | None = None,
+                     history: list[Turn] | None = None) -> AsyncIterator[str]:
+        """Yield text deltas (already converted to Taiwan Traditional where Chinese)."""
+        from vllm import SamplingParams
+
+        assert self._engine is not None, "call start() first"
+        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None)}
+        if image is not None:
+            prompt["multi_modal_data"] = {"image": prepare_image(image, self.cfg.image_max_side)}
+        params = SamplingParams(
+            max_tokens=self.cfg.llm_max_new_tokens,
+            temperature=self.cfg.llm_temperature, top_p=0.8, top_k=20,
+            presence_penalty=1.5,
+        )
+        sent = ""
+        async for out in self._engine.generate(prompt, params, request_id=uuid.uuid4().hex):
+            full = to_taiwan(out.outputs[0].text)
+            # OpenCC is per-character/phrase; re-convert the full text and emit the new tail.
+            if len(full) > len(sent) and full.startswith(sent):
+                yield full[len(sent):]
+                sent = full
+        # final text may differ only if a phrase conversion changed earlier characters
+        if full != sent and full.startswith(sent):
+            yield full[len(sent):]
+
+    async def answer(self, text: str, image: Image.Image | None = None,
+                     history: list[Turn] | None = None) -> tuple[str, dict]:
+        t0 = time.perf_counter()
+        first = None
+        parts: list[str] = []
+        async for d in self.stream(text, image, history):
+            if first is None:
+                first = time.perf_counter() - t0
+            parts.append(d)
+        total = time.perf_counter() - t0
+        return "".join(parts).strip(), {"first_token_s": first, "total_s": total}
+
+
+def run_sync(coro):
+    return asyncio.get_event_loop().run_until_complete(coro)
