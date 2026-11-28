@@ -18,3 +18,9 @@ Voice + vision assistant on a web page (Qwen3.5-2B, speech in, speech out, camer
 ## Privacy defaults
 - No image or audio storage by default: only the current frame and the current utterance are kept in memory.
 - The GPU is shared with `grade9-chat`: keep this app's GPU memory bounded (see config).
+
+## Current status (save point 2026-11-28)
+See README.md "Status". Live: vision-voice.service (in-app login, 台語 enabled), Caddy vision block without
+basic_auth. Next: Phase 5 README; 台語 accuracy once the user adds recordings to data/taigi_clips/.
+Testing rule: real-model/browser tests only against a scratch instance (port 7871, reduced memory env vars),
+never the live service; tests must point VV_USERS_FILE at a temp file.
