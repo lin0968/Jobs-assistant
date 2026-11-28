@@ -1,0 +1,47 @@
+# systemd unit for vision-voice (voice + vision assistant). Contains no secrets.
+# Install (as root):  install -m 644 deploy/vision-voice.service /etc/systemd/system/
+# NOT enabled at boot on purpose: start/stop by hand (the GPU is shared with grade9-tutor).
+[Unit]
+Description=vision-voice: voice + vision assistant (Qwen3.5-2B, Whisper, MeloTTS/Kokoro) on 127.0.0.1:7870
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lin0968797373
+Group=lin0968797373
+WorkingDirectory=/home/lin0968797373/vision-voice
+ExecStart=/home/lin0968797373/vision-voice/.venv/bin/python -m vv.server
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Models are local (./models); never download at runtime, no telemetry.
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=VLLM_NO_USAGE_STATS=1
+Environment=DO_NOT_TRACK=1
+# Optional overrides (non-secret), e.g. Environment=VV_LLM_GPU_MEM=0.30
+
+# Model loading takes ~75 s (longer on the very first start: kernel compilation).
+TimeoutStartSec=600
+# SIGTERM -> uvicorn graceful shutdown -> models released (~5 s); then the whole cgroup is killed.
+KillSignal=SIGTERM
+KillMode=control-group
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=15
+
+# Hardening. The GPU (/dev/nvidia*) must stay visible, so no PrivateDevices.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# Kernel/compile caches of vLLM, Triton and FlashInfer must stay writable.
+ReadWritePaths=/home/lin0968797373/.cache /home/lin0968797373/.triton /home/lin0968797373/.config/vllm
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

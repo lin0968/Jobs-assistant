@@ -1,0 +1,26 @@
+
+# vision-voice: HTTPS + basic auth in front of the app on 127.0.0.1:7870.
+# Appended to /etc/caddy/Caddyfile by the user (see deploy/DEPLOY.md); the existing site blocks stay unchanged.
+# REPLACE_WITH_CADDY_HASH is replaced at install time with the output of `caddy hash-password`
+# (never commit the real hash).
+vision.104-155-230-247.sslip.io {
+	basic_auth {
+		vision REPLACE_WITH_CADDY_HASH
+	}
+	# Voice clip + photo per request; the app enforces its own smaller limits.
+	request_body {
+		max_size 20MB
+	}
+	# No `encode` directive on purpose: no compression (keeps the streamed reply immediate).
+	reverse_proxy 127.0.0.1:7870 {
+		# Flush every streamed line at once (NDJSON reply stream).
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	# No access log, same as the existing sites.
+}
