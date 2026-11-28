@@ -26,6 +26,11 @@ class Config:
     # Fraction of TOTAL GPU memory vLLM may use (L4 = 23 GB -> ~7.6 GB). Shared GPU: keep it bounded.
     llm_gpu_memory_utilization: float = float(_env("VV_LLM_GPU_MEM", "0.33"))
     llm_max_model_len: int = int(_env("VV_LLM_MAX_LEN", "8192"))
+    # Fixed KV-cache size in bytes (0 = derive it from llm_gpu_memory_utilization). Used to squeeze a scratch
+    # test instance next to the live service.
+    llm_kv_cache_bytes: int = int(_env("VV_LLM_KV_CACHE_BYTES", "0"))
+    # Tokens per prefill step (0 = vLLM default). Lower values shrink peak activation memory.
+    llm_max_batch_tokens: int = int(_env("VV_LLM_MAX_BATCH_TOKENS", "0"))
     llm_max_new_tokens: int = int(_env("VV_LLM_MAX_NEW_TOKENS", "384"))
     llm_temperature: float = float(_env("VV_LLM_TEMPERATURE", "0.7"))
     llm_enable_thinking: bool = _env("VV_LLM_THINKING", "0") == "1"
@@ -35,6 +40,7 @@ class Config:
     # --- speech recognition (faster-whisper large-v3-turbo, CTranslate2, pinned revision) ---
     asr_repo: str = "deepdml/faster-whisper-large-v3-turbo-ct2"
     asr_revision: str = "4df90f75321148c3a29a9e2351b7ddf8f5b115a8"
+    asr_compute: str = _env("VV_ASR_COMPUTE", "float16")  # float16 | int8_float16
 
     # --- Taiwanese (台語) speech input: MediaTek Breeze-ASR-26 (Apache-2.0), Taigi speech -> Mandarin text.
     # Converted to CTranslate2 fp16 (scripts/convert_breeze.py). ~3.5 GB GPU (fp16) or ~1.8 GB (int8_float16).

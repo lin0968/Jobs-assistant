@@ -46,7 +46,7 @@ class SpeechRecognizer:
 
     def start(self) -> None:
         from faster_whisper import WhisperModel
-        self._model = WhisperModel(str(self.cfg.asr_path), device="cuda", compute_type="float16")
+        self._model = WhisperModel(str(self.cfg.asr_path), device="cuda", compute_type=self.cfg.asr_compute)
         if self.cfg.taigi_enabled:
             self._taigi = WhisperModel(str(self.cfg.taigi_path), device="cuda", compute_type=self.cfg.taigi_compute)
 

@@ -72,6 +72,8 @@ class VisionLLM:
             limit_mm_per_prompt={"image": 1, "video": 0},
             max_num_seqs=4,
             disable_log_stats=True,
+            **({"max_num_batched_tokens": self.cfg.llm_max_batch_tokens} if self.cfg.llm_max_batch_tokens else {}),
+            **({"kv_cache_memory_bytes": self.cfg.llm_kv_cache_bytes} if self.cfg.llm_kv_cache_bytes else {}),
         )
         self._engine = AsyncLLMEngine.from_engine_args(args)
 

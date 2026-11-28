@@ -6,7 +6,7 @@ or CSP errors, camera preview, hold-to-talk voice turn with the camera frame, au
 text fallback, conversation history, "New chat", and no horizontal overflow on the phone.
 Screenshots go to data/phase3_shots/ (git-ignored).
 
-Needs the server running on 127.0.0.1:7870.  Run: .venv/bin/python scripts/phase3_browser_test.py
+Needs a scratch instance running (VV_TEST_URL, default http://127.0.0.1:7871), not the live service.  Run: .venv/bin/python scripts/phase3_browser_test.py
 """
 from __future__ import annotations
 
@@ -24,7 +24,10 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 from scripts.phase1_vision_test import img_shapes, img_sign_en, img_sign_zh  # noqa: E402
 from vv.config import ROOT  # noqa: E402
 
-URL = "http://127.0.0.1:7870/"
+import os  # noqa: E402
+
+# Use a scratch instance, not the live service, e.g. VV_TEST_URL=http://127.0.0.1:7871
+URL = os.environ.get("VV_TEST_URL", "http://127.0.0.1:7871").rstrip("/") + "/"
 SHOTS = ROOT / "data" / "phase3_shots"
 CLIPS = ROOT / "data" / "test_clips"
 TMP = Path(tempfile.mkdtemp(prefix="vv-p3-"))
