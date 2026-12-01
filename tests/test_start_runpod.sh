@@ -13,6 +13,9 @@ ok()   { echo "  ok   $1"; pass=$((pass+1)); }
 bad()  { echo "  FAIL $1"; fail=$((fail+1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 apppid() { cat "$VV_RUN_DIR/app.pid" 2>/dev/null; }
+# Supervisors of THIS test only (identified by our temp VV_RUN_DIR): the live service may be running too.
+nsup() { local n=0 p; for p in $(pgrep -f "start_runpod.sh _supervise"); do
+  tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "VV_RUN_DIR=$VV_RUN_DIR" && n=$((n+1)); done; echo $n; }
 wait_ready() { for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$VV_PORT/login" && return 0; sleep 0.1; done; return 1; }
 
 cat > "$T/dummy.py" <<'EOF'
@@ -39,7 +42,7 @@ export VV_APP_CMD="$PY $T/dummy.py normal"
 out="$(bash $S start)";  check "start -> started" '[[ "$out" == started* ]]'
 check "app answers on /login" 'wait_ready'
 out="$(bash $S start)";  check "second start -> already running" '[[ "$out" == "already running"* ]]'
-check "exactly one supervisor process" '[[ "$(pgrep -fc "start_runpod.sh _supervise")" == 1 ]]'
+check "exactly one supervisor process" '[[ "$(nsup)" == 1 ]]'
 out="$(bash $S status)"; check "status shows running + ready" '[[ "$out" == *"supervisor: running"* && "$out" == *"ready:      yes"* ]]'
 
 echo "== restart after a crash"
@@ -50,7 +53,7 @@ check "crash and restart noted in the log" 'grep -q "exited unexpectedly (code 1
 
 echo "== clean stop"
 p="$(apppid)"; out="$(bash $S stop)"
-check "stop -> stopped, no processes left" '[[ "$out" == stopped ]] && ! kill -0 "$p" 2>/dev/null && [[ "$(pgrep -fc "start_runpod.sh _supervise")" == 0 ]]'
+check "stop -> stopped, no processes left" '[[ "$out" == stopped ]] && ! kill -0 "$p" 2>/dev/null && [[ "$(nsup)" == 0 ]]'
 check "port is free" '! curl -s -o /dev/null "http://127.0.0.1:$VV_PORT/login"'
 out="$(bash $S stop)";   check "stop again -> not running" '[[ "$out" == "not running" ]]'
 out="$(bash $S status)"; check "status -> not running" '[[ "$out" == *"supervisor: not running"* ]]'
@@ -68,7 +71,7 @@ bash $S start >/dev/null
 for _ in $(seq 1 300); do grep -q "giving up" "$VV_LOG_DIR/app.log" 2>/dev/null && break; sleep 0.1; done
 check "gave up after 5 crashes (pauses 1+2+4+8 s)" 'grep -q "5 crashes within 10 minutes: giving up" "$VV_LOG_DIR/app.log"'
 sleep 0.5
-check "supervisor exited after giving up" '[[ "$(pgrep -fc "start_runpod.sh _supervise")" == 0 ]]'
+check "supervisor exited after giving up" '[[ "$(nsup)" == 0 ]]'
 
 echo "== log rotation"
 export VV_APP_CMD="$PY $T/dummy.py normal"

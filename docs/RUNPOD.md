@@ -18,7 +18,8 @@ Breeze fp16 5.7 GB). `scripts/runpod_env.sh` sets this for every card size; over
    - Additional filters → **CUDA version: 13.0** (or newer). The pinned stack (vLLM 0.34.0, torch 2.14.0) needs
      a CUDA 13 driver. On a 12.9 host `setup_runpod.sh` falls back to vLLM 0.32.0 (untested; the selftest
      checks it); below 12.9 it stops.
-   - Template: **Runpod PyTorch 2.8.0**. Container disk: 20 GB is enough (nothing of ours lives there).
+   - Template: **Runpod PyTorch 2.8.0**. Container disk: 20 GB or more (the app's fast-start copy of the venv,
+     ~11 GB, lives there; everything else of ours is on the volume).
    - Volume mount path: **/workspace**.
    - **Expose HTTP ports: 7870** (keep the template's 8888 only if you use Jupyter). Expose TCP 22 if you want
      SSH/scp.
@@ -81,7 +82,7 @@ bash scripts/selftest.sh --quick    # without the GPU end-to-end run
 ## 4. Start, status, logs, stop
 
 ```bash
-bash scripts/start_runpod.sh start     # background; ready after ~1.5 min (~4 min on the very first start)
+bash scripts/start_runpod.sh start     # background; see "Start time" below
 bash scripts/start_runpod.sh status    # supervisor/app state, readiness, GPU memory, public URL
 bash scripts/start_runpod.sh logs      # follow logs/app.log (Ctrl+C)
 bash scripts/start_runpod.sh restart   # after code changes (logs everybody out)
@@ -94,6 +95,21 @@ within 10 minutes and says so in the log). Logs: `logs/app.log`, rotated at each
 timings, sizes and login events, never content, passwords or tokens.
 
 The app does not start by itself when the pod starts; run `start_runpod.sh start` after each pod start.
+
+**Start time.** The network volume is slow for many small files (~9 ms per file open; large files read at
+~600 MB/s), and Python/vLLM opens tens of thousands of files at start, in two processes. Measured on an L4
+pod (2026-12-01) with the app running from `.venv` on the volume: **603 s** until "models loaded". So
+`start_runpod.sh` runs the app from a copy of `.venv` and its Python on the container disk
+(`/root/.vv-local`, ~11 GB of the 20+ GB container disk), made by `scripts/local_venv.py`:
+
+- made once per pod start (the container disk is reset then): ~2.5 min (copy ~2 min, byte-compile ~25 s);
+  app restarts reuse it; it is remade automatically when `.venv` changes (after `setup_runpod.sh`);
+- importing torch + vLLM + transformers + faster-whisper: 4 s from the copy vs 91 s from the volume;
+- if the copy cannot be made (e.g. the container disk is too small) the app starts from the volume as before
+  (slow); the log says which Python is used (`[supervisor] app python: ...`), and `status` shows the copy's
+  state. `VV_LOCAL_VENV=0` in `runpod.env` turns the copy off; `python3 scripts/local_venv.py drop` deletes it.
+
+Container disk: keep it at 20 GB or more (section 1).
 
 ## 5. Users
 

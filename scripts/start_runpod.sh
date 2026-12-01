@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run vision-voice in a RunPod pod (no systemd there): a small supervisor keeps one app instance running.
 #
-#   bash scripts/start_runpod.sh start     start in the background (returns at once; ~1.5 min until ready,
-#                                          ~4 min on the very first start while GPU kernels compile)
+#   bash scripts/start_runpod.sh start     start in the background (returns at once; a few minutes until
+#                                          ready, +~2.5 min after a pod start for the venv copy, see below)
 #   bash scripts/start_runpod.sh stop      clean stop (SIGTERM, up to 30 s, then kill); frees the GPU
 #   bash scripts/start_runpod.sh restart
 #   bash scripts/start_runpod.sh status    supervisor/app state, readiness, GPU memory, public URL
@@ -11,6 +11,9 @@
 # The app listens on 0.0.0.0:7870 with VV_TRUST_PROXY=1 (RunPod's HTTPS proxy). Logs: logs/app.log (rotated at
 # each start, 5 kept). Restart on crash with growing pauses (10 s ... 5 min); gives up after 5 crashes within
 # 10 minutes. Single instance: a lock file; a second "start" only reports that it is already running.
+#
+# Python: the app runs from a copy of .venv on the container disk (scripts/local_venv.py; made once per pod
+# start, ~2 min, then reused), falling back to .venv on the network volume. VV_LOCAL_VENV=0 disables the copy.
 #
 # Testing only: VV_APP_CMD (command instead of the app), VV_PORT, VV_RESTART_BASE_S, VV_STOP_TIMEOUT_S,
 # VV_RUN_DIR, VV_LOG_DIR.
@@ -35,7 +38,23 @@ app_cmd() {
     eval "exec $VV_APP_CMD"
   fi
   export VV_BIND="${VV_BIND:-0.0.0.0}" VV_PORT="$PORT" VV_TRUST_PROXY=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-  exec "$APP/.venv/bin/python" -m vv.server
+  exec "$(app_python)" -m vv.server
+}
+
+# Python for the app: a copy of .venv on the container disk (fast start; made once per pod start by
+# scripts/local_venv.py), or .venv on the network volume if the copy cannot be made. VV_LOCAL_VENV=0: always
+# the volume.
+app_python() {
+  local py="$APP/.venv/bin/python" local_py
+  if [[ "${VV_LOCAL_VENV:-1}" == 1 ]]; then
+    if local_py="$("$py" -I "$APP/scripts/local_venv.py" ensure)" && [[ -x "$local_py" ]]; then
+      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [supervisor] app python: $local_py (container disk)" >&2
+      echo "$local_py"; return
+    fi
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [supervisor] local copy failed: running from the network volume (slow start)" >&2
+  fi
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [supervisor] app python: $py (network volume)" >&2
+  echo "$py"
 }
 
 rotate_logs() {
@@ -100,7 +119,7 @@ cmd_start() {
   for _ in $(seq 1 50); do is_running && break; sleep 0.1; done
   if is_running; then
     echo "started (supervisor pid $(pidof_file "$RUN/supervisor.pid")); log: $LOG"
-    echo "ready in ~1.5 min (first start ~4 min); check with: bash scripts/start_runpod.sh status"
+    echo "ready in a few minutes (+~2.5 min after a pod start: venv copy); check with: bash scripts/start_runpod.sh status"
   else
     echo "error: the supervisor did not start; see $LOG" >&2; exit 1
   fi
@@ -127,10 +146,11 @@ cmd_status() {
   if alive "$sp"; then echo "supervisor: running (pid $sp)"; else echo "supervisor: not running"; fi
   if alive "$ap"; then echo "app:        running (pid $ap, since $(ps -o lstart= -p "$ap" 2>/dev/null | xargs))"
   else echo "app:        not running"; fi
+  [[ -x "$APP/.venv/bin/python" ]] && echo "local venv: $("$APP/.venv/bin/python" -I "$APP/scripts/local_venv.py" status 2>/dev/null)"
   code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$PORT/login" || true)"
   case "$code" in
     200) echo "ready:      yes (http://127.0.0.1:$PORT/login answers)" ;;
-    000) echo "ready:      no (port $PORT not answering yet; models load for ~1.5 min)" ;;
+    000) echo "ready:      no (port $PORT not answering yet; copying the venv and/or loading the models)" ;;
     *)   echo "ready:      no (HTTP $code)" ;;
   esac
   command -v nvidia-smi >/dev/null && echo "GPU:        $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | head -1)"
@@ -147,5 +167,6 @@ case "${1:-}" in
   logs)       touch "$LOG"; tail -n 100 -F "$LOG" ;;
   _supervise) supervise ;;
   _app)       app_cmd ;;
+  _python)    app_python ;;                # testing: which python the app would use
   *) echo "usage: bash $0 start|stop|restart|status|logs" >&2; exit 2 ;;
 esac
