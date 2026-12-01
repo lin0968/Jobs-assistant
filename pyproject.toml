@@ -17,10 +17,13 @@ dependencies = [
     "numpy",
     "soundfile",
     "av",
+    "bcrypt",
+    # CTranslate2 (faster-whisper) loads libcublas.so.12; ship it in the venv (see vv/asr.py preload)
+    "nvidia-cublas-cu12==12.9.3.13",
 ]
 
 [dependency-groups]
-dev = ["playwright"]  # browser test (scripts/phase3_browser_test.py)
+dev = ["playwright", "pytest", "pyflakes"]  # tests (scripts/phase3_browser_test.py, tests/)
 
 [tool.uv]
 package = false

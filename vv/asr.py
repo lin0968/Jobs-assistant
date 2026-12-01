@@ -13,6 +13,7 @@ import io
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -24,6 +25,24 @@ ZH_PROMPT = "以下是繁體中文的對話，使用台灣用語。"
 LANGUAGES = ("zh", "en", "nan")
 # Breeze-ASR-26 separates phrases with spaces; remove spaces between CJK characters/punctuation.
 _CJK_SPACE = re.compile(r"(?<=[\u3000-\u303f\u3400-\u9fff\uff00-\uffef])\s+(?=[\u3000-\u303f\u3400-\u9fff\uff00-\uffef])")
+
+
+def preload_cuda12_libs() -> str | None:
+    """CTranslate2 (faster-whisper) dlopens libcublas.so.12 / libcublasLt.so.12. Load the copies from the
+    pip package nvidia-cublas-cu12 first, so the venv does not depend on a system CUDA 12 toolkit (a fresh
+    RunPod pod or a CUDA-13-only host may not have one). Returns the directory used, or None."""
+    import ctypes
+    import importlib.util
+    spec = importlib.util.find_spec("nvidia.cublas")
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    lib = Path(list(spec.submodule_search_locations)[0]) / "lib"
+    try:
+        for name in ("libcublasLt.so.12", "libcublas.so.12"):
+            ctypes.CDLL(str(lib / name), mode=ctypes.RTLD_GLOBAL)
+    except OSError:
+        return None
+    return str(lib)
 
 
 @dataclass
@@ -45,6 +64,7 @@ class SpeechRecognizer:
         return self._taigi is not None
 
     def start(self) -> None:
+        preload_cuda12_libs()
         from faster_whisper import WhisperModel
         self._model = WhisperModel(str(self.cfg.asr_path), device="cuda", compute_type=self.cfg.asr_compute)
         if self.cfg.taigi_enabled:

@@ -62,8 +62,28 @@ class Config:
     ipcam_url: str = _env("VV_IPCAM_URL", "")  # credentials must NOT go here in git; use the env
 
     # --- web ---
-    host: str = _env("VV_HOST", "127.0.0.1")
+    # Bind address: 127.0.0.1 behind Caddy (default); 0.0.0.0 on RunPod (its HTTPS proxy reaches the pod).
+    host: str = _env("VV_BIND", _env("VV_HOST", "127.0.0.1"))
     port: int = int(_env("VV_PORT", "7870"))
+    # Behind a reverse proxy that is not on 127.0.0.1 (RunPod): take the client IP from X-Forwarded-For
+    # (right-most public address) and accept the forwarded host for the Origin check. Off by default.
+    trust_proxy: bool = _env("VV_TRUST_PROXY", "0") == "1"
+    # Public origin of the page for the Origin (CSRF) check, e.g. https://abc123-7870.proxy.runpod.net.
+    # On RunPod it defaults to this pod's own proxy origin, built from RUNPOD_POD_ID and the port.
+    public_origin: str = _env("VV_PUBLIC_ORIGIN", "")
+    runpod_pod_id: str = _env("RUNPOD_POD_ID", "")
+    # Accept ANY https://*.proxy.runpod.net origin. Unsafe (other pods are the "same site" for browsers,
+    # because proxy.runpod.net is not a public suffix); only for debugging.
+    allow_any_runpod_origin: bool = _env("VV_ALLOW_ANY_RUNPOD_ORIGIN", "0") == "1"
+
+    @property
+    def allowed_origins(self) -> set[str]:
+        out = set()
+        if self.public_origin:
+            out.add(self.public_origin.rstrip("/").lower())
+        if self.runpod_pod_id:
+            out.add(f"https://{self.runpod_pod_id}-{self.port}.proxy.runpod.net".lower())
+        return out
 
     # --- login (in-app; users file outside git, see vv/auth.py and scripts/add_web_user.sh) ---
     users_file: Path = Path(_env("VV_USERS_FILE", str(ROOT / "data" / "users.json")))

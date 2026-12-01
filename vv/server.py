@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import json
 import logging
 import time
@@ -90,12 +91,25 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
 
 
 def _same_origin(request: Request) -> bool:
-    """Browsers send Origin on POST; it must match the Host the request was sent to (CSRF defence in
-    addition to SameSite=Strict). Requests without Origin (curl, scripts) are allowed."""
+    """Browsers send Origin on POST. It must be this site (CSRF defence; on RunPod SameSite alone is not
+    enough, because every *.proxy.runpod.net page counts as the same site). Allowed: the Host the request was
+    sent to; the forwarded host (only with VV_TRUST_PROXY=1); VV_PUBLIC_ORIGIN; this pod's own RunPod proxy
+    origin (RUNPOD_POD_ID); any *.proxy.runpod.net only with VV_ALLOW_ANY_RUNPOD_ORIGIN=1.
+    Requests without Origin (curl, scripts) are allowed."""
     origin = request.headers.get("origin")
     if not origin:
         return True
-    return urlsplit(origin).netloc.lower() == request.headers.get("host", "").lower()
+    o = urlsplit(origin)
+    netloc = o.netloc.lower()
+    if netloc and netloc == request.headers.get("host", "").lower():
+        return True
+    if CONFIG.trust_proxy and netloc and netloc == request.headers.get("x-forwarded-host", "").lower():
+        return True
+    if f"{o.scheme}://{netloc}" in CONFIG.allowed_origins:
+        return True
+    if CONFIG.allow_any_runpod_origin and o.scheme == "https" and netloc.endswith(".proxy.runpod.net"):
+        return True
+    return False
 
 
 @app.middleware("http")
@@ -144,8 +158,20 @@ def _clear_cookie(resp: Response) -> None:
 
 
 def client_ip(request: Request) -> str:
-    # uvicorn applies X-Forwarded-For only from 127.0.0.1 (Caddy), see main()
-    return request.client.host if request.client else "?"
+    """Client IP for the login rate limit. Without VV_TRUST_PROXY, uvicorn applies X-Forwarded-For only for
+    connections from 127.0.0.1 (Caddy), see main(). With VV_TRUST_PROXY=1 (RunPod), use the right-most
+    public address in X-Forwarded-For: entries further left can be set by the client itself."""
+    direct = request.client.host if request.client else "?"
+    if not CONFIG.trust_proxy:
+        return direct
+    for part in reversed(request.headers.get("x-forwarded-for", "").split(",")):
+        try:
+            ip = ipaddress.ip_address(part.strip())
+        except ValueError:
+            continue
+        if ip.is_global:
+            return str(ip)
+    return direct
 
 
 # ---------------------------------------------------------------- login / logout
