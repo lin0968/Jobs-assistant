@@ -104,7 +104,8 @@ pod (2026-12-01) with the app running from `.venv` on the volume: **603 s** unti
 
 - made once per pod start (the container disk is reset then): ~2.5 min (copy ~2 min, byte-compile ~25 s);
   app restarts reuse it; it is remade automatically when `.venv` changes (after `setup_runpod.sh`);
-- importing torch + vLLM + transformers + faster-whisper: 4 s from the copy vs 91 s from the volume;
+- measured on the L4 pod (2026-12-01): **77 s** from start to "models loaded" with the copy, vs **603 s**
+  from the volume; importing torch + vLLM + transformers + faster-whisper: 4 s vs 91 s;
 - if the copy cannot be made (e.g. the container disk is too small) the app starts from the volume as before
   (slow); the log says which Python is used (`[supervisor] app python: ...`), and `status` shows the copy's
   state. `VV_LOCAL_VENV=0` in `runpod.env` turns the copy off; `python3 scripts/local_venv.py drop` deletes it.

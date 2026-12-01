@@ -4,8 +4,8 @@
 
 **Server (RunPod pod, NVIDIA L4 24 GB, EU-RO-1)**
 - Live: `scripts/start_runpod.sh` (supervisor), public URL `https://mwfah3s79bjfuo-7870.proxy.runpod.net/`.
-  Running since 2026-12-01 01:47 UTC, **still from `.venv` on the network volume** (started before the
-  fast-start fix). GPU ~11.4 GB for the app.
+  Restarted 2026-12-01 02:57 UTC from a shell (not by Claude), now **running from the fast-start copy**
+  (`/root/.vv-local`): models loaded in **77 s** (was 603 s from the volume). GPU ~11.4 GB for the app.
 - Repo `/workspace/vision-voice` (network volume), branch `master`, local git only.
 
 **Done today (all committed)**
@@ -27,12 +27,8 @@
 
 ## Open items (carry over)
 
-1. **Start-time measurement (Task 0c) pending.** The fast-start copy is ready (`local venv: current` in
-   `start_runpod.sh status`), but it takes effect only at the next live restart. **Do not restart without the
-   user's OK.** When the user restarts (`bash scripts/start_runpod.sh restart`; logs everyone out), read the
-   time from `logs/app.log` ("models loaded in …") and compare with 603 s on the volume. Expected: about
-   1.5–2.5 min (imports: 4 s from the copy vs 91 s from the volume). Then fix the timing text in
-   `docs/RUNPOD.md` and `scripts/start_runpod.sh` if needed.
+1. Task 0c is closed: the live restart at 02:57 UTC measured 77 s with the copy vs 603 s before (recorded in
+   `docs/RUNPOD.md`). Still unmeasured: the first start after a **pod** restart (copy ~2.5 min + ~77 s).
 2. After a **pod restart** the container disk is reset: the venv copy is remade automatically at the next app
    start (~2.5 min extra once); the apt packages for the desktop e2e tests (xvfb, Electron libraries) and
    `/root/.vv-desktop-build` are gone (rebuild ~2 min; apt list in `docs/DESKTOP_APP.md`).

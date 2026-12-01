@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run vision-voice in a RunPod pod (no systemd there): a small supervisor keeps one app instance running.
 #
-#   bash scripts/start_runpod.sh start     start in the background (returns at once; a few minutes until
-#                                          ready, +~2.5 min after a pod start for the venv copy, see below)
+#   bash scripts/start_runpod.sh start     start in the background (returns at once; ~1.5 min until ready,
+#                                          +~2.5 min after a pod start for the venv copy, see below)
 #   bash scripts/start_runpod.sh stop      clean stop (SIGTERM, up to 30 s, then kill); frees the GPU
 #   bash scripts/start_runpod.sh restart
 #   bash scripts/start_runpod.sh status    supervisor/app state, readiness, GPU memory, public URL
@@ -119,7 +119,7 @@ cmd_start() {
   for _ in $(seq 1 50); do is_running && break; sleep 0.1; done
   if is_running; then
     echo "started (supervisor pid $(pidof_file "$RUN/supervisor.pid")); log: $LOG"
-    echo "ready in a few minutes (+~2.5 min after a pod start: venv copy); check with: bash scripts/start_runpod.sh status"
+    echo "ready in ~1.5 min (+~2.5 min after a pod start: venv copy); check with: bash scripts/start_runpod.sh status"
   else
     echo "error: the supervisor did not start; see $LOG" >&2; exit 1
   fi
