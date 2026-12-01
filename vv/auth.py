@@ -33,6 +33,28 @@ def now() -> float:  # replaced in tests to control the clock
     return time.time()
 
 
+def modes_ignored_by(path: Path, mounts_file: str = "/proc/mounts") -> str | None:
+    """Name of the filesystem holding `path` if it is known to ignore chmod (the RunPod network volume is a
+    MooseFS FUSE mount, "mfs#..."), else None."""
+    try:
+        target = str(Path(path).resolve())
+        best = ("", "", "")
+        with open(mounts_file, encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                src, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
+                if (target == mnt or target.startswith(mnt.rstrip("/") + "/")) and len(mnt) >= len(best[1]):
+                    best = (src, mnt, fstype)
+    except OSError:
+        return None
+    src, mnt, fstype = best
+    if fstype.startswith("fuse") and src.startswith("mfs#"):
+        return f"the network volume {mnt} (MooseFS)"
+    return None
+
+
 class UserStore:
     """Reads the users file; re-reads it when its modification time or size changes."""
 
@@ -42,6 +64,7 @@ class UserStore:
         self._sig: tuple | None = None
         self._users: dict[str, bytes] = {}
         self._dummy = bcrypt.hashpw(b"dummy-password-for-timing", bcrypt.gensalt(12))
+        self._fs_noted = False
 
     def _load(self) -> None:
         try:
@@ -53,7 +76,14 @@ class UserStore:
         if sig == self._sig:
             return
         if st.st_mode & 0o077:
-            log.warning("users file %s is readable by group/others; run: chmod 600 %s", self.path, self.path)
+            fs = modes_ignored_by(self.path)
+            if fs is None:
+                log.warning("users file %s is readable by group/others; run: chmod 600 %s", self.path, self.path)
+            elif not self._fs_noted:
+                self._fs_noted = True
+                log.warning("users file %s is on %s, which ignores file modes (chmod has no effect); anyone "
+                            "with a shell in this pod or access to the volume can read the hashes, see "
+                            "docs/RUNPOD.md", self.path, fs)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             users = {}

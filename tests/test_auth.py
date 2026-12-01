@@ -176,3 +176,31 @@ def test_bad_users_file_is_safe(users_file, bad):
     store = auth.UserStore(users_file)
     assert store.names() == []
     assert not store.verify("x", "anything-at-all")
+
+
+def test_modes_ignored_by_detects_the_runpod_volume(tmp_path):
+    mounts = tmp_path / "mounts"
+    mounts.write_text("overlay / overlay rw 0 0\n"
+                      "mfs#euro.runpod.net:9421 /workspace fuse rw,nosuid 0 0\n"
+                      "sshfs#u@h:/x /mnt/ssh fuse.sshfs rw 0 0\n")
+    f = auth.modes_ignored_by
+    assert "MooseFS" in f("/workspace/vision-voice/data/users.json", str(mounts))
+    assert f("/workspace", str(mounts)) is not None
+    assert f("/workspacex/users.json", str(mounts)) is None  # prefix, not a sub-path
+    assert f("/tmp/users.json", str(mounts)) is None
+    assert f("/mnt/ssh/users.json", str(mounts)) is None  # other FUSE filesystems honour chmod
+    assert f("/x", str(tmp_path / "missing")) is None
+
+
+def test_mode_warning_on_ignoring_fs_logged_once(tmp_path, monkeypatch, caplog):
+    p = tmp_path / "users.json"
+    write_users(p, {"alice": bcrypt.hashpw(b"pw", bcrypt.gensalt(4)).decode()})
+    p.chmod(0o666)
+    monkeypatch.setattr(auth, "modes_ignored_by", lambda path: "the network volume /x (MooseFS)")
+    s = auth.UserStore(p)
+    with caplog.at_level("WARNING", logger="vision-voice.auth"):
+        s.names()
+        p.write_text(p.read_text() + " ")  # changed file -> reloaded
+        s.names()
+    msgs = [r.getMessage() for r in caplog.records]
+    assert sum("ignores file modes" in m for m in msgs) == 1 and not any("run: chmod" in m for m in msgs)
