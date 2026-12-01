@@ -11,3 +11,6 @@ logs/
 .tools/
 .cache/
 runpod.env
+
+# desktop app build output (installer); see docs/DESKTOP_APP.md
+dist/

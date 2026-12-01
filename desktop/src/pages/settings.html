@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Settings</title>
+  <link rel="stylesheet" href="local.css">
+</head>
+<body>
+  <main class="compact">
+    <h1>Server</h1>
+    <form id="form">
+      <label for="server">Assistant server address</label>
+      <input type="text" id="server" spellcheck="false" autocomplete="off" placeholder="https://…">
+      <div class="error" id="error" role="alert"></div>
+      <p class="muted">Example: https://abc123xyz-7870.proxy.runpod.net. Only https:// addresses are accepted.
+        Changing the server logs you out of the previous one.</p>
+      <p class="muted">Built-in default: <span id="default"></span></p>
+      <div class="row">
+        <button class="primary" type="submit" id="save">Save</button>
+        <button type="button" id="reset">Use default</button>
+        <button type="button" id="cancel">Cancel</button>
+      </div>
+    </form>
+    <p class="muted" id="version"></p>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

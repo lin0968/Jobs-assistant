@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Assistant offline</title>
+  <link rel="stylesheet" href="local.css">
+</head>
+<body>
+  <main id="main">
+    <div id="checking" hidden>
+      <h1><span class="dot"></span>Connecting to the assistant…</h1>
+      <p class="muted" id="checkingServer"></p>
+    </div>
+    <div id="offline" hidden>
+      <h1><span class="dot"></span>助理目前離線 · The assistant is offline</h1>
+      <p>The server does not answer. It may be switched off, or still starting (this can take a few minutes).</p>
+      <div class="card"><div class="muted">Server</div><div id="server"></div><div class="muted" id="reason"></div></div>
+      <p class="muted" id="auto"></p>
+      <div class="row">
+        <button class="primary" id="retry" type="button">重試 · Retry</button>
+        <button id="settings" type="button">Server settings…</button>
+      </div>
+    </div>
+  </main>
+  <script src="offline.js"></script>
+</body>
+</html>

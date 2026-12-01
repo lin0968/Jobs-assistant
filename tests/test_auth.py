@@ -46,6 +46,8 @@ def test_login_ok_cookie_flags_and_logout(app_client):
     assert r.status_code == 200 and r.json() == {"ok": True, "user": "alice"}
     sc = r.headers["set-cookie"].lower()
     assert "vv_session=" in sc and "httponly" in sc and "secure" in sc and "samesite=strict" in sc and "path=/" in sc
+    # Persistent for the absolute session limit (the desktop app keeps the login across restarts until then).
+    assert "max-age=43200" in sc
     token = c.cookies.get("vv_session")
     assert len(token) >= 40
     assert c.get("/api/health").json()["user"] == "alice"
