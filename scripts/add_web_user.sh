@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Manage the login users of the vision-voice page (in-app login). NO sudo needed: the users file belongs to
 # you (data/users.json, mode 0600, not in git). The running service re-reads the file automatically.
+# Inside a RunPod pod you are root and that is expected: root is allowed when RUNPOD_POD_ID is set (sudo on the
+# Google Cloud VM resets the environment, so it is still refused there). On the RunPod network volume the
+# 0600 mode is not enforced (the filesystem ignores chmod), see docs/RUNPOD.md.
 #
 #   bash scripts/add_web_user.sh                      add a user, or change an existing user's password
 #   bash scripts/add_web_user.sh --remove <username>  remove a user (the last user cannot be removed)
@@ -18,7 +21,7 @@ CLI="scripts/users_cli.py"
 MIN_PASSWORD=10
 
 die() { echo "error: $*" >&2; exit 1; }
-[[ "$EUID" -ne 0 ]] || die "do not run this with sudo; run it as your own user"
+[[ "$EUID" -ne 0 || -n "${RUNPOD_POD_ID:-}" ]] || die "do not run this with sudo; run it as your own user"
 [[ -x "$PY" ]] || die "$PY not found (run from the vision-voice project)"
 valid_username() { [[ "$1" =~ ^[A-Za-z0-9]{1,32}$ ]]; }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests (no sudo, temp files only; the real users file and Caddyfile are never written):
-#  - scripts/add_web_user.sh on a temp users file (add, update, list, check, remove, input errors, mode 0600)
+#  - scripts/add_web_user.sh on a temp users file (add, update, list, check, remove, input errors,
+#    mode 0600 on the temp dir, root guard)
 #  - scripts/migrate_caddy_users.py on a copy of the live Caddyfile and on a fixture with a known password
 #  - scripts/caddy_remove_basic_auth.sh on a copy of the live Caddyfile (removal, other sites unchanged,
 #    validation/reload failure restore, refusal when the in-app login is not active)
@@ -47,6 +48,19 @@ check "users file unchanged after input errors" 'cmp -s "$T/before" "$VV_USERS_F
 out="$(bash $A --remove bob 2>&1)";    check "remove -> 'user bob removed'" '[[ "$out" == "user bob removed" ]]'
 out="$(bash $A --remove bob 2>&1)";    check "remove unknown -> error" '[[ "$out" == *"does not exist"* ]]'
 out="$(bash $A --remove alice 2>&1)";  check "remove last user -> error" '[[ "$out" == *"last user"* ]]'
+echo "== add_web_user.sh (root guard: sudo refused on the VM, root allowed inside a RunPod pod)"
+if [[ "$EUID" -eq 0 ]]; then
+  out="$(env -u RUNPOD_POD_ID bash $A --list 2>&1)"
+  check "root without RUNPOD_POD_ID -> refused" '[[ "$out" == *"do not run this with sudo"* ]]'
+  out="$(RUNPOD_POD_ID=testpod bash $A --list 2>&1)"
+  check "root with RUNPOD_POD_ID (pod) -> allowed" '[[ "$out" == "alice" ]]'
+  out="$(RUNPOD_POD_ID= bash $A --list 2>&1)"
+  check "root with an empty RUNPOD_POD_ID -> refused" '[[ "$out" == *"do not run this with sudo"* ]]'
+else
+  out="$(env -u RUNPOD_POD_ID bash $A --list 2>&1)"
+  check "normal user without RUNPOD_POD_ID -> allowed" '[[ "$out" == "alice" ]]'
+  echo "  (root cases skipped: not running as root)"
+fi
 check "app login code accepts the stored hash" '.venv/bin/python -c "
 import sys; sys.path.insert(0, \".\"); from vv.auth import UserStore
 s = UserStore(\"$VV_USERS_FILE\"); sys.exit(0 if s.verify(\"alice\", \"new-password-33\") and not s.verify(\"alice\", \"x\") else 1)"'
