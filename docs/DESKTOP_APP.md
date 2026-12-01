@@ -158,6 +158,15 @@ The end-to-end tests run Chromium with `--no-sandbox` because the pod runs every
 web-content sandbox is still on. The tests run the unpackaged app (Playwright needs the inspector, which the
 fuses switch off in the shipped exe).
 
+### Tested on real Windows
+
+**2026-12-01, installer 0.1.0** (sha256 `4f93a029…6440d2`), against the live server on the RunPod pod
+(`https://mwfah3s79bjfuo-7870.proxy.runpod.net`), tested by the user: **install, login, voice with camera,
+logout: all work.**
+
+Not yet checked on Windows (from the list below): still logged in after closing and reopening the app, the
+warning when Windows blocks the microphone, external links, the settings screen, uninstall.
+
 ### Manual check on Windows (not possible on the pod)
 
 1. Install: no admin prompt; Start menu + desktop icon with the app icon; app starts.
