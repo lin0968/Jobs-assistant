@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Test scripts/start_runpod.sh with a dummy app (no GPU): start/status/single instance, restart after a crash,
+# clean stop, forced kill when the app ignores SIGTERM, give-up after 5 quick crashes, log rotation.
+# Uses temp run/log folders and port 17890. Run: bash tests/test_start_runpod.sh
+set -uo pipefail
+cd "$(dirname "$0")/.."
+T="$(mktemp -d)"
+export VV_RUN_DIR="$T/run" VV_LOG_DIR="$T/logs" VV_PORT=17890 VV_RESTART_BASE_S=1 VV_STOP_TIMEOUT_S=3
+S=scripts/start_runpod.sh
+trap 'bash $S stop >/dev/null 2>&1; rm -rf "$T"' EXIT
+pass=0; fail=0
+ok()   { echo "  ok   $1"; pass=$((pass+1)); }
+bad()  { echo "  FAIL $1"; fail=$((fail+1)); }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+apppid() { cat "$VV_RUN_DIR/app.pid" 2>/dev/null; }
+wait_ready() { for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$VV_PORT/login" && return 0; sleep 0.1; done; return 1; }
+
+cat > "$T/dummy.py" <<'EOF'
+import http.server, os, signal, sys, time
+mode = sys.argv[1]
+if mode == "crash":
+    sys.exit(3)
+if mode == "stubborn":
+    signal.signal(signal.SIGTERM, lambda *a: None)  # ignores SIGTERM
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"login")
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", int(os.environ["VV_PORT"])), H)
+if mode == "normal":
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+print("dummy up", mode, flush=True)
+srv.serve_forever()
+EOF
+PY="$PWD/.venv/bin/python"
+
+echo "== start / status / single instance / stop"
+export VV_APP_CMD="$PY $T/dummy.py normal"
+out="$(bash $S start)";  check "start -> started" '[[ "$out" == started* ]]'
+check "app answers on /login" 'wait_ready'
+out="$(bash $S start)";  check "second start -> already running" '[[ "$out" == "already running"* ]]'
+check "exactly one supervisor process" '[[ "$(pgrep -fc "start_runpod.sh _supervise")" == 1 ]]'
+out="$(bash $S status)"; check "status shows running + ready" '[[ "$out" == *"supervisor: running"* && "$out" == *"ready:      yes"* ]]'
+
+echo "== restart after a crash"
+p1="$(apppid)"; kill -KILL "$p1"
+for _ in $(seq 1 50); do p2="$(apppid)"; [[ -n "$p2" && "$p2" != "$p1" ]] && break; sleep 0.1; done
+check "app restarted with a new pid" '[[ -n "$p2" && "$p2" != "$p1" ]] && wait_ready'
+check "crash and restart noted in the log" 'grep -q "exited unexpectedly (code 137); restarting in 1s" "$VV_LOG_DIR/app.log"'
+
+echo "== clean stop"
+p="$(apppid)"; out="$(bash $S stop)"
+check "stop -> stopped, no processes left" '[[ "$out" == stopped ]] && ! kill -0 "$p" 2>/dev/null && [[ "$(pgrep -fc "start_runpod.sh _supervise")" == 0 ]]'
+check "port is free" '! curl -s -o /dev/null "http://127.0.0.1:$VV_PORT/login"'
+out="$(bash $S stop)";   check "stop again -> not running" '[[ "$out" == "not running" ]]'
+out="$(bash $S status)"; check "status -> not running" '[[ "$out" == *"supervisor: not running"* ]]'
+
+echo "== app ignores SIGTERM -> killed after the timeout"
+export VV_APP_CMD="$PY $T/dummy.py stubborn"
+bash $S start >/dev/null; wait_ready; p="$(apppid)"
+t0=$(date +%s); out="$(bash $S stop)"; dt=$(( $(date +%s) - t0 ))
+check "stubborn app killed, stop took ~${dt}s (timeout 3 s)" '[[ "$out" == stopped ]] && ! kill -0 "$p" 2>/dev/null && (( dt <= 10 ))'
+check "forced kill noted in the log" 'grep -q "did not stop within 3s" "$VV_LOG_DIR/app.log"'
+
+echo "== crash loop -> gives up after 5 crashes"
+export VV_APP_CMD="$PY $T/dummy.py crash"
+bash $S start >/dev/null
+for _ in $(seq 1 300); do grep -q "giving up" "$VV_LOG_DIR/app.log" 2>/dev/null && break; sleep 0.1; done
+check "gave up after 5 crashes (pauses 1+2+4+8 s)" 'grep -q "5 crashes within 10 minutes: giving up" "$VV_LOG_DIR/app.log"'
+sleep 0.5
+check "supervisor exited after giving up" '[[ "$(pgrep -fc "start_runpod.sh _supervise")" == 0 ]]'
+
+echo "== log rotation"
+export VV_APP_CMD="$PY $T/dummy.py normal"
+bash $S start >/dev/null; wait_ready; bash $S stop >/dev/null
+check "previous logs rotated (app.log.1 ...)" '[[ -f "$VV_LOG_DIR/app.log.1" && -f "$VV_LOG_DIR/app.log.2" ]]'
+
+echo; echo "passed $pass, failed $fail"
+[[ $fail -eq 0 ]]

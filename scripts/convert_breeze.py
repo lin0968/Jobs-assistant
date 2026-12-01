@@ -23,6 +23,9 @@ def main() -> None:
     from huggingface_hub import snapshot_download
     from transformers import WhisperTokenizerFast
 
+    if (CONFIG.taigi_path / "model.bin").is_file() and (CONFIG.taigi_path / "tokenizer.json").is_file():
+        print("breeze: present", CONFIG.taigi_path)
+        return
     src = CONFIG.models_dir / "breeze-asr-26-src"
     snapshot_download(CONFIG.taigi_repo, revision=CONFIG.taigi_revision, local_dir=src,
                       ignore_patterns=["training_args.bin"])

@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Run vision-voice in a RunPod pod (no systemd there): a small supervisor keeps one app instance running.
+#
+#   bash scripts/start_runpod.sh start     start in the background (returns at once; ~1.5 min until ready,
+#                                          ~4 min on the very first start while GPU kernels compile)
+#   bash scripts/start_runpod.sh stop      clean stop (SIGTERM, up to 30 s, then kill); frees the GPU
+#   bash scripts/start_runpod.sh restart
+#   bash scripts/start_runpod.sh status    supervisor/app state, readiness, GPU memory, public URL
+#   bash scripts/start_runpod.sh logs      follow the log (Ctrl+C to leave)
+#
+# The app listens on 0.0.0.0:7870 with VV_TRUST_PROXY=1 (RunPod's HTTPS proxy). Logs: logs/app.log (rotated at
+# each start, 5 kept). Restart on crash with growing pauses (10 s ... 5 min); gives up after 5 crashes within
+# 10 minutes. Single instance: a lock file; a second "start" only reports that it is already running.
+#
+# Testing only: VV_APP_CMD (command instead of the app), VV_PORT, VV_RESTART_BASE_S, VV_STOP_TIMEOUT_S,
+# VV_RUN_DIR, VV_LOG_DIR.
+set -uo pipefail
+
+APP="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$APP"
+# shellcheck source=scripts/runpod_env.sh
+source scripts/runpod_env.sh
+RUN="${VV_RUN_DIR:-$APP/run}"; LOGDIR="${VV_LOG_DIR:-$APP/logs}"; LOG="$LOGDIR/app.log"
+PORT="${VV_PORT:-7870}"
+BASE="${VV_RESTART_BASE_S:-10}"
+STOP_TIMEOUT="${VV_STOP_TIMEOUT_S:-30}"
+mkdir -p "$RUN" "$LOGDIR"
+
+note() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [supervisor] $*" >> "$LOG"; }
+alive() { [[ -n "${1:-}" ]] && kill -0 "$1" 2>/dev/null; }
+pidof_file() { [[ -f "$1" ]] && cat "$1" 2>/dev/null || true; }
+
+app_cmd() {
+  if [[ -n "${VV_APP_CMD:-}" ]]; then
+    eval "exec $VV_APP_CMD"
+  fi
+  export VV_BIND="${VV_BIND:-0.0.0.0}" VV_PORT="$PORT" VV_TRUST_PROXY=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+  exec "$APP/.venv/bin/python" -m vv.server
+}
+
+rotate_logs() {
+  [[ -s "$LOG" ]] || return 0
+  for i in 4 3 2 1; do [[ -f "$LOG.$i" ]] && mv -f "$LOG.$i" "$LOG.$((i + 1))"; done
+  mv -f "$LOG" "$LOG.1"
+}
+
+supervise() {
+  exec 9>"$RUN/supervisor.lock"
+  flock -n 9 || exit 0                     # another supervisor holds the lock
+  echo $$ > "$RUN/supervisor.pid"
+  rotate_logs
+  note "supervisor started (pid $$, port $PORT)"
+  stopping=0; app_pid=""
+  trap 'stopping=1; alive "$app_pid" && kill -TERM "$app_pid"' TERM INT HUP
+  crashes=()
+  while :; do
+    note "starting app"
+    VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 &
+    app_pid=$!
+    echo "$app_pid" > "$RUN/app.pid"
+    while :; do
+      wait "$app_pid"; rc=$?
+      alive "$app_pid" || break            # really exited (else: wait was interrupted by a signal)
+      if (( stopping )); then
+        for _ in $(seq 1 $((STOP_TIMEOUT * 2))); do alive "$app_pid" || break; sleep 0.5; done
+        if alive "$app_pid"; then
+          note "app did not stop within ${STOP_TIMEOUT}s; killing its process group"
+          kill -KILL -- "-$app_pid" 2>/dev/null
+        fi
+        wait "$app_pid" 2>/dev/null; rc=$?
+        break
+      fi
+    done
+    kill -KILL -- "-$app_pid" 2>/dev/null   # leftovers of the group (e.g. a vLLM engine process)
+    rm -f "$RUN/app.pid"
+    if (( stopping )); then note "app stopped (exit $rc)"; break; fi
+    now=$(date +%s); kept=()
+    for t in "${crashes[@]}" "$now"; do (( now - t <= 600 )) && kept+=("$t"); done
+    crashes=("${kept[@]}")
+    if (( ${#crashes[@]} >= 5 )); then
+      note "app exited (code $rc); 5 crashes within 10 minutes: giving up. Check this log, then: start_runpod.sh start"
+      break
+    fi
+    pause=$(( BASE * (1 << (${#crashes[@]} - 1)) )); (( pause > 300 )) && pause=300
+    note "app exited unexpectedly (code $rc); restarting in ${pause}s"
+    sleep "$pause" & wait $!
+    if (( stopping )); then note "stopped during the restart pause"; break; fi
+  done
+  rm -f "$RUN/supervisor.pid"
+  note "supervisor exited"
+}
+
+is_running() { alive "$(pidof_file "$RUN/supervisor.pid")"; }
+
+cmd_start() {
+  if is_running; then echo "already running (supervisor pid $(pidof_file "$RUN/supervisor.pid"))"; return 0; fi
+  [[ -n "${VV_APP_CMD:-}" || -x "$APP/.venv/bin/python" ]] || { echo "error: .venv missing: run scripts/setup_runpod.sh" >&2; exit 1; }
+  [[ -n "${VV_APP_CMD:-}" || -s "$APP/data/users.json" ]] || echo "warning: no users yet: bash scripts/add_web_user.sh"
+  setsid bash "$0" _supervise < /dev/null > /dev/null 2>&1 &
+  for _ in $(seq 1 50); do is_running && break; sleep 0.1; done
+  if is_running; then
+    echo "started (supervisor pid $(pidof_file "$RUN/supervisor.pid")); log: $LOG"
+    echo "ready in ~1.5 min (first start ~4 min); check with: bash scripts/start_runpod.sh status"
+  else
+    echo "error: the supervisor did not start; see $LOG" >&2; exit 1
+  fi
+}
+
+cmd_stop() {
+  local sp ap
+  sp="$(pidof_file "$RUN/supervisor.pid")"; ap="$(pidof_file "$RUN/app.pid")"
+  if ! alive "$sp" && ! alive "$ap"; then echo "not running"; rm -f "$RUN/supervisor.pid" "$RUN/app.pid"; return 0; fi
+  alive "$sp" && kill -TERM "$sp"
+  alive "$sp" || { alive "$ap" && kill -TERM "$ap"; }   # app without supervisor (should not happen)
+  for _ in $(seq 1 $(( (STOP_TIMEOUT + 10) * 2 ))); do
+    alive "$sp" || alive "$ap" || break; sleep 0.5
+  done
+  if alive "$ap"; then kill -KILL -- "-$ap" 2>/dev/null; kill -KILL "$ap" 2>/dev/null; fi
+  if alive "$sp"; then kill -KILL "$sp" 2>/dev/null; fi
+  rm -f "$RUN/supervisor.pid" "$RUN/app.pid"
+  echo "stopped"
+}
+
+cmd_status() {
+  local sp ap code
+  sp="$(pidof_file "$RUN/supervisor.pid")"; ap="$(pidof_file "$RUN/app.pid")"
+  if alive "$sp"; then echo "supervisor: running (pid $sp)"; else echo "supervisor: not running"; fi
+  if alive "$ap"; then echo "app:        running (pid $ap, since $(ps -o lstart= -p "$ap" 2>/dev/null | xargs))"
+  else echo "app:        not running"; fi
+  code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$PORT/login" || true)"
+  case "$code" in
+    200) echo "ready:      yes (http://127.0.0.1:$PORT/login answers)" ;;
+    000) echo "ready:      no (port $PORT not answering yet; models load for ~1.5 min)" ;;
+    *)   echo "ready:      no (HTTP $code)" ;;
+  esac
+  command -v nvidia-smi >/dev/null && echo "GPU:        $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | head -1)"
+  [[ -n "${RUNPOD_POD_ID:-}" ]] && echo "public URL: https://${RUNPOD_POD_ID}-${PORT}.proxy.runpod.net/"
+  echo "log:        $LOG"
+  if [[ -f "$LOG" ]]; then echo "last supervisor note: $(grep '\[supervisor\]' "$LOG" | tail -1)"; fi
+}
+
+case "${1:-}" in
+  start)      cmd_start ;;
+  stop)       cmd_stop ;;
+  restart)    cmd_stop; cmd_start ;;
+  status)     cmd_status ;;
+  logs)       touch "$LOG"; tail -n 100 -F "$LOG" ;;
+  _supervise) supervise ;;
+  _app)       app_cmd ;;
+  *) echo "usage: bash $0 start|stop|restart|status|logs" >&2; exit 2 ;;
+esac

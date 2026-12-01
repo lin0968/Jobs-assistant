@@ -24,3 +24,13 @@ See README.md "Status". Live: vision-voice.service (in-app login, 台語 enabled
 basic_auth. Next: Phase 5 README; 台語 accuracy once the user adds recordings to data/taigi_clips/.
 Testing rule: real-model/browser tests only against a scratch instance (port 7871, reduced memory env vars),
 never the live service; tests must point VV_USERS_FILE at a temp file.
+
+## RunPod (Task V2)
+- Target pod: EU-RO-1, RTX A4500 20 GB (or L4 / RTX 4090), network volume at /workspace, project at
+  /workspace/vision-voice, HTTPS via https://<RUNPOD_POD_ID>-7870.proxy.runpod.net. See docs/RUNPOD.md.
+- In the pod you are root: there is no sudo to avoid, but the same care applies (ask before destructive or
+  outward-facing actions). There is no systemd: the app runs under scripts/start_runpod.sh (supervisor).
+- The rules above about ~/grade9-tutor, ~/localchat and Caddy concern the Google Cloud VM only.
+- Keep all caches under /workspace/vision-voice (scripts/runpod_env.sh); the container disk is reset on pod start.
+- GPU budget on the pod: the app ~11.5 GB of 20 GB; the scratch-instance testing rule still applies: stop the
+  app (start_runpod.sh stop) before scripts/selftest.sh, or use --quick.

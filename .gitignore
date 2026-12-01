@@ -6,3 +6,8 @@ __pycache__/
 *.wav
 *.webm
 data/
+run/
+logs/
+.tools/
+.cache/
+runpod.env

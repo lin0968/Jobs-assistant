@@ -51,8 +51,24 @@ check "app login code accepts the stored hash" '.venv/bin/python -c "
 import sys; sys.path.insert(0, \".\"); from vv.auth import UserStore
 s = UserStore(\"$VV_USERS_FILE\"); sys.exit(0 if s.verify(\"alice\", \"new-password-33\") and not s.verify(\"alice\", \"x\") else 1)"'
 
+if ! command -v caddy >/dev/null || [[ ! -r /etc/caddy/Caddyfile ]]; then
+  echo "== migrate_caddy_users.py / caddy_remove_basic_auth.sh: skipped (no caddy or /etc/caddy/Caddyfile here)"
+  echo "== real files untouched"
+  check "data/users.json not created or changed by the tests" '[[ "$(sha256sum "$REAL_USERS" 2>/dev/null || echo absent)" == "$real_before" ]]'
+  echo; echo "passed $pass, failed $fail"
+  [[ $fail -eq 0 ]]; exit
+fi
+
 echo "== migrate_caddy_users.py"
 cp /etc/caddy/Caddyfile "$T/live.caddy"
+# After the switch to the app login the live vision block has no basic_auth any more: put a test one back into
+# the COPY (right after the site line), so migration and removal are still tested on the real file's layout.
+if ! awk '/^vision\.104-155-230-247\.sslip\.io/{v=1} v&&/basic_auth/{f=1} v&&/^}/{v=0} END{exit !f}' "$T/live.caddy"; then
+  ha="$(printf '%s' 'test-pass-a-123' | caddy hash-password)"; hb="$(printf '%s' 'test-pass-b-456' | caddy hash-password)"
+  awk -v a="$ha" -v b="$hb" '{print} /^vision\.104-155-230-247\.sslip\.io[ \t]*\{/{print "\tbasic_auth {"; print "\t\ttesta " a; print "\t\ttestb " b; print "\t}"}' \
+    "$T/live.caddy" > "$T/live.tmp" && mv "$T/live.tmp" "$T/live.caddy"
+  echo "  (live vision block has no basic_auth: testing on a copy with test users testa, testb)"
+fi
 export VV_USERS_FILE="$T/migrated.json"
 out="$(.venv/bin/python scripts/migrate_caddy_users.py --caddyfile "$T/live.caddy" 2>&1)"
 check "prints usernames only (no hash)" '[[ "$out" == migrated:* && "$out" != *"\$2"* ]]'

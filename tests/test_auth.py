@@ -3,6 +3,7 @@ Run: .venv/bin/python -m pytest -q tests/test_auth.py
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import time
 
@@ -157,6 +158,7 @@ def test_history_ends_with_logout(app_client):
     assert c.fake.calls[-1]["history"] == 0
 
 
+@pytest.mark.skipif(shutil.which("caddy") is None, reason="caddy not installed (e.g. on RunPod)")
 def test_caddy_format_hash_works(users_file):
     """Hashes made by `caddy hash-password` (what the Caddyfile holds) verify in the app."""
     h = subprocess.run(["caddy", "hash-password"], input=b"caddy-made-pass-1", capture_output=True,
