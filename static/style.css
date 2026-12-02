@@ -36,6 +36,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .conn[data-state="error"] { color: var(--rec); border-color: var(--rec); }
 .mic-live { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; font-weight: 600; color: var(--rec);
   border: 1px solid var(--rec); border-radius: 99px; padding: .1rem .55rem; white-space: nowrap; }
+.mic-live[data-mic="paused"] { color: var(--muted); border-color: var(--line); }
+.mic-live[data-mic="paused"] .dot { background: var(--muted); animation: none; }
+.bi { width: 1.15em; height: 1.15em; fill: currentColor; flex: none; }
 .mic-live .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--rec); animation: blink 1.4s ease-in-out infinite; }
 
 /* ---------- stage ---------- */

@@ -63,13 +63,18 @@ def run(page, tag: str, errors: list[str]) -> list[str]:
     page.wait_for_selector('#status[data-state="ready"]', state="attached")
     shot("01-idle")
     page.click("#orb")
-    wait_state("listening"); shot("02-listening")
+    def mic(): return page.get_attribute("#micLive", "data-mic") if page.is_visible("#micLive") else "hidden"
+    wait_state("listening"); page.wait_for_timeout(800); shot("02-listening")
+    assert mic() == "on", f"badge while listening: {mic()}"
     wait_state("hearing"); page.wait_for_timeout(600); shot("03-hearing")
     wait_state("thinking"); shot("04-thinking")
+    assert mic() == "paused", f"badge while thinking: {mic()}"
     wait_state("speaking"); page.wait_for_timeout(400); shot("05-speaking")
+    assert mic() == "paused" and "Mic paused" in page.inner_text("#micLive"), f"badge while speaking: {mic()}"
     wait_state("listening", 15000)
     assert "聽到" in page.inner_text("#heard"), "heard tag missing"
-    assert page.is_visible("#micLive"), "mic indicator should be on while listening"
+    page.wait_for_timeout(300)
+    assert mic() == "on", f"badge after the turn: {mic()}"
     shot("06-listening-after-turn")
     page.click("#muteBtn"); wait_state("muted")
     page.wait_for_timeout(300)
@@ -87,6 +92,7 @@ def run(page, tag: str, errors: list[str]) -> list[str]:
     shot("10-settings")
     page.keyboard.press("Escape")
     page.wait_for_timeout(500); shot("11-hold-to-talk-camera")
+    assert mic() in ("paused", "hidden"), f"badge in hold mode before a press: {mic()}"
     page.reload(); page.wait_for_selector('#status[data-state="ready"]', state="attached"); page.wait_for_timeout(1200)
     assert page.is_visible("#holdBtn"), "input mode not kept after reload"
     assert page.is_visible("#video"), "camera setting not kept after reload"

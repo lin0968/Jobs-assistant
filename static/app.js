@@ -20,6 +20,18 @@ const MIN_RECORD_MS = 400;
 const MAX_RECORD_MS = 60000;
 const MIC_CONSTRAINTS = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
 
+// Inline SVG icons (our own constants); the text label next to each stays for accessibility.
+const ICON = {
+  mic: '<svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg>',
+  micOff: '<svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/><path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  cam: '<svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>',
+};
+function setBtn(btn, icon, label) {
+  btn.innerHTML = icon;
+  const s = document.createElement("span"); s.className = "lbl"; s.textContent = label;
+  btn.appendChild(s);
+}
+
 let settings = C.loadSettings(window.localStorage);
 const st = {
   ready: false, browserImage: true, taigi: true,
@@ -42,9 +54,10 @@ function onState(state, prev, event) {
     ? C.LABELS.hold : C.LABELS[state];
   const muted = state === "muted" || state === "paused";
   els.muteBtn.setAttribute("aria-pressed", String(muted));
-  els.muteBtn.textContent = muted ? "取消靜音 Unmute" : "靜音 Mute";
+  setBtn(els.muteBtn, muted ? ICON.micOff : ICON.mic, muted ? "取消靜音 Unmute" : "靜音 Mute");
   els.orb.setAttribute("aria-label", `助理 Assistant: ${C.LABELS[state]}`);
   syncMic(state);
+  updateMicIndicator();
   armIdleTimer(state);
   if (state !== "hearing") els.orb.style.setProperty("--lvl", "0");
 }
@@ -66,9 +79,17 @@ async function syncMic(state) {
   updateMicIndicator();
 }
 
+// Badge: "Mic on" only while the microphone is really being listened to (hands-free listening/hearing, or a
+// hold-to-talk recording); "Mic paused" while the stream is open but detection is paused (thinking, speaking,
+// hold-to-talk waiting for a press); hidden when the tracks are stopped (muted, paused, logged out).
 function updateMicIndicator() {
   const live = !!st.micStream && st.micStream.getAudioTracks().some((t) => t.readyState === "live");
+  const s = machine.state;
+  const on = live && (s === "hearing" || (s === "listening" && settings.inputMode === "handsfree"));
   els.micLive.hidden = !live;
+  els.micLive.dataset.mic = on ? "on" : "paused";
+  $("micZh").textContent = on ? "麥克風開啟 " : "麥克風暫停 ";
+  $("micEn").textContent = on ? "Mic on" : "Mic paused";
 }
 
 function stopMicTracks() {
@@ -236,7 +257,7 @@ function showViewer() {
   els.photo.hidden = !photo; els.video.hidden = photo || !cam;
   els.liveBadge.hidden = !cam || photo; els.clearPhoto.hidden = !photo;
   els.camToggle.setAttribute("aria-pressed", String(cam));
-  els.camToggle.textContent = cam ? "關閉相機 Camera off" : "相機 Camera";
+  setBtn(els.camToggle, ICON.cam, cam ? "關閉相機 Camera off" : "相機 Camera");
 }
 function videoConstraints() {
   const id = settings.cameraId;
