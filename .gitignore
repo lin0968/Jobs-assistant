@@ -14,3 +14,6 @@ runpod.env
 
 # desktop app build output (installer); see docs/DESKTOP_APP.md
 dist/
+
+# UI v2 screenshots (viewed through Jupyter, not in git); Playwright browsers
+screenshots/

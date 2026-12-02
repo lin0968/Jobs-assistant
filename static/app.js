@@ -1,57 +1,161 @@
-// Vision Voice page logic. No external libraries. Nothing is stored in the browser either:
-// the current photo / camera frame live only in memory and are dropped on reload.
+// Vision Voice page logic (UI v2): hands-free voice with in-browser voice-activity detection (Silero VAD,
+// static/vendor/), hold-to-talk as an option, a settings dialog. Pure logic lives in core.js (unit-tested).
+// Nothing but the settings is stored in the browser: the current photo / frame / utterance live only in memory.
 "use strict";
 
+const C = window.VVCore;
 const $ = (id) => document.getElementById(id);
 const els = {
-  status: $("status"), reset: $("reset"), logout: $("logout"), who: $("who"), video: $("video"), photo: $("photo"), viewerEmpty: $("viewerEmpty"),
-  liveBadge: $("liveBadge"), photoBadge: $("photoBadge"), camToggle: $("camToggle"), camFlip: $("camFlip"),
-  upload: $("upload"), clearPhoto: $("clearPhoto"), imagePanel: $("imagePanel"), log: $("log"),
-  textForm: $("textForm"), textInput: $("textInput"), sendBtn: $("sendBtn"), speakToggle: $("speakToggle"),
-  talk: $("talk"), talkLabel: $("talkLabel"), recTime: $("recTime"),
+  status: $("status"), micLive: $("micLive"), who: $("who"), logout: $("logout"), settingsBtn: $("settingsBtn"),
+  orb: $("orb"), stateLabel: $("stateLabel"), heard: $("heard"), muteBtn: $("muteBtn"), holdBtn: $("holdBtn"),
+  camToggle: $("camToggle"), upload: $("upload"), reset: $("reset"), viewer: $("viewer"), video: $("video"),
+  photo: $("photo"), liveBadge: $("liveBadge"), clearPhoto: $("clearPhoto"), log: $("log"), chatDetails: $("chatDetails"),
+  textForm: $("textForm"), textInput: $("textInput"), sendBtn: $("sendBtn"),
+  dlg: $("settings"), form: $("settingsForm"), silenceOut: $("silenceOut"), cameraSelect: $("cameraSelect"),
+  resetSettings: $("resetSettings"), langTaigi: $("langTaigi"),
 };
 
 const MAX_SIDE = 1024;          // frames/photos are downscaled before sending (server uses <= 768)
 const MIN_RECORD_MS = 400;
 const MAX_RECORD_MS = 60000;
+const MIC_CONSTRAINTS = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
 
-const state = {
-  ready: false, busy: false, browserImage: true,
-  camStream: null,
-  // phones/tablets start with the back camera (point it at things); desktops with the webcam
-  facing: window.matchMedia("(pointer: coarse)").matches ? "environment" : "user", photoBlob: null, photoUrl: null,
-  micStream: null, recorder: null, chunks: [], recStart: 0, recTimer: null, recording: false,
-  audioCtx: null, playing: [], nextTime: 0, abort: null,
+let settings = C.loadSettings(window.localStorage);
+const st = {
+  ready: false, browserImage: true, taigi: true,
+  micStream: null, vad: null, vadFailed: false, vadLoading: null,
+  camStream: null, photoBlob: null, photoUrl: null,
+  audioCtx: null, gain: null, playing: [], nextTime: 0, abort: null, endTimer: null, idleTimer: null,
+  recorder: null, chunks: [], recStart: 0, recTimer: null, recording: false, pendingFrame: null,
 };
 
-// ---------- session ----------
-// Any 401 means the login session ended (logout elsewhere, idle 30 min, or 12 h): back to the login form.
+// ---------------------------------------------------------------- session
 function toLogin(reason) { location.replace(reason ? `/login?${reason}=1` : "/login"); }
 function checkAuth(r) { if (r.status === 401) { toLogin("expired"); throw new Error("session ended"); } return r; }
 
-// ---------- status ----------
-function setStatus(text, s) { els.status.textContent = text; els.status.dataset.state = s; }
+// ---------------------------------------------------------------- state machine and rendering
+const machine = C.createMachine(onState);
 
+function onState(state, prev, event) {
+  els.orb.dataset.state = state;
+  els.stateLabel.textContent = settings.inputMode === "hold" && (state === "listening" || state === "idle")
+    ? C.LABELS.hold : C.LABELS[state];
+  const muted = state === "muted" || state === "paused";
+  els.muteBtn.setAttribute("aria-pressed", String(muted));
+  els.muteBtn.textContent = muted ? "取消靜音 Unmute" : "靜音 Mute";
+  els.orb.setAttribute("aria-label", `助理 Assistant: ${C.LABELS[state]}`);
+  syncMic(state);
+  armIdleTimer(state);
+  if (state !== "hearing") els.orb.style.setProperty("--lvl", "0");
+}
+
+// Start, pause or stop the microphone to match the state. Hands-free: the VAD runs only while listening/hearing;
+// while the assistant thinks or speaks it is paused (the stream stays open, so resuming is instant); muted/paused
+// stops the microphone tracks (the browser's own indicator goes off too).
+async function syncMic(state) {
+  const handsfree = settings.inputMode === "handsfree";
+  if (state === "muted" || state === "paused" || state === "error" || state === "idle") {
+    if (st.vad) { try { await st.vad.pause(); } catch { /* not started */ } }
+    if (!st.recording) stopMicTracks();
+  } else if (handsfree && C.micShouldListen(state)) {
+    const vad = await ensureVad();
+    if (vad && C.micShouldListen(machine.state)) await vad.start();
+  } else if (st.vad) {
+    try { await st.vad.pause(); } catch { /* not started */ }
+  }
+  updateMicIndicator();
+}
+
+function updateMicIndicator() {
+  const live = !!st.micStream && st.micStream.getAudioTracks().some((t) => t.readyState === "live");
+  els.micLive.hidden = !live;
+}
+
+function stopMicTracks() {
+  if (st.micStream) st.micStream.getTracks().forEach((t) => t.stop());
+  st.micStream = null;
+  updateMicIndicator();
+}
+
+async function getMicStream() {
+  const live = st.micStream && st.micStream.getAudioTracks().some((t) => t.readyState === "live");
+  if (!live) st.micStream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
+  updateMicIndicator();
+  return st.micStream;
+}
+
+// Auto-pause: no speech for N minutes while listening -> paused (microphone off), one click resumes.
+function armIdleTimer(state) {
+  clearTimeout(st.idleTimer);
+  if (state === "listening" && settings.inputMode === "handsfree" && settings.autoPauseMin > 0) {
+    st.idleTimer = setTimeout(() => machine.send("timeout"), settings.autoPauseMin * 60000);
+  }
+}
+
+// ---------------------------------------------------------------- VAD (Silero, in the browser)
+async function ensureVad() {
+  if (st.vad) return st.vad;
+  if (st.vadFailed) return null;
+  if (st.vadLoading) return st.vadLoading;
+  st.vadLoading = (async () => {
+    try {
+      if (!window.vad || !window.ort) throw new Error("VAD library not loaded");
+      window.ort.env.wasm.numThreads = 1;          // no SharedArrayBuffer / cross-origin isolation needed
+      st.vad = await window.vad.MicVAD.new({
+        model: "v5", baseAssetPath: "/static/vendor/", onnxWASMBasePath: "/static/vendor/", startOnLoad: false,
+        positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, redemptionMs: settings.silenceMs,
+        preSpeechPadMs: 300, minSpeechMs: 250,
+        getStream: getMicStream,
+        pauseStream: async () => { /* keep the stream; muting stops it explicitly */ },
+        resumeStream: async () => getMicStream(),
+        onSpeechStart: () => { if (machine.state === "listening") machine.send("speechStart"); },
+        onVADMisfire: () => machine.send("misfire"),
+        onSpeechEnd: (audio) => onUtterance(audio),
+        onFrameProcessed: (p) => { if (machine.state === "hearing") els.orb.style.setProperty("--lvl", p.isSpeech.toFixed(2)); },
+      });
+      return st.vad;
+    } catch (e) {
+      st.vadFailed = true;
+      sys(`語音偵測無法啟動，請改用「按住說話」。Voice detection unavailable (${e.message || e}); use hold-to-talk.`, true);
+      machine.send("fail");
+      return null;
+    } finally { st.vadLoading = null; }
+  })();
+  return st.vadLoading;
+}
+
+async function rebuildVad() {   // the silence length is fixed when the VAD is created
+  if (!st.vad) return;
+  try { await st.vad.destroy(); } catch { /* ignore */ }
+  st.vad = null;
+  syncMic(machine.state);
+}
+
+async function onUtterance(samples) {
+  if (machine.state !== "hearing") return;
+  machine.send("speechEnd");
+  const image = await currentImage();
+  const wav = C.encodeWav(samples, 16000);
+  send({ audio: new Blob([wav], { type: "audio/wav" }), audioName: "speech.wav", image });
+}
+
+// ---------------------------------------------------------------- health
 async function pollHealth() {
   try {
     const r = checkAuth(await fetch("/api/health", { cache: "no-store" }));
     const h = await r.json();
     if (h.user) els.who.textContent = h.user;
-    state.browserImage = h.browser_image;
-    document.getElementById("langTaigi").hidden = !h.taigi;
-    els.imagePanel.hidden = !h.browser_image;
-    if (h.ready) { state.ready = true; setStatus("Ready", "ready"); updateButtons(); return; }
-    setStatus(h.error ? "Error" : "Starting…", h.error ? "error" : "loading");
-  } catch { setStatus("Offline", "error"); }
+    st.browserImage = h.browser_image; st.taigi = h.taigi;
+    els.langTaigi.hidden = !h.taigi;
+    if (h.ready) { st.ready = true; setConn("Ready", "ready"); updateButtons(); return; }
+    setConn(h.error ? "Error" : "啟動中 Starting…", h.error ? "error" : "loading");
+  } catch { setConn("離線 Offline", "error"); }
   setTimeout(pollHealth, 3000);
 }
+function setConn(text, s) { els.status.textContent = text; els.status.dataset.state = s; }
+function updateButtons() { els.sendBtn.disabled = !st.ready; els.holdBtn.disabled = !st.ready; }
 
-function updateButtons() {
-  els.talk.disabled = !state.ready;
-  els.sendBtn.disabled = !state.ready || state.busy;
-}
-
-// ---------- conversation view ----------
+// ---------------------------------------------------------------- conversation view
 function addMsg(kind, text = "", opts = {}) {
   const li = document.createElement("li");
   li.className = `msg ${kind}` + (opts.err ? " err" : "");
@@ -70,15 +174,18 @@ function addMsg(kind, text = "", opts = {}) {
 const sys = (t, err = false) => addMsg("sys", t, { err });
 function setBody(li, text) { li.querySelector(".body").textContent = text; els.log.scrollTop = els.log.scrollHeight; }
 
-// ---------- audio playback (Web Audio; unlocked by the first press) ----------
+// ---------------------------------------------------------------- audio playback
 function audioCtx() {
-  if (!state.audioCtx) state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (state.audioCtx.state === "suspended") state.audioCtx.resume();
-  return state.audioCtx;
+  if (!st.audioCtx) {
+    st.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    st.gain = st.audioCtx.createGain(); st.gain.connect(st.audioCtx.destination);
+  }
+  if (st.audioCtx.state === "suspended") st.audioCtx.resume();
+  return st.audioCtx;
 }
 function stopPlayback() {
-  for (const s of state.playing) { try { s.stop(); } catch { /* already stopped */ } }
-  state.playing = []; state.nextTime = 0;
+  for (const s of st.playing) { try { s.stop(); } catch { /* already stopped */ } }
+  st.playing = []; st.nextTime = 0; clearTimeout(st.endTimer);
 }
 async function enqueueAudio(b64) {
   const ctx = audioCtx();
@@ -90,62 +197,88 @@ async function enqueueAudio(b64) {
 function playBuffer(buf) {
   const ctx = audioCtx();
   const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination);
-  const at = Math.max(ctx.currentTime + 0.02, state.nextTime);
-  src.start(at); state.nextTime = at + buf.duration;
-  state.playing.push(src);
-  src.onended = () => { state.playing = state.playing.filter((x) => x !== src); };
+  src.buffer = buf; src.connect(st.gain);
+  const at = Math.max(ctx.currentTime + 0.02, st.nextTime);
+  src.start(at); st.nextTime = at + buf.duration;
+  st.playing.push(src);
+  src.onended = () => { st.playing = st.playing.filter((x) => x !== src); };
+}
+// Called when the reply stream ends: go back to listening after the last queued audio (+300 ms of quiet, so the
+// tail of the reply is not picked up by the microphone).
+function afterPlayback() {
+  const ctx = st.audioCtx;
+  const left = ctx && st.playing.length ? Math.max(0, st.nextTime - ctx.currentTime) : 0;
+  clearTimeout(st.endTimer);
+  st.endTimer = setTimeout(() => {
+    if (machine.state === "speaking") machine.send("playEnd");
+    else if (machine.state === "thinking") machine.send("replyDone");
+  }, left * 1000 + 300);
 }
 
-// ---------- images ----------
+// ---------------------------------------------------------------- images
 async function downscaleToJpeg(source, w, h) {
   const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
   const c = document.createElement("canvas");
   c.width = Math.round(w * scale); c.height = Math.round(h * scale);
   c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
-  // Re-encoding also strips EXIF metadata (e.g. GPS) from uploaded photos.
-  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));
-}
-async function grabFrame() {
-  const v = els.video;
-  if (!state.camStream || !v.videoWidth) return null;
-  return downscaleToJpeg(v, v.videoWidth, v.videoHeight);
+  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));   // re-encoding strips EXIF (e.g. GPS)
 }
 async function currentImage() {
-  if (!state.browserImage) return null;
-  if (state.photoBlob) return state.photoBlob;
-  if (state.camStream) return grabFrame();
+  if (!st.browserImage) return null;
+  if (st.photoBlob) return st.photoBlob;
+  const v = els.video;
+  if (st.camStream && v.videoWidth) return downscaleToJpeg(v, v.videoWidth, v.videoHeight);
   return null;
 }
 function showViewer() {
-  const cam = !!state.camStream, photo = !!state.photoBlob;
-  els.photo.hidden = !photo;
-  els.video.hidden = photo || !cam;
-  els.viewerEmpty.hidden = photo || cam;
-  els.liveBadge.hidden = !cam || photo;
-  els.photoBadge.hidden = !photo;
-  els.clearPhoto.hidden = !photo;
-  els.camFlip.hidden = !cam || photo;
-  els.camToggle.textContent = cam ? "Stop camera" : "Start camera";
+  const cam = !!st.camStream, photo = !!st.photoBlob;
+  els.viewer.hidden = !cam && !photo;
+  els.photo.hidden = !photo; els.video.hidden = photo || !cam;
+  els.liveBadge.hidden = !cam || photo; els.clearPhoto.hidden = !photo;
+  els.camToggle.setAttribute("aria-pressed", String(cam));
+  els.camToggle.textContent = cam ? "關閉相機 Camera off" : "相機 Camera";
+}
+function videoConstraints() {
+  const id = settings.cameraId;
+  const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  if (id === "user" || id === "environment") return { facingMode: id, ...size };
+  if (id) return { deviceId: { exact: id }, ...size };
+  return { facingMode: window.matchMedia("(pointer: coarse)").matches ? "environment" : "user", ...size };
 }
 async function startCamera() {
+  stopCamera(false);
   try {
-    stopCamera();
-    state.camStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-    els.video.srcObject = state.camStream;
-    els.video.style.transform = state.facing === "user" ? "scaleX(-1)" : "";  // mirror selfie preview only
+    const c = videoConstraints();
+    st.camStream = await navigator.mediaDevices.getUserMedia({ video: c, audio: false });
+    els.video.srcObject = st.camStream;
+    const facing = st.camStream.getVideoTracks()[0]?.getSettings().facingMode || c.facingMode;
+    els.video.style.transform = facing === "user" ? "scaleX(-1)" : "";   // mirror the selfie preview only
+    fillCameraList();
   } catch (e) {
-    sys(`Camera not available: ${e.message || e.name}`, true);
+    sys(`相機無法使用 Camera not available: ${e.message || e.name}`, true);
+    st.camStream = null; settings.camera = false; persist();
   }
   showViewer();
 }
-function stopCamera() {
-  if (state.camStream) state.camStream.getTracks().forEach((t) => t.stop());
-  state.camStream = null; els.video.srcObject = null; showViewer();
+function stopCamera(update = true) {
+  if (st.camStream) st.camStream.getTracks().forEach((t) => t.stop());
+  st.camStream = null; els.video.srcObject = null;
+  if (update) showViewer();
 }
-els.camToggle.addEventListener("click", () => (state.camStream ? stopCamera() : startCamera()));
-els.camFlip.addEventListener("click", () => { state.facing = state.facing === "user" ? "environment" : "user"; startCamera(); });
+async function fillCameraList() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && d.deviceId);
+    for (const o of [...els.cameraSelect.options]) if (o.dataset.dev) o.remove();
+    devs.forEach((d, i) => {
+      const o = new Option(d.label || `Camera ${i + 1}`, d.deviceId); o.dataset.dev = "1";
+      els.cameraSelect.add(o);
+    });
+    els.cameraSelect.value = settings.cameraId;
+    if (els.cameraSelect.value !== settings.cameraId) els.cameraSelect.value = "";
+  } catch { /* not allowed yet */ }
+}
+els.camToggle.addEventListener("click", () => { settings.camera = !st.camStream; persist(); applyCamera(); });
+function applyCamera() { if (settings.camera) startCamera(); else stopCamera(); }
 els.upload.addEventListener("change", async () => {
   const f = els.upload.files[0]; els.upload.value = "";
   if (!f) return;
@@ -154,127 +287,130 @@ els.upload.addEventListener("change", async () => {
     const blob = await downscaleToJpeg(bmp, bmp.width, bmp.height);
     bmp.close();
     setPhoto(blob);
-  } catch { sys("Could not read that image.", true); }
+  } catch { sys("無法讀取這張圖片 Could not read that image.", true); }
 });
 function setPhoto(blob) {
-  if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);
-  state.photoBlob = blob; state.photoUrl = blob ? URL.createObjectURL(blob) : null;
-  els.photo.src = state.photoUrl || "";
+  if (st.photoUrl) URL.revokeObjectURL(st.photoUrl);
+  st.photoBlob = blob; st.photoUrl = blob ? URL.createObjectURL(blob) : null;
+  els.photo.src = st.photoUrl || "";
   showViewer();
 }
 els.clearPhoto.addEventListener("click", () => setPhoto(null));
 
-// ---------- microphone (hold to talk) ----------
+// ---------------------------------------------------------------- orb, mute, keyboard
+async function startListening() {
+  audioCtx();                       // unlock audio playback on this user gesture (iOS/Safari autoplay rules)
+  if (!st.ready) return;
+  const s = machine.state;
+  if (s === "idle") machine.send("start");
+  else if (s === "muted" || s === "paused" || s === "error") { if (s === "error") st.vadFailed = false; machine.send("unmute"); }
+}
+function toggleMute() {
+  audioCtx();
+  const s = machine.state;
+  if (s === "muted" || s === "paused" || s === "idle") startListening();
+  else { stopPlayback(); if (st.abort) st.abort.abort(); machine.send("mute"); }
+}
+els.orb.addEventListener("click", () => {
+  const s = machine.state;
+  if (s === "speaking") { stopPlayback(); machine.send("stop"); return; }   // click while speaking: stop talking
+  if (settings.inputMode === "hold") return;
+  if (["idle", "muted", "paused", "error"].includes(s)) startListening();
+});
+els.muteBtn.addEventListener("click", toggleMute);
+const inFormControl = () => ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || els.dlg.open;
+document.addEventListener("keydown", (e) => {
+  if (inFormControl()) return;
+  if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMute(); }
+  else if (e.key === "Escape" && machine.state === "speaking") { stopPlayback(); machine.send("stop"); }
+  else if (e.code === "Space" && settings.inputMode === "hold" && !e.repeat) { e.preventDefault(); holding = true; pressStart(); }
+});
+document.addEventListener("keyup", (e) => {
+  if (e.code === "Space" && settings.inputMode === "hold" && (st.recording || !inFormControl())) { e.preventDefault(); holding = false; pressEnd(); }
+});
+
+// ---------------------------------------------------------------- hold-to-talk (MediaRecorder)
 function pickMime() {
   for (const m of ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", "audio/webm"]) {
     if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
   }
   return "";
 }
-async function ensureMic() {
-  if (state.micStream) return true;
-  try {
-    state.micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    return true;
-  } catch (e) {
-    sys(`Microphone not available: ${e.message || e.name}`, true);
-    return false;
-  }
-}
-let pendingFrame = null;
-let pressId = 0;
+let holding = false, pressId = 0;
 async function pressStart() {
-  if (!state.ready || state.recording) return;
-  const myPress = ++pressId;
-  audioCtx();                 // unlock audio on this user gesture (iOS/Safari autoplay rules)
-  stopPlayback();             // barge-in: stop the previous reply
-  if (state.abort) state.abort.abort();
-  const hadMic = !!state.micStream;
-  if (!(await ensureMic())) return;
-  if (!hadMic && myPress !== pressId) return;
-  if (!hadMic && !holding) { sys("Microphone is ready. Hold the button while you speak."); return; }
-  pendingFrame = currentImage();  // the still frame is taken at the moment of pressing
-  state.chunks = [];
+  if (!st.ready || st.recording) return;
+  const my = ++pressId;
+  audioCtx(); stopPlayback();
+  if (st.abort) st.abort.abort();
+  const hadMic = !!st.micStream;
+  try { await getMicStream(); } catch (e) { sys(`麥克風無法使用 Microphone not available: ${e.message || e.name}`, true); machine.send("fail"); return; }
+  if (!hadMic && (my !== pressId || !holding)) { sys("麥克風已就緒，請按住說話。Microphone ready: hold while you speak."); return; }
+  st.pendingFrame = currentImage();
+  st.chunks = [];
   const mime = pickMime();
-  state.recorder = new MediaRecorder(state.micStream, mime ? { mimeType: mime } : undefined);
-  state.recorder.ondataavailable = (e) => { if (e.data.size) state.chunks.push(e.data); };
-  state.recorder.onstop = onRecordStop;
-  state.recorder.start();
-  state.recording = true; state.recStart = performance.now();
-  els.talk.classList.add("recording"); els.talkLabel.textContent = "Release to send";
-  state.recTimer = setInterval(() => {
-    const ms = performance.now() - state.recStart;
-    els.recTime.textContent = `${(ms / 1000).toFixed(1)} s`;
-    if (ms > MAX_RECORD_MS) pressEnd();
-  }, 100);
+  st.recorder = new MediaRecorder(st.micStream, mime ? { mimeType: mime } : undefined);
+  st.recorder.ondataavailable = (e) => { if (e.data.size) st.chunks.push(e.data); };
+  st.recorder.onstop = onRecordStop;
+  st.recorder.start();
+  st.recording = true; st.recStart = performance.now();
+  if (machine.state === "speaking") machine.send("stop");
+  if (machine.state === "muted" || machine.state === "paused" || machine.state === "error") machine.send("unmute");
+  machine.send("holdStart");
+  els.holdBtn.classList.add("recording"); els.holdBtn.textContent = "放開送出 Release to send";
+  st.recTimer = setInterval(() => { if (performance.now() - st.recStart > MAX_RECORD_MS) pressEnd(); }, 200);
 }
 function pressEnd() {
-  if (!state.recording) return;
-  state.recording = false;
-  clearInterval(state.recTimer); els.recTime.textContent = "";
-  els.talk.classList.remove("recording"); els.talkLabel.textContent = "Hold to talk";
-  state.recDuration = performance.now() - state.recStart;
-  state.recorder.stop();
+  if (!st.recording) return;
+  st.recording = false; clearInterval(st.recTimer);
+  els.holdBtn.classList.remove("recording"); els.holdBtn.textContent = "按住說話 Hold to talk";
+  st.recDuration = performance.now() - st.recStart;
+  st.recorder.stop();
 }
 async function onRecordStop() {
-  const type = state.recorder.mimeType || "audio/webm";
-  const blob = new Blob(state.chunks, { type }); state.chunks = [];
-  if (state.recDuration < MIN_RECORD_MS || blob.size < 1000) {
-    sys("Too short. Hold the button while you speak."); return;
+  const type = st.recorder.mimeType || "audio/webm";
+  const blob = new Blob(st.chunks, { type }); st.chunks = [];
+  if (st.recDuration < MIN_RECORD_MS || blob.size < 200) {   // size only catches empty recordings (quiet Opus is tiny)
+    machine.send("holdCancel"); sys("太短了，請按住說話。Too short: hold while you speak."); return;
   }
-  const image = await pendingFrame;
+  machine.send("speechEnd");
+  const image = await st.pendingFrame;
   const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
   send({ audio: blob, audioName: `speech.${ext}`, image });
 }
-let holding = false;
-els.talk.addEventListener("pointerdown", (e) => {
+els.holdBtn.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   e.preventDefault(); holding = true;
-  try { els.talk.setPointerCapture(e.pointerId); } catch { /* not supported */ }
+  try { els.holdBtn.setPointerCapture(e.pointerId); } catch { /* not supported */ }
   pressStart();
 });
-for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
-  els.talk.addEventListener(ev, () => { holding = false; pressEnd(); });
-}
-els.talk.addEventListener("contextmenu", (e) => e.preventDefault());
-// Desktop: hold the space bar (not while a form control such as the text box or language radio has focus).
-const inFormControl = () => ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
-document.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || e.repeat || inFormControl()) return;
-  e.preventDefault(); holding = true; pressStart();
-});
-document.addEventListener("keyup", (e) => {
-  if (e.code !== "Space" || (inFormControl() && !state.recording)) return;
-  e.preventDefault(); holding = false; pressEnd();
-});
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) els.holdBtn.addEventListener(ev, () => { holding = false; pressEnd(); });
+els.holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 
-// ---------- text fallback ----------
+// ---------------------------------------------------------------- typed text
 els.textForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = els.textInput.value.trim();
-  if (!text || !state.ready) return;
+  if (!text || !st.ready) return;
   audioCtx(); stopPlayback();
   els.textInput.value = "";
+  machine.send("send");
   send({ text, image: await currentImage() });
 });
 
-// ---------- one turn ----------
+// ---------------------------------------------------------------- one turn
 async function send({ audio, audioName, text, image }) {
-  if (state.abort) state.abort.abort();
-  const ctrl = new AbortController(); state.abort = ctrl;
-  state.busy = true; updateButtons(); setStatus("Thinking…", "busy");
+  if (st.abort) st.abort.abort();
+  const ctrl = new AbortController(); st.abort = ctrl;
   const fd = new FormData();
   if (audio) fd.append("audio", audio, audioName);
   if (text) fd.append("text", text);
   if (image) fd.append("image", image, "frame.jpg");
-  fd.append("speak", els.speakToggle.checked ? "1" : "0");
-  // speech language chosen on the page (國語 / 台語 / English); 台語 replies come back in Mandarin
-  if (audio) fd.append("lang", document.querySelector('input[name="lang"]:checked').value);
-
+  fd.append("speak", settings.speak ? "1" : "0");
+  if (audio) fd.append("lang", C.speechLangParam(settings.language));
+  if (text && settings.language !== "auto") els.heard.textContent = "";
   const thumb = image ? URL.createObjectURL(image) : null;
   const userLi = addMsg("user", text || "…", { thumb });
-  let botLi = null, replyText = "";
+  let botLi = null, replyText = "", ok = false;
   const buffers = [];
   try {
     const r = checkAuth(await fetch("/api/turn", { method: "POST", body: fd, signal: ctrl.signal }));
@@ -295,62 +431,109 @@ async function send({ audio, audioName, text, image }) {
         if (!line.trim()) continue;
         const ev = JSON.parse(line);
         if (ev.type === "transcript") {
-          setBody(userLi, ev.text || "(nothing recognised)");
+          setBody(userLi, ev.text || "(沒有聽到內容 nothing recognised)");
+          els.heard.textContent = C.heardTag(ev.language);
         } else if (ev.type === "delta") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
           replyText += ev.text; setBody(botLi, replyText);
         } else if (ev.type === "audio") {
           if (ctrl.signal.aborted) continue;
           buffers.push(await enqueueAudio(ev.wav));
+          if (machine.state === "thinking") machine.send("firstAudio");
         } else if (ev.type === "done") {
           if (!botLi) botLi = addMsg("bot", "");
-          setBody(botLi, ev.text);
-          addMeta(botLi, ev.timings, buffers);
+          setBody(botLi, ev.text); addMeta(botLi, ev.timings, buffers); ok = true;
         } else if (ev.type === "error") {
           sys(ev.message, true);
         }
       }
     }
   } catch (e) {
-    if (e.name !== "AbortError" && e.message !== "session ended") sys("Connection problem. Please try again.", true);
+    if (e.name !== "AbortError" && e.message !== "session ended") sys("連線問題，請再試一次。Connection problem. Please try again.", true);
   } finally {
     if (botLi) botLi.classList.remove("pending");
-    if (state.abort === ctrl) { state.abort = null; state.busy = false; updateButtons(); setStatus("Ready", "ready"); }
+    if (st.abort === ctrl) {
+      st.abort = null;
+      if (ok) afterPlayback();
+      else if (machine.state === "thinking" || machine.state === "speaking") machine.send(machine.state === "thinking" ? "turnError" : "stop");
+    }
   }
 }
 function addMeta(li, t, buffers) {
   const meta = document.createElement("span");
   meta.className = "meta";
-  const parts = [];
-  if (t.first_audio_s) parts.push(`voice in ${t.first_audio_s.toFixed(1)} s`);
-  else if (t.first_token_s) parts.push(`reply in ${t.first_token_s.toFixed(1)} s`);
-  meta.textContent = parts.join(" · ");
+  if (t.first_audio_s) meta.textContent = `voice in ${t.first_audio_s.toFixed(1)} s`;
+  else if (t.first_token_s) meta.textContent = `reply in ${t.first_token_s.toFixed(1)} s`;
   li.appendChild(meta);
   if (buffers.length) {
     const b = document.createElement("button");
-    b.type = "button"; b.className = "replay"; b.textContent = "▶ Replay";
+    b.type = "button"; b.className = "replay"; b.textContent = "▶ 重播 Replay";
     b.addEventListener("click", () => { stopPlayback(); buffers.forEach(playBuffer); });
     li.appendChild(b);
   }
 }
 
 els.reset.addEventListener("click", async () => {
-  stopPlayback(); if (state.abort) state.abort.abort();
+  stopPlayback(); if (st.abort) st.abort.abort();
   try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
-  els.log.replaceChildren(); sys("New conversation.");
+  els.log.replaceChildren(); els.heard.textContent = ""; sys("新對話 New conversation.");
 });
-
 els.logout.addEventListener("click", async () => {
-  stopPlayback(); if (state.abort) state.abort.abort();
-  stopCamera();
-  if (state.micStream) state.micStream.getTracks().forEach((t) => t.stop());
+  stopPlayback(); if (st.abort) st.abort.abort();
+  stopCamera(); if (st.vad) { try { await st.vad.destroy(); } catch { /* ignore */ } }
+  stopMicTracks();
   try { await fetch("/api/logout", { method: "POST" }); } catch { /* server unreachable: still leave */ }
   toLogin("logout");
 });
 
-// ---------- start ----------
-if (!window.isSecureContext) sys("This page needs HTTPS for the camera and microphone.", true);
-if (!window.MediaRecorder) sys("This browser cannot record audio; use the text box instead.", true);
+// ---------------------------------------------------------------- settings
+function persist() { settings = C.saveSettings(window.localStorage, settings); }
+function fillForm() {
+  const f = els.form.elements;
+  f.language.value = settings.language; f.inputMode.value = settings.inputMode;
+  f.silenceMs.value = settings.silenceMs; f.autoPauseMin.value = String(settings.autoPauseMin);
+  f.speak.checked = settings.speak; f.transcript.checked = settings.transcript; f.camera.checked = settings.camera;
+  els.cameraSelect.value = settings.cameraId;
+  els.silenceOut.textContent = `${(settings.silenceMs / 1000).toFixed(1)} s`;
+}
+function readForm() {
+  const f = els.form.elements;
+  return C.validate({
+    language: f.language.value, inputMode: f.inputMode.value, silenceMs: Number(f.silenceMs.value),
+    autoPauseMin: Number(f.autoPauseMin.value), speak: f.speak.checked, transcript: f.transcript.checked,
+    camera: f.camera.checked, cameraId: els.cameraSelect.value,
+  });
+}
+function applySettings(prev) {
+  document.body.classList.toggle("no-transcript", !settings.transcript);
+  const hold = settings.inputMode === "hold";
+  els.holdBtn.hidden = !hold;
+  els.stateLabel.textContent = hold && (machine.state === "listening" || machine.state === "idle") ? C.LABELS.hold : C.LABELS[machine.state];
+  if (!prev) return;
+  if (prev.inputMode !== settings.inputMode) {
+    if (st.vad) { try { st.vad.pause(); } catch { /* ignore */ } }
+    syncMic(machine.state);
+  }
+  if (prev.silenceMs !== settings.silenceMs) rebuildVad();
+  if (prev.camera !== settings.camera || (settings.camera && prev.cameraId !== settings.cameraId)) applyCamera();
+  armIdleTimer(machine.state);
+}
+els.form.addEventListener("input", () => {
+  const prev = settings;
+  settings = readForm(); persist(); fillForm(); applySettings(prev);
+});
+els.resetSettings.addEventListener("click", () => {
+  const prev = settings;
+  settings = C.resetSettings(window.localStorage); fillForm(); applySettings(prev);
+});
+els.settingsBtn.addEventListener("click", () => { fillForm(); els.dlg.showModal(); if (st.camStream) fillCameraList(); });
+
+// ---------------------------------------------------------------- start
+if (!window.isSecureContext) sys("相機與麥克風需要 HTTPS。This page needs HTTPS for the camera and microphone.", true);
+fillForm();
+applySettings(null);
+onState("idle");
 showViewer();
 updateButtons();
 pollHealth();
+if (settings.camera) startCamera();

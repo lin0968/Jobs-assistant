@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant-TW">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,67 +7,117 @@
   <title>Vision Voice</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/ort.wasm.min.js" defer></script>
+  <script src="/static/vendor/vad.bundle.min.js" defer></script>
+  <script src="/static/core.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header class="top">
     <h1>Vision Voice</h1>
-    <span id="status" class="status" data-state="loading">Starting…</span>
+    <span id="micLive" class="mic-live" hidden role="status"><span class="dot" aria-hidden="true"></span><span class="ml-zh">麥克風開啟 </span>Mic on</span>
+    <span id="status" class="conn" data-state="loading">Starting…</span>
+    <span class="spacer"></span>
     <span id="who" class="who"></span>
-    <button id="reset" class="ghost" type="button" title="Forget this conversation">New chat</button>
+    <button id="settingsBtn" class="icon-btn" type="button" aria-label="設定 Settings" title="設定 Settings" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button>
     <button id="logout" class="ghost logout" type="button" title="Log out">登出</button>
   </header>
 
-  <main class="layout">
-    <section class="image-panel" id="imagePanel" aria-label="Image">
-      <div class="viewer" id="viewer">
+  <main class="stage">
+    <section class="center" aria-label="Assistant">
+      <button id="orb" class="orb" type="button" data-state="idle" aria-describedby="stateLabel">
+        <span class="ring r1" aria-hidden="true"></span>
+        <span class="ring r2" aria-hidden="true"></span>
+        <span class="core" aria-hidden="true">
+          <svg class="ico mic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg>
+          <svg class="ico mic-off" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/><path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+          <span class="ico bang">!</span>
+        </span>
+        <span class="sr-only" id="orbName">助理 Assistant</span>
+      </button>
+      <p id="stateLabel" class="state-label" aria-live="polite">點一下開始 Click to start</p>
+      <p id="heard" class="heard" aria-live="polite"></p>
+      <div class="controls">
+        <button id="muteBtn" type="button" class="primary" aria-pressed="false">靜音 Mute</button>
+        <button id="holdBtn" type="button" class="primary hold" hidden>按住說話 Hold to talk</button>
+        <button id="camToggle" type="button" aria-pressed="false">相機 Camera</button>
+        <label class="button" for="upload">上傳 Photo</label>
+        <input id="upload" type="file" accept="image/*" hidden>
+        <button id="reset" type="button" title="Forget this conversation">新對話 New chat</button>
+      </div>
+      <div class="viewer" id="viewer" hidden>
         <video id="video" playsinline muted autoplay hidden></video>
         <img id="photo" alt="Uploaded photo" hidden>
-        <div id="viewerEmpty" class="viewer-empty">
-          <p>No image. Turn on the camera or upload a photo, or just talk.</p>
-        </div>
-        <span id="liveBadge" class="badge" hidden>● Camera on</span>
-        <span id="photoBadge" class="badge photo" hidden>Photo</span>
+        <span id="liveBadge" class="badge" hidden>● 相機 Camera</span>
+        <button id="clearPhoto" type="button" class="badge-btn" hidden aria-label="移除照片 Remove photo">✕</button>
       </div>
-      <div class="image-controls">
-        <button id="camToggle" type="button">Start camera</button>
-        <button id="camFlip" type="button" hidden title="Switch front/back camera">Flip</button>
-        <label class="button" for="upload">Upload photo</label>
-        <input id="upload" type="file" accept="image/*" hidden>
-        <button id="clearPhoto" type="button" hidden>Remove photo</button>
-      </div>
-      <p class="hint" id="imageHint">When the camera is on, a still frame is taken when you press the talk button.</p>
     </section>
 
-    <section class="chat-panel" aria-label="Conversation">
-      <ol id="log" class="log" aria-live="polite"></ol>
-      <div class="composer">
-        <form id="textForm" class="text-form" autocomplete="off">
-          <input id="textInput" type="text" maxlength="1000" placeholder="Type a message…" aria-label="Message">
-          <button id="sendBtn" type="submit">Send</button>
-        </form>
-        <div class="options-row">
-          <div class="lang-select" role="radiogroup" aria-label="Speech language">
-            <label><input type="radio" name="lang" value="zh" checked><span lang="zh-Hant-TW">國語</span></label>
-            <label id="langTaigi"><input type="radio" name="lang" value="nan"><span lang="nan-Hant-TW">台語</span></label>
-            <label><input type="radio" name="lang" value="en"><span>English</span></label>
-          </div>
-          <label class="toggle"><input id="speakToggle" type="checkbox" checked> Speak replies</label>
-        </div>
-        <div class="talk-row">
-          <button id="talk" class="talk" type="button" aria-label="Hold to talk" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg>
-            <span id="talkLabel">Hold to talk</span>
-          </button>
-          <span id="recTime" class="rec-time" aria-hidden="true"></span>
-        </div>
-      </div>
+    <section class="chat-panel" id="chatPanel" aria-label="對話 Conversation">
+      <details id="chatDetails" open>
+        <summary>對話 Conversation</summary>
+        <ol id="log" class="log" aria-live="polite"></ol>
+      </details>
+      <form id="textForm" class="text-form" autocomplete="off">
+        <input id="textInput" type="text" maxlength="1000" placeholder="輸入訊息… Type a message" aria-label="Message">
+        <button id="sendBtn" type="submit">送出 Send</button>
+      </form>
     </section>
   </main>
 
+  <dialog id="settings" class="settings" aria-labelledby="settingsTitle">
+    <form method="dialog" id="settingsForm">
+      <header><h2 id="settingsTitle">設定 Settings</h2><button class="icon-btn" value="close" aria-label="關閉 Close">✕</button></header>
+      <fieldset>
+        <legend>語言 Language</legend>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="language" value="auto"><span>自動 Auto</span></label>
+          <label><input type="radio" name="language" value="zh"><span lang="zh-Hant-TW">國語</span></label>
+          <label id="langTaigi"><input type="radio" name="language" value="nan"><span lang="nan-Hant-TW">台語</span></label>
+          <label><input type="radio" name="language" value="en"><span>English</span></label>
+        </div>
+        <p class="note">台語：以國語文字與語音回答 (replies in Mandarin).</p>
+      </fieldset>
+      <fieldset>
+        <legend>輸入方式 Input</legend>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="inputMode" value="handsfree"><span>免持 Hands-free</span></label>
+          <label><input type="radio" name="inputMode" value="hold"><span>按住說話 Hold to talk</span></label>
+        </div>
+        <label class="row">停頓多久後送出 Silence before sending
+          <input type="range" name="silenceMs" min="300" max="2000" step="100"><output id="silenceOut"></output></label>
+        <label class="row">無聲自動暫停 Auto-pause
+          <select name="autoPauseMin">
+            <option value="1">1 分鐘 min</option><option value="2">2 分鐘 min</option>
+            <option value="5">5 分鐘 min</option><option value="0">不暫停 Never</option>
+          </select></label>
+      </fieldset>
+      <fieldset>
+        <legend>顯示與聲音 Display &amp; sound</legend>
+        <label class="row"><input type="checkbox" name="speak"> 朗讀回答 Speak replies</label>
+        <label class="row"><input type="checkbox" name="transcript"> 顯示對話 Show transcript</label>
+      </fieldset>
+      <fieldset>
+        <legend>相機 Camera</legend>
+        <label class="row"><input type="checkbox" name="camera"> 開啟相機 Camera on</label>
+        <label class="row">鏡頭 Which camera
+          <select name="cameraId" id="cameraSelect">
+            <option value="">預設 Default</option><option value="user">前鏡頭 Front</option><option value="environment">後鏡頭 Back</option>
+          </select></label>
+      </fieldset>
+      <footer>
+        <button type="button" id="resetSettings">重設 Reset</button>
+        <button value="close" class="primary">完成 Done</button>
+      </footer>
+      <p class="note">設定只存在這個瀏覽器，不存任何語音、影像或對話。Settings are saved in this browser only; no audio, images or text are stored.</p>
+    </form>
+  </dialog>
+
   <footer class="privacy">
-    Nothing is recorded or stored: the voice clip and the current image are used for one answer and then discarded.
-    Please tell people in view when the camera is on.
+    不錄音、不存檔：語音與影像只用於當次回答。Nothing is recorded or stored. Tell people in view when the camera is on.
+    <span class="keys">M 靜音 mute · Esc 停止 stop</span>
   </footer>
 </body>
 </html>

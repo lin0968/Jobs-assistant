@@ -41,7 +41,14 @@ MAX_TEXT_CHARS = 1000
 COOKIE = "vv_session"
 # Static files: the login page may load only these without a session.
 PUBLIC_STATIC = {"style.css", "login.js"}
-PRIVATE_STATIC = {"app.js"}
+PRIVATE_STATIC = {"app.js", "core.js"}
+# Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
+# (application/wasm is needed for streaming WebAssembly compilation).
+VENDOR_STATIC = {
+    "vad.bundle.min.js": "text/javascript", "vad.worklet.bundle.min.js": "text/javascript",
+    "ort.wasm.min.js": "text/javascript", "ort-wasm-simd-threaded.mjs": "text/javascript",
+    "ort-wasm-simd-threaded.wasm": "application/wasm", "silero_vad_v5.onnx": "application/octet-stream",
+}
 
 
 class State:
@@ -85,7 +92,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
+# 'wasm-unsafe-eval' allows compiling WebAssembly only (the in-browser voice-activity detector); JS eval stays
+# blocked.
+CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; "
        "media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
        "frame-ancestors 'none'; form-action 'self'")
 
@@ -240,6 +249,15 @@ async def static_file(name: str, request: Request):
     elif name not in PUBLIC_STATIC:
         raise HTTPException(status_code=404, detail="Not found.")
     return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/static/vendor/{name}")
+async def vendor_file(name: str, request: Request):
+    require_session(request)
+    if name not in VENDOR_STATIC:
+        raise HTTPException(status_code=404, detail="Not found.")
+    return FileResponse(STATIC / "vendor" / name, media_type=VENDOR_STATIC[name],
+                        headers={"Cache-Control": "no-cache"})
 
 
 # ---------------------------------------------------------------- API (session required)
