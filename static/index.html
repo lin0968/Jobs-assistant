@@ -26,32 +26,25 @@
   </header>
 
   <main class="stage">
+    <div class="viewer" id="viewer" hidden>
+      <video id="video" playsinline muted autoplay hidden></video>
+      <img id="photo" alt="Uploaded photo" hidden>
+      <span id="liveBadge" class="badge" hidden>● 相機 Camera</span>
+      <button id="viewerClose" type="button" class="viewer-close" aria-label="關閉相機 Camera off">✕</button>
+    </div>
     <section class="center" aria-label="Assistant">
       <button id="orb" class="orb" type="button" data-state="idle" aria-describedby="stateLabel">
-        <span class="ring r1" aria-hidden="true"></span>
-        <span class="ring r2" aria-hidden="true"></span>
-        <span class="core" aria-hidden="true">
-          <svg class="ico mic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg>
-          <svg class="ico mic-off" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/><path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-          <span class="ico bang">!</span>
-        </span>
-        <span class="sr-only" id="orbName">助理 Assistant</span>
+        <span class="halo" aria-hidden="true"></span>
+        <span class="sphere" aria-hidden="true"><span class="swirl"></span><span class="shine"></span></span>
+        <span class="sr-only">助理 Assistant</span>
       </button>
-      <p id="stateLabel" class="state-label" aria-live="polite">點一下開始 Click to start</p>
-      <p id="heard" class="heard" aria-live="polite"></p>
-      <div class="controls">
-        <button id="muteBtn" type="button" class="primary" aria-pressed="false"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg><span class="lbl">靜音 Mute</span></button>
-        <button id="holdBtn" type="button" class="primary hold" hidden>按住說話 Hold to talk</button>
-        <button id="camToggle" type="button" aria-pressed="false"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg><span class="lbl">相機 Camera</span></button>
-        <label class="button" for="upload"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20h14v-2H5zm7-16-5.5 5.5 1.4 1.4L11 7.8V16h2V7.8l3.1 3.1 1.4-1.4z"/></svg><span class="lbl">上傳 Photo</span></label>
+      <p class="status-line" aria-live="polite"><span id="stateLabel">點一下開始 Tap to start</span><span id="heard" class="chip" hidden></span></p>
+      <div class="controls" role="toolbar" aria-label="控制 Controls">
+        <button id="muteBtn" type="button" class="rb" aria-pressed="false"></button>
+        <button id="camToggle" type="button" class="rb" aria-pressed="false"></button>
+        <label class="rb" for="upload" tabindex="0"><span class="circle"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20h14v-2H5zm7-16-5.5 5.5 1.4 1.4L11 7.8V16h2V7.8l3.1 3.1 1.4-1.4z"/></svg></span><span class="lbl">照片 Photo</span></label>
         <input id="upload" type="file" accept="image/*" hidden>
-        <button id="reset" type="button" title="Forget this conversation"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v12H7.2L4 19.2zm2 2v8.4L6.4 14H18V6zm5 1h2v2h2v2h-2v2h-2v-2H9V9h2z"/></svg><span class="lbl">新對話 New chat</span></button>
-      </div>
-      <div class="viewer" id="viewer" hidden>
-        <video id="video" playsinline muted autoplay hidden></video>
-        <img id="photo" alt="Uploaded photo" hidden>
-        <span id="liveBadge" class="badge" hidden>● 相機 Camera</span>
-        <button id="clearPhoto" type="button" class="badge-btn" hidden aria-label="移除照片 Remove photo">✕</button>
+        <button id="reset" type="button" class="rb" title="Forget this conversation"><span class="circle"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v12H7.2L4 19.2zm2 2v8.4L6.4 14H18V6zm5 1h2v2h2v2h-2v2h-2v-2H9V9h2z"/></svg></span><span class="lbl">新對話 New chat</span></button>
       </div>
     </section>
 

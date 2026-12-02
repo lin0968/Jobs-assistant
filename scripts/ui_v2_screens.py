@@ -62,7 +62,7 @@ def run(page, tag: str, errors: list[str]) -> list[str]:
     page.wait_for_url(URL + "/")
     page.wait_for_selector('#status[data-state="ready"]', state="attached")
     shot("01-idle")
-    page.click("#orb")
+    page.click("#orb", force=True)
     def mic(): return page.get_attribute("#micLive", "data-mic") if page.is_visible("#micLive") else "hidden"
     wait_state("listening"); page.wait_for_timeout(800); shot("02-listening")
     assert mic() == "on", f"badge while listening: {mic()}"
@@ -83,7 +83,7 @@ def run(page, tag: str, errors: list[str]) -> list[str]:
     page.click("#muteBtn"); wait_state("listening")
     page.evaluate("machine.send('timeout')"); wait_state("paused"); page.wait_for_timeout(300); shot("08-paused-forced")
     page.evaluate("machine.send('fail')"); wait_state("error"); shot("09-error-forced")
-    page.click("#orb"); wait_state("listening")
+    page.click("#orb", force=True); wait_state("listening")
     # settings dialog; switch camera on and to hold-to-talk, then check they survive a reload
     page.click("#settingsBtn"); page.wait_for_selector("#settings[open]")
     page.check('input[name="camera"]'); page.wait_for_timeout(1200)
@@ -94,16 +94,20 @@ def run(page, tag: str, errors: list[str]) -> list[str]:
     page.wait_for_timeout(500); shot("11-hold-to-talk-camera")
     assert mic() in ("paused", "hidden"), f"badge in hold mode before a press: {mic()}"
     page.reload(); page.wait_for_selector('#status[data-state="ready"]', state="attached"); page.wait_for_timeout(1200)
-    assert page.is_visible("#holdBtn"), "input mode not kept after reload"
+    assert page.get_attribute("#orb", "data-hold") == "true", "input mode not kept after reload"
+    assert "Hold the orb" in page.inner_text("#stateLabel")
     assert page.is_visible("#video"), "camera setting not kept after reload"
+    assert page.query_selector("#holdBtn") is None, "separate hold button should be gone"
     # hold-to-talk turn with the English override
-    page.hover("#holdBtn"); page.mouse.down(); page.wait_for_timeout(2500); page.mouse.up()
+    page.hover("#orb", force=True); page.mouse.down(); page.wait_for_timeout(2500); page.mouse.up()
     wait_state("thinking"); wait_state("speaking"); wait_state("listening", 15000)
     assert "English" in page.inner_text("#heard"), page.inner_text("#heard")
     shot("12-after-hold-turn-english")
     # transcript off
     page.click("#settingsBtn"); page.uncheck('input[name="transcript"]'); page.click('#settingsForm footer button.primary')
     shot("13-transcript-hidden")
+    page.click("#viewerClose"); page.wait_for_timeout(300)
+    assert not page.is_visible("#viewer"), "x should turn the camera off"
     page.click("#settingsBtn"); page.click("#resetSettings"); page.keyboard.press("Escape")
     if tag == "phone":
         overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")

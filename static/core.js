@@ -50,15 +50,15 @@
 
   // Status line texts (Traditional Chinese with English).
   const LABELS = {
-    idle: "點一下開始 Click to start",
+    idle: "點一下開始 Tap to start",
     listening: "正在聽… Listening",
     hearing: "聽到你說話… Hearing you",
     thinking: "思考中… Thinking",
     speaking: "回答中… Speaking",
     muted: "已靜音 Muted",
-    paused: "已暫停，點一下繼續 Paused – click to resume",
+    paused: "已暫停，點一下繼續 Paused – tap to resume",
     error: "發生錯誤 Error",
-    hold: "按住按鈕說話 Hold the button to talk",   // listening/idle in hold-to-talk mode
+    hold: "按住圓球說話 Hold the orb to talk",   // listening/idle in hold-to-talk mode
   };
 
   // ---------------------------------------------------------------- language
