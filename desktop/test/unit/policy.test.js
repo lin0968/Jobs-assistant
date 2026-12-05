@@ -124,7 +124,7 @@ test('settings: default, save, reload, invalid input keeps the old value, corrup
     assert.equal(settings.saveServer(dir, 'http://new.example').ok, false);
     assert.equal(settings.loadServer(dir, S), 'https://new.example');
     const stored = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
-    assert.deepEqual(Object.keys(stored), ['server']); // nothing else (no passwords, no tokens)
+    assert.deepEqual(Object.keys(stored).sort(), ['server', 'version']); // nothing else (no passwords, no tokens)
     fs.writeFileSync(path.join(dir, 'settings.json'), '{broken');
     assert.equal(settings.loadServer(dir, S), S);
     fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ server: 'javascript:alert(1)' }));

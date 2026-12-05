@@ -10,6 +10,8 @@ if (location.protocol === 'file:') {
     openSettings: () => ipcRenderer.invoke('vv:open-settings'),
     check: (server) => ipcRenderer.invoke('vv:check', String(server)),
     save: (server) => ipcRenderer.invoke('vv:save', String(server)),
+    reset: () => ipcRenderer.invoke('vv:reset'),
+    restartToUpdate: () => ipcRenderer.invoke('vv:restart-to-update'),
     close: () => ipcRenderer.invoke('vv:close'),
   });
 }

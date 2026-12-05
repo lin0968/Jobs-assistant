@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build the Windows installer on Linux (e.g. the RunPod pod), without Wine, and run the tests.
+# Build and test the Windows desktop app on Linux (e.g. the RunPod pod). Release installers are built and
+# published by .github/workflows/desktop-release.yml on Windows (electron-builder's NSIS target needs Wine here).
 #
-#   bash desktop/scripts/build.sh            unit tests + Windows installer -> <repo>/dist/ (no Wine needed)
+#   bash desktop/scripts/build.sh            unit tests + Windows app folder + checks (the installer: CI, or Wine)
 #   bash desktop/scripts/build.sh test       unit tests only
 #   bash desktop/scripts/build.sh e2e        end-to-end tests (Linux Electron under Xvfb, fake server on 7871)
 #   bash desktop/scripts/build.sh all        unit + e2e + installer
@@ -67,34 +68,27 @@ run_e2e() {
   VV_REPO="$REPO" xvfb-run -a -s "-screen 0 1280x1024x24" npm run e2e
 }
 run_dist() {
-  log "Windows app folder (electron-builder, no Wine)"
+  # The installer itself (electron-builder's NSIS target, which self-update needs) is built by the GitHub
+  # Actions workflow on Windows: on Linux that target needs Wine. Here: the Windows app folder (no Wine) and
+  # its checks; with Wine installed, also the installer + latest.yml (not uploaded).
   rm -rf "$BUILD/dist"
-  VV_DIST_DIR="$BUILD/dist" npm run pack
-  log "Windows installer (makensis, no Wine)"
-  local nsis
-  nsis="$(ls -d "$ELECTRON_BUILDER_CACHE"/nsis-3.0.4.1/nsis-3.0.4.1-*/ | head -1)"
-  [[ -x "$nsis/linux/makensis" ]] || { echo "error: makensis not found in $ELECTRON_BUILDER_CACHE" >&2; exit 1; }
-  local name exe version publisher appid out
-  name="$(node -p "require('./app.config.json').productName")"
-  exe="$(node -p "require('./app.config.json').executableName")"
-  appid="$(node -p "require('./app.config.json').appId")"
-  publisher="$(node -p "require('./app.config.json').publisher")"
-  version="$(node -p "require('./package.json').version")"
-  out="$BUILD/dist/$exe-Setup-$version.exe"
-  # Full compile log for verify_installer.sh. (Not "-O<file>": this makensis build crashes at exit with it.)
-  NSISDIR="$nsis" "$nsis/linux/makensis" -V4 -INPUTCHARSET UTF8 \
-    "-DPRODUCT_NAME=$name" "-DAPP_ID=$appid" "-DEXE_NAME=$exe" "-DVERSION=$version" "-DPUBLISHER=$publisher" \
-    "-DSRC_DIR=$BUILD/dist/win-unpacked" "-DICON=$BUILD/app/build/icon.ico" "-DOUT_FILE=$out" \
-    installer/installer.nsi > "$BUILD/dist/makensis.log" 2>&1 || { tail -30 "$BUILD/dist/makensis.log"; exit 1; }
-  cp -f "$out" "$REPO/dist/"
-  local dst="$REPO/dist/$(basename "$out")"
-  (cd "$REPO/dist" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
-  log "installer: $dst"
-  echo "   size:   $(stat -c %s "$dst") bytes ($(du -h "$dst" | cut -f1))"
-  echo "   sha256: $(cut -d' ' -f1 "$dst.sha256")"
-  echo "   unsigned: Windows SmartScreen will warn (More info -> Run anyway)"
-  log "installer checks"
-  bash "$SRC/scripts/verify_installer.sh" "$dst"
+  if command -v wine >/dev/null 2>&1; then
+    log "Windows installer (electron-builder NSIS, with Wine; not published)"
+    VV_DIST_DIR="$BUILD/dist" npm run dist
+    local version exe
+    version="$(node -p "require('./package.json').version")"
+    exe="$BUILD/dist/$(node -p "require('./app.config.json').executableName")-Setup-$version.exe"
+    cp -f "$exe" "$BUILD/dist/latest.yml" "$REPO/dist/"
+    (cd "$REPO/dist" && sha256sum "$(basename "$exe")" > "$(basename "$exe").sha256")
+    log "checks"
+    bash "$SRC/scripts/verify_build.sh" "$BUILD/dist/win-unpacked" "$exe" "$BUILD/dist/latest.yml"
+    log "installer: $REPO/dist/$(basename "$exe") (unsigned: SmartScreen warns once)"
+  else
+    log "Windows app folder (electron-builder, no Wine); installers are built by CI (docs/DESKTOP_APP.md)"
+    VV_DIST_DIR="$BUILD/dist" npm run pack
+    log "checks"
+    bash "$SRC/scripts/verify_build.sh" "$BUILD/dist/win-unpacked"
+  fi
 }
 
 case "$MODE" in

@@ -17,3 +17,5 @@ input[type=text] { width: 100%; font: inherit; padding: 8px 10px; border-radius:
 .error { color: var(--err); min-height: 1.5em; margin-top: 6px; font-size: 14px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--err); margin-right: 8px; vertical-align: middle; }
 .checking .dot { background: var(--muted); }
+
+[hidden] { display: none !important; }

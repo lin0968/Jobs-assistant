@@ -6,11 +6,14 @@
 //  - navigation stays on the configured server origin; other http(s) links open in the normal browser;
 //  - camera/microphone are granted only to the configured server origin; every other permission is denied;
 //  - the login is the server's own (HttpOnly session cookie, persisted by Chromium until it expires).
-const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell, systemPreferences } = require('electron');
+// Automatic server address (serverconfig.js) and self-update (updater.js): see those files.
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, session, shell, systemPreferences } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const policy = require('./policy');
 const settings = require('./settings');
+const serverconfig = require('./serverconfig');
+const { createUpdater, updatesEnabled, feedConfigOk } = require('./updater');
 const CONFIG = require('../app.config.json');
 
 // Profile folder (settings, login cookie): %APPDATA%\<productName> on Windows. Tests use a throw-away one.
@@ -23,11 +26,20 @@ const LOCAL_PREFIX = pathToFileURL(PAGES + path.sep).href; // file:///.../pages/
 const PRELOAD = path.join(__dirname, 'preload.js');
 const PROBE_TIMEOUT_MS = 8000;
 const DEVTOOLS = process.env.VV_DESKTOP_DEVTOOLS === '1';
+// Published server config: always the built-in https URL in the installed app. Development and tests: none,
+// unless VV_DESKTOP_SERVER_CONFIG_URL is set (http://localhost allowed there, for the tests only).
+const SERVER_CONFIG_URL = app.isPackaged ? CONFIG.serverConfigUrl : (process.env.VV_DESKTOP_SERVER_CONFIG_URL || '');
+const SERVER_CONFIG_REFRESH_MS = 6 * 60 * 60 * 1000;
+const refreshAllowed = serverconfig.makeThrottle(60 * 1000); // offline screen: at most one fetch per minute
+const LOCAL_HTTP = !app.isPackaged; // tests: http://localhost servers in the published config; never in the installed app
 
 let win = null;
 let settingsWin = null;
 let ses = null;
 let serverOrigin = null;
+let serverSource = 'default';  // override | published | last-known | default
+let updater = null;
+let updateState = null;
 const warnedDevices = new Set();
 
 function pageUrl(name, query = {}) {
@@ -69,6 +81,78 @@ async function openServer() {
   if (!win || win.isDestroyed() || origin !== serverOrigin) return;
   if (p.online) win.loadURL(origin + '/');
   else showOffline(p.reason);
+}
+
+// ------------------------------------------------------------------ server address (automatic)
+
+/** Switch to another server origin: log out of the old one here and open the new one. */
+async function switchServer(origin, source) {
+  serverSource = source;
+  if (origin === serverOrigin) return false;
+  const old = serverOrigin;
+  serverOrigin = origin;
+  if (old && ses) await ses.clearStorageData({ origin: old }); // no old cookies kept
+  if (win && !win.isDestroyed()) win.loadURL(pageUrl('offline.html', { checking: 1 }));
+  return true;
+}
+
+/**
+ * Read the published server config and switch to its address if it changed. Without an override only;
+ * when it cannot be read, the last known address (or the built-in default) stays. Returns true on a switch.
+ */
+async function refreshServerConfig() {
+  const userData = app.getPath('userData');
+  if (!SERVER_CONFIG_URL || settings.loadOverride(userData)) return false;
+  const r = await serverconfig.fetchServerConfig(SERVER_CONFIG_URL, (u, o) => net.fetch(u, o),
+    { allowLocalHttp: LOCAL_HTTP });
+  if (!r.ok) {
+    console.warn(`server config not read (${r.error}); keeping ${serverOrigin}`);
+    return false;
+  }
+  if (r.origin !== settings.loadCache(userData, { allowLocalHttp: LOCAL_HTTP })) settings.saveCache(userData, r.origin);
+  return switchServer(r.origin, 'published');
+}
+
+function initialServer() {
+  const userData = app.getPath('userData');
+  return serverconfig.resolveServer({
+    override: settings.loadOverride(userData, { migrateLegacy: Boolean(SERVER_CONFIG_URL), allowLocalHttp: LOCAL_HTTP }),
+    published: null,
+    cached: SERVER_CONFIG_URL ? settings.loadCache(userData, { allowLocalHttp: LOCAL_HTTP }) : null,
+    defaultServer: CONFIG.defaultServer,
+  });
+}
+
+// ------------------------------------------------------------------ self-update
+
+function setupUpdater() {
+  if (!updatesEnabled({ isPackaged: app.isPackaged, platform: process.platform, env: process.env })) return;
+  let feed = null;
+  try { feed = require('fs').readFileSync(path.join(process.resourcesPath, 'app-update.yml'), 'utf8'); } catch { /* none */ }
+  const ok = feedConfigOk(feed);
+  if (!ok.ok) { console.warn(`self-update disabled: ${ok.error}`); return; }
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.logger = console;
+  updater = createUpdater({
+    autoUpdater,
+    log: (m) => console.warn(m),
+    onChange: (st) => {
+      const before = updateState && updateState.downloaded;
+      updateState = st;
+      if (st.downloaded !== before) buildMenu();
+    },
+    notify: (version) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: `${CONFIG.productName} ${version} is ready`,
+        body: 'Click to restart and update now, or it is installed when you quit the app.',
+        silent: true,
+      });
+      n.on('click', () => updater.restartAndInstall());
+      n.show();
+    },
+  });
+  updater.start();
 }
 
 // ------------------------------------------------------------------ permissions
@@ -175,7 +259,6 @@ function createWindow() {
   });
   win.on('closed', () => { win = null; });
   win.loadURL(pageUrl('offline.html', { checking: 1 })); // "Connecting ..." until the probe answers
-  openServer();
 }
 
 function openSettings() {
@@ -184,7 +267,7 @@ function openSettings() {
     parent: win || undefined,
     modal: !!win,
     width: 600,
-    height: 430,
+    height: 480,
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -199,12 +282,19 @@ function openSettings() {
   settingsWin.loadURL(pageUrl('settings.html'));
 }
 
+function updateLine() {
+  if (!updater) return 'Automatic updates: off (development build)';
+  const st = updater.getState();
+  if (st.downloaded) return `Update ${st.downloaded} downloaded: installed when you quit (or App → Restart to update)`;
+  return `Automatic updates: on${st.lastCheck ? ` (last check ${st.lastCheck.replace('T', ' ').slice(0, 16)} UTC)` : ''}`;
+}
+
 function about() {
   dialog.showMessageBox(win, {
     type: 'info',
     title: CONFIG.productName,
     message: `${CONFIG.productName} ${app.getVersion()}`,
-    detail: `Server: ${serverOrigin}\nElectron ${process.versions.electron} (Chromium ${process.versions.chrome})\n` +
+    detail: `Server: ${serverOrigin} (${serverSource})\n${updateLine()}\nElectron ${process.versions.electron} (Chromium ${process.versions.chrome})\n` +
       'The assistant runs on the server; nothing is installed or stored here except the server address and ' +
       'the login cookie.',
   });
@@ -215,6 +305,9 @@ function buildMenu() {
     {
       label: 'App',
       submenu: [
+        ...(updateState && updateState.downloaded
+          ? [{ label: `Restart to update (${updateState.downloaded})`, click: () => updater.restartAndInstall() }, { type: 'separator' }]
+          : []),
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: openSettings },
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => openServer() },
         { type: 'separator' },
@@ -251,19 +344,35 @@ function setupIpc() {
     productName: CONFIG.productName,
     version: app.getVersion(),
     server: serverOrigin,
+    source: serverSource,
+    automatic: Boolean(SERVER_CONFIG_URL),
     defaultServer: policy.normalizeServer(CONFIG.defaultServer).origin,
+    update: updater ? updater.getState() : null,
   }));
-  handle('vv:retry', () => { openServer(); });
+  // Offline screen (also its automatic retry every 15 s): maybe the server moved, so re-read the published
+  // server config first (at most once a minute), then try again.
+  handle('vv:retry', async () => {
+    if (refreshAllowed()) await refreshServerConfig();
+    openServer();
+  });
+  handle('vv:restart-to-update', () => (updater ? updater.restartAndInstall() : false));
+  // "Use automatic address": drop the override.
+  handle('vv:reset', async () => {
+    settings.clearServer(app.getPath('userData'));
+    const r = initialServer();
+    await switchServer(r.origin, r.source);
+    if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
+    if (win && !win.isDestroyed()) win.loadURL(pageUrl('offline.html', { checking: 1 }));
+    await refreshServerConfig();
+    openServer();
+    return { ok: true, origin: serverOrigin, source: serverSource };
+  });
   handle('vv:open-settings', () => { openSettings(); });
   handle('vv:check', (_e, input) => policy.normalizeServer(input));
   handle('vv:save', async (_e, input) => {
     const r = settings.saveServer(app.getPath('userData'), input);
     if (!r.ok) return r;
-    if (r.origin !== serverOrigin) {
-      const old = serverOrigin;
-      serverOrigin = r.origin;
-      await ses.clearStorageData({ origin: old }); // log out of the old server here; no old cookies kept
-    }
+    await switchServer(r.origin, 'override'); // logs out of the old server here; no old cookies kept
     if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
     if (win && !win.isDestroyed()) win.loadURL(pageUrl('offline.html', { checking: 1 }));
     openServer();
@@ -280,12 +389,19 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
   });
-  app.whenReady().then(() => {
-    serverOrigin = settings.loadServer(app.getPath('userData'), CONFIG.defaultServer);
+  app.whenReady().then(async () => {
+    if (process.platform === 'win32') app.setAppUserModelId(CONFIG.appId); // notifications (same ID as the shortcuts)
+    ({ origin: serverOrigin, source: serverSource } = initialServer());
     setupSession();
     setupIpc();
     buildMenu();
     createWindow();
+    await refreshServerConfig(); // at most ~5 s; the window shows "Connecting ..." meanwhile
+    openServer();
+    if (SERVER_CONFIG_URL) {
+      setInterval(async () => { if (await refreshServerConfig()) openServer(); }, SERVER_CONFIG_REFRESH_MS);
+    }
+    setupUpdater();
   });
   app.on('before-quit', () => { if (ses) ses.cookies.flushStore(); });
   app.on('window-all-closed', () => app.quit());
