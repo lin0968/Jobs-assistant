@@ -402,7 +402,7 @@
         else if (m.state === 2 && !a.paused) { a.paused = true; syncAll(); call("onPause"); }
       } else if (m.kind === "error") {
         const c = a.card;
-        finish("error");
+        finish("error", m.code);
         const msg = c.querySelector(".mc-msg");
         if (msg) { label(msg, "music.playerError"); msg.hidden = false; }
       }
@@ -443,10 +443,10 @@
       return a;
     }
 
-    function finish(reason) {
+    function finish(reason, code) {   // code: the player's error number (101/150/153 = embedding refused)
       if (!teardown()) return;
       syncPill();
-      call("onPlayEnd", reason);
+      call("onPlayEnd", reason, code);
     }
 
     // ------------------------------------------------ now-playing pill

@@ -29,6 +29,18 @@ Open items / ideas: Phase 5 README; content-free per-request logging (audio form
 timings) proposed but not built; fp16 vs int8 for Breeze to decide once real 台語 clips exist; test on a real
 iPhone (Safari records mp4/aac).
 
+## UI v3 (branch `ui-v3`, not merged)
+
+- English-first interface with a 繁體中文 option (Settings → Interface language); unclear speech language → English.
+- Sections launcher (header grid button): Cloud Camera, Cloud Drive, Documents, Smart Butler (placeholders, one
+  module each in `static/sections/`).
+- Music from YouTube: "play X" / 「播放 X」 shows a card and plays the official youtube-nocookie embed in the chat.
+  Optional API key (YouTube Data API v3): one line in `/workspace/vv-secrets/youtube_api_key` (chmod 600; path
+  overridable with `VV_YOUTUBE_API_KEY_FILE`, or `VV_YOUTUBE_API_KEY` in the environment). Without a key the card
+  offers "Search on YouTube". Search queries go to Google from the server and are not logged.
+- Tests: `pytest -q tests/`, `node --test tests/js/`, `scripts/ui_v3_screens.py` (fake models and fake YouTube,
+  port 7884), desktop e2e `desktop/test/e2e/music.e2e.test.js` (port 7873). Interfaces: `docs/UI_V3_CONTRACTS.md`.
+
 ## RunPod (V2)
 
 `scripts/setup_runpod.sh` (install everything under /workspace/vision-voice), `scripts/start_runpod.sh

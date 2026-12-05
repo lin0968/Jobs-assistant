@@ -270,7 +270,7 @@ function afterPlayback() {
     if (machine.state === "speaking") machine.send("playEnd");
     else if (machine.state === "thinking") machine.send("replyDone");
     const pm = st.pendingMusic; st.pendingMusic = null;
-    if (pm && pm.card.isConnected) music.play(pm.result, pm.card);   // after "Playing …" has been said
+    if (pm && pm.card.isConnected) { st.musicTry = pm; music.play(pm.result, pm.card); }   // after "Playing …" is said
   }, left * 1000 + 300);
 }
 
@@ -511,7 +511,7 @@ async function send({ audio, audioName, text, image }) {
           const card = music.card(ev);
           botLi.querySelector(".body").after(card);
           const first = ev.status === "ok" ? VVMusic.cleanResults(ev)[0] : null;
-          if (first) st.pendingMusic = { result: first, card };
+          if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0 };
           els.log.scrollTop = els.log.scrollHeight;
         } else if (ev.type === "delta") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
@@ -634,7 +634,17 @@ const music = VVMusic.create({
   onPlayStart: () => { stopPlayback(); musicStarted(); },
   onResume: () => musicStarted(),
   onPause: () => musicStopped(),
-  onPlayEnd: (reason) => { if (reason !== "replaced") musicStopped(); },
+  onPlayEnd: (reason, code) => {
+    if (reason === "replaced") return;
+    musicStopped();
+    // Many label videos refuse to play embedded (player error 101/150, or 153) even when the API lists them as
+    // embeddable: while auto-playing, try the card's next result instead of stopping at an error.
+    const tr = st.musicTry;
+    if (reason === "error" && [101, 150, 153].includes(code) && tr && tr.card.isConnected && tr.i + 1 < tr.list.length) {
+      tr.i += 1;
+      setTimeout(() => music.play(tr.list[tr.i], tr.card), 0);
+    } else st.musicTry = null;
+  },
   onReveal: (card) => { VVSections.go("home"); card.scrollIntoView({ block: "nearest", behavior: "smooth" }); },
   searchMore: async (query) => {
     const r = checkAuth(await fetch("/api/music/search", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -653,6 +663,7 @@ function musicStopped() {
   machine.send(st.mutedBeforeMusic ? "mute" : "musicEnd");
 }
 function listenOverMusic() {   // mic button / orb during music: pause the song and listen
+  st.musicTry = null;
   st.mutedBeforeMusic = false;
   music.pause();
   if (machine.state === "music") machine.send("unmute");
