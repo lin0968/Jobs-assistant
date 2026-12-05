@@ -1,11 +1,11 @@
 // Vision Voice core logic with no browser APIs, so it can be unit-tested in Node (tests/js/).
 // The state machine, language choice and settings schema. Loaded in the page as window.VVCore.
 "use strict";
+// Interface strings come from i18n.js (window.VVI18n in the page, require in Node).
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === "object" && module.exports) module.exports = api;
-  else root.VVCore = api;
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./i18n.js"));
+  else root.VVCore = factory(root.VVI18n);
+})(typeof self !== "undefined" ? self : this, function (I18N) {
   // ---------------------------------------------------------------- state machine
   // States shown by the orb. "paused" = listening stopped automatically after no speech (a kind of muted).
   // "music" = a YouTube song plays in the chat: voice detection is paused so the music does not trigger it.
@@ -52,19 +52,14 @@
     };
   }
 
-  // Status line texts (Traditional Chinese with English).
-  const LABELS = {
-    idle: "點一下開始 Tap to start",
-    listening: "正在聽… Listening",
-    hearing: "聽到你說話… Hearing you",
-    thinking: "思考中… Thinking",
-    speaking: "回答中… Speaking",
-    muted: "已靜音 Muted",
-    paused: "已暫停，點一下繼續 Paused – tap to resume",
-    error: "發生錯誤 Error",
-    music: "播放音樂中 Playing music",
-    hold: "按住圓球說話 Hold the orb to talk",   // listening/idle in hold-to-talk mode
-  };
+  // Status line text: the i18n key for each state ("state.<name>"; strings live in i18n.js).
+  const STATE_KEYS = Object.fromEntries(STATES.map((s) => [s, `state.${s}`]));
+
+  // The key shown for a state: in hold-to-talk mode idle/listening say "Hold the orb to talk".
+  function stateLabelKey(state, inputMode) {
+    if (inputMode === "hold" && (state === "listening" || state === "idle")) return "state.hold";
+    return STATE_KEYS[state] || "state.error";
+  }
 
   // ---------------------------------------------------------------- language
   const LANG_SETTINGS = ["auto", "zh", "nan", "en"];
@@ -83,9 +78,10 @@
     return CJK.test(text || "") ? "zh" : "en";
   }
 
-  // The "聽到：…" tag for the language the server reports.
-  function heardTag(lang) {
-    return LANG_NAMES[lang] ? `聽到：${LANG_NAMES[lang]}` : "";
+  // The "Heard: English" / "聽到：國語" chip for the language the server reports, in the interface language
+  // (uiLang "en" | "zh"; default: the current i18n language). Language names stay as they are.
+  function heardTag(lang, uiLang) {
+    return LANG_NAMES[lang] ? I18N.one("heard", uiLang, { lang: LANG_NAMES[lang] }) : "";
   }
 
   // ---------------------------------------------------------------- settings
@@ -159,8 +155,8 @@
   }
 
   return {
-    STATES, next, micShouldListen, createMachine, LABELS,
-    LANG_SETTINGS, speechLangParam, textReplyLang, heardTag,
+    STATES, next, micShouldListen, createMachine, STATE_KEYS, stateLabelKey,
+    LANG_SETTINGS, LANG_NAMES, speechLangParam, textReplyLang, heardTag,
     SETTINGS_KEY, SCHEMA, defaults, validate, loadSettings, saveSettings, resetSettings,
     encodeWav,
   };

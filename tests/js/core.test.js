@@ -1,8 +1,9 @@
 "use strict";
-// Unit tests for static/core.js. Run: /root/.vv-node/bin/node --test tests/js/
+// Unit tests for static/core.js. Run: $NODE --test tests/js/ (see docs/UI_V3_CONTRACTS.md)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const C = require("../../static/core.js");
+const I = require("../../static/i18n.js");
 
 function memStorage(init = {}) {
   const m = new Map(Object.entries(init));
@@ -59,8 +60,24 @@ test("errors and retry; typed text can be sent from any state", () => {
   assert.throws(() => C.next("nope", "start"));
 });
 
-test("every state has a label and a transition row", () => {
-  for (const s of C.STATES) { assert.ok(C.LABELS[s], s); assert.doesNotThrow(() => C.next(s, "x")); }
+test("every state has an i18n label key (en and zh) and a transition row", () => {
+  for (const s of C.STATES) {
+    const e = I.entry(C.STATE_KEYS[s]);
+    assert.ok(e && e.en && e.zh, s);
+    assert.doesNotThrow(() => C.next(s, "x"));
+  }
+  assert.ok(C.STATES.includes("music"));
+  assert.equal(C.next("idle", "musicStart"), "music");
+  assert.equal(C.next("music", "musicEnd"), "listening");
+  assert.equal(C.micShouldListen("music"), false);
+});
+
+test("state label key: hold-to-talk replaces idle/listening only", () => {
+  assert.equal(C.stateLabelKey("idle", "handsfree"), "state.idle");
+  assert.equal(C.stateLabelKey("listening", "hold"), "state.hold");
+  assert.equal(C.stateLabelKey("idle", "hold"), "state.hold");
+  assert.equal(C.stateLabelKey("thinking", "hold"), "state.thinking");
+  assert.equal(C.stateLabelKey("nope", "handsfree"), "state.error");
 });
 
 test("createMachine reports changes only", () => {
@@ -89,16 +106,23 @@ test("typed text reply language: override wins, auto detects Chinese characters"
   assert.equal(C.textReplyLang("auto", ""), "en");
 });
 
-test("heard tag", () => {
-  assert.equal(C.heardTag("zh"), "聽到：國語");
-  assert.equal(C.heardTag("en"), "聽到：English");
-  assert.equal(C.heardTag("nan"), "聽到：台語");
-  assert.equal(C.heardTag(undefined), "");
+test("heard tag follows the interface language; language names stay", () => {
+  assert.equal(C.heardTag("zh", "zh"), "聽到：國語");
+  assert.equal(C.heardTag("en", "zh"), "聽到：English");
+  assert.equal(C.heardTag("nan", "zh"), "聽到：台語");
+  assert.equal(C.heardTag("en", "en"), "Heard: English");
+  assert.equal(C.heardTag("zh", "en"), "Heard: 國語");
+  assert.equal(C.heardTag(undefined, "en"), "");
+  assert.equal(C.heardTag("fr", "zh"), "");
+  assert.equal(C.heardTag("en"), "Heard: English", "default: the current i18n language (en)");
 });
 
 test("settings: defaults, validation, unknown keys dropped", () => {
   const d = C.defaults();
   assert.equal(d.language, "auto"); assert.equal(d.inputMode, "handsfree"); assert.equal(d.silenceMs, 800);
+  assert.equal(d.uiLang, "en", "interface: English first by default");
+  assert.equal(C.validate({ uiLang: "zh" }).uiLang, "zh");
+  for (const bad of ["fr", "zh-TW", "", 1, null]) assert.equal(C.validate({ uiLang: bad }).uiLang, "en", String(bad));
   const v = C.validate({ language: "en", silenceMs: 99999, speak: "yes", evil: 1, autoPauseMin: 5 });
   assert.equal(v.language, "en"); assert.equal(v.silenceMs, 800); assert.equal(v.speak, true);
   assert.equal(v.autoPauseMin, 5); assert.ok(!("evil" in v));
@@ -108,8 +132,9 @@ test("settings: defaults, validation, unknown keys dropped", () => {
 
 test("settings: save/load round trip, corrupt storage, reset", () => {
   const st = memStorage();
-  C.saveSettings(st, { ...C.defaults(), language: "nan", inputMode: "hold", silenceMs: 1200, transcript: false });
+  C.saveSettings(st, { ...C.defaults(), language: "nan", inputMode: "hold", silenceMs: 1200, transcript: false, uiLang: "zh" });
   const l = C.loadSettings(st);
+  assert.equal(l.uiLang, "zh");
   assert.equal(l.language, "nan"); assert.equal(l.inputMode, "hold"); assert.equal(l.silenceMs, 1200); assert.equal(l.transcript, false);
   st.setItem(C.SETTINGS_KEY, "{not json");
   assert.deepEqual(C.loadSettings(st), C.defaults());

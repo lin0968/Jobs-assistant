@@ -24,11 +24,13 @@ SYSTEM_PROMPT = (
     "If you are unsure, or you do not know a fact, say so plainly instead of guessing. "
     "The user's words come from speech recognition and may contain errors: if the question is unclear or "
     "contains words that make no sense, briefly ask the user to repeat instead of guessing what they meant. "
-    "Reply in the user's language. When replying in Chinese, always use Traditional Chinese characters "
-    "and Taiwan usage (繁體中文、台灣用語)."
+    "When replying in Chinese, always use Traditional Chinese characters and Taiwan usage (繁體中文、台灣用語)."
 )
 
-# Added when the spoken language is known (speech recognition detects it); otherwise the model follows the text.
+# Added when the language is unknown (None or not in LANGUAGE_HINT).
+UNKNOWN_LANGUAGE_HINT = " Reply in the user's language; if the language is unclear, reply in English."
+
+# Added when the spoken language is known (speech recognition detects it, or the typed text decides).
 LANGUAGE_HINT = {
     "en": " The user is speaking English: reply in English.",
     "zh": " The user is speaking Mandarin: reply in Traditional Chinese (Taiwan usage).",
@@ -85,7 +87,7 @@ class VisionLLM:
                 self._engine = None
 
     def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
-        system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", "")
+        system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT)
         msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
@@ -123,6 +125,26 @@ class VisionLLM:
         # final text may differ only if a phrase conversion changed earlier characters
         if full != sent and full.startswith(sent):
             yield full[len(sent):]
+
+    def build_text_prompt(self, system: str, user: str) -> str:
+        """Prompt for a one-off text-only call: no history, no image, thinking disabled."""
+        msgs = [{"role": "system", "content": [{"type": "text", "text": system}]},
+                {"role": "user", "content": [{"type": "text", "text": user}]}]
+        return self._processor.apply_chat_template(
+            msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+
+    async def complete(self, system: str, user: str, max_tokens: int = 32) -> str:
+        """Short text-only answer (e.g. music-intent classification): temperature 0, no history, no image,
+        thinking disabled. Returns the raw text, stripped (no Taiwan conversion)."""
+        from vllm import SamplingParams
+
+        assert self._engine is not None, "call start() first"
+        params = SamplingParams(max_tokens=max_tokens, temperature=0.0)
+        text = ""
+        async for out in self._engine.generate({"prompt": self.build_text_prompt(system, user)}, params,
+                                               request_id=uuid.uuid4().hex):
+            text = out.outputs[0].text
+        return text.strip()
 
     async def answer(self, text: str, image: Image.Image | None = None,
                      history: list[Turn] | None = None, language: str | None = None) -> tuple[str, dict]:
