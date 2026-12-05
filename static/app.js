@@ -269,6 +269,8 @@ function afterPlayback() {
   st.endTimer = setTimeout(() => {
     if (machine.state === "speaking") machine.send("playEnd");
     else if (machine.state === "thinking") machine.send("replyDone");
+    const pm = st.pendingMusic; st.pendingMusic = null;
+    if (pm && pm.card.isConnected) music.play(pm.result, pm.card);   // after "Playing …" has been said
   }, left * 1000 + 300);
 }
 
@@ -374,19 +376,21 @@ async function startListening() {
 function toggleMute() {
   audioCtx();
   const s = machine.state;
+  if (s === "music") { listenOverMusic(); return; }
   if (s === "muted" || s === "paused" || s === "idle") startListening();
   else { stopPlayback(); if (st.abort) st.abort.abort(); machine.send("mute"); }
 }
 els.orb.addEventListener("click", () => {
   const s = machine.state;
   if (s === "speaking") { stopPlayback(); machine.send("stop"); return; }   // click while speaking: stop talking
+  if (s === "music" && settings.inputMode !== "hold") { listenOverMusic(); return; }
   if (settings.inputMode === "hold") return;   // hold mode: the orb records via pointerdown/up below
   if (["idle", "muted", "paused", "error"].includes(s)) startListening();
 });
 els.muteBtn.addEventListener("click", toggleMute);
 const inFormControl = () => ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || els.dlg.open;
 document.addEventListener("keydown", (e) => {
-  if (inFormControl()) return;
+  if (inFormControl() || (window.VVSections && VVSections.current() !== "home")) return;
   if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMute(); }
   else if (e.key === "Escape" && machine.state === "speaking") { stopPlayback(); machine.send("stop"); }
   else if (e.code === "Space" && settings.inputMode === "hold" && !e.repeat) { e.preventDefault(); holding = true; pressStart(); }
@@ -408,6 +412,7 @@ async function pressStart() {
   const my = ++pressId;
   audioCtx(); stopPlayback();
   if (st.abort) st.abort.abort();
+  if (music.isPlaying()) music.pause();
   const hadMic = !!st.micStream;
   try { await getMicStream(); } catch (e) { sys(`${I.t("sys.micUnavailable")}: ${e.message || e.name}`, true); machine.send("fail"); return; }
   if (!hadMic && (my !== pressId || !holding)) { sys(I.t("sys.micReady")); return; }
@@ -458,6 +463,7 @@ els.textForm.addEventListener("submit", async (e) => {
   const text = els.textInput.value.trim();
   if (!text || !st.ready) return;
   audioCtx(); stopPlayback();
+  if (music.isPlaying()) music.pause();
   els.textInput.value = "";
   machine.send("send");
   send({ text, image: await currentImage() });
@@ -466,6 +472,7 @@ els.textForm.addEventListener("submit", async (e) => {
 // ---------------------------------------------------------------- one turn
 async function send({ audio, audioName, text, image }) {
   if (st.abort) st.abort.abort();
+  st.pendingMusic = null;
   const ctrl = new AbortController(); st.abort = ctrl;
   const fd = new FormData();
   if (audio) fd.append("audio", audio, audioName);
@@ -499,6 +506,13 @@ async function send({ audio, audioName, text, image }) {
         if (ev.type === "transcript") {
           setBody(userLi, ev.text || I.t("chat.nothingHeard"));
           setHeard(ev.language);
+        } else if (ev.type === "music") {
+          if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
+          const card = music.card(ev);
+          botLi.querySelector(".body").after(card);
+          const first = ev.status === "ok" ? VVMusic.cleanResults(ev)[0] : null;
+          if (first) st.pendingMusic = { result: first, card };
+          els.log.scrollTop = els.log.scrollHeight;
         } else if (ev.type === "delta") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
           replyText += ev.text; setBody(botLi, replyText);
@@ -541,11 +555,13 @@ function addMeta(li, t, buffers) {
 
 els.reset.addEventListener("click", async () => {
   stopPlayback(); if (st.abort) st.abort.abort();
+  st.pendingMusic = null; music.stop();
   try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
   els.log.replaceChildren(); setHeard(""); sys(I.t("sys.newChat"));
 });
 els.logout.addEventListener("click", async () => {
   stopPlayback(); if (st.abort) st.abort.abort();
+  st.pendingMusic = null; music.stop();
   stopCamera(); if (st.vad) { try { await st.vad.destroy(); } catch { /* ignore */ } }
   stopMicTracks();
   try { await fetch("/api/logout", { method: "POST" }); } catch { /* server unreachable: still leave */ }
@@ -607,6 +623,54 @@ function onLangChange() {
   for (const o of els.cameraSelect.options) if (o.dataset.n) o.text = I.one("cam.numbered", undefined, { n: o.dataset.n });
 }
 I.onChange(onLangChange);
+I.onChange(() => { music.refreshTexts(); VVSections.refresh(); });
+
+// ---------------------------------------------------------------- music (YouTube card and embedded player, music.js)
+// While a song plays the machine is in "music": voice detection is paused so the music cannot trigger it. Pausing
+// or stopping the song (or the mic button, which pauses it) brings listening back; resuming re-enters "music".
+const music = VVMusic.create({
+  t: (k) => I.t(k),
+  nowPlayingEl: $("nowPlaying"),
+  onPlayStart: () => { stopPlayback(); musicStarted(); },
+  onResume: () => musicStarted(),
+  onPause: () => musicStopped(),
+  onPlayEnd: (reason) => { if (reason !== "replaced") musicStopped(); },
+  onReveal: (card) => { VVSections.go("home"); card.scrollIntoView({ block: "nearest", behavior: "smooth" }); },
+  searchMore: async (query) => {
+    const r = checkAuth(await fetch("/api/music/search", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, lang: /[\u3400-\u9fff]/.test(query) ? "zh" : "en" }) }));
+    return r.json();
+  },
+});
+function musicStarted() {
+  if (machine.state === "music") return;
+  if (machine.state === "hearing" || machine.state === "thinking") return;   // the user is talking: don't take over
+  st.mutedBeforeMusic = machine.state === "muted" || machine.state === "paused";
+  machine.send("musicStart");
+}
+function musicStopped() {
+  if (machine.state !== "music") return;
+  machine.send(st.mutedBeforeMusic ? "mute" : "musicEnd");
+}
+function listenOverMusic() {   // mic button / orb during music: pause the song and listen
+  st.mutedBeforeMusic = false;
+  music.pause();
+  if (machine.state === "music") machine.send("unmute");
+}
+
+// ---------------------------------------------------------------- sections (launcher and section pages, sections.js)
+// Leaving Home switches the microphone off (the assistant lives on Home); coming back restores listening.
+VVSections.init({
+  homeEl: $("home"), rootEl: $("sectionsRoot"), sectionsBtn: $("sectionsBtn"), t: I, getLang: () => settings.uiLang,
+  onLeaveHome: () => {
+    st.listenOnHome = ["listening", "hearing"].includes(machine.state);
+    if (st.listenOnHome) machine.send("mute");
+  },
+  onEnterHome: () => {
+    if (st.listenOnHome && machine.state === "muted") machine.send("unmute");
+    st.listenOnHome = false;
+  },
+});
 
 // ---------------------------------------------------------------- start
 if (!window.isSecureContext) sys(I.t("sys.needHttps"), true);

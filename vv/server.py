@@ -29,6 +29,7 @@ from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
 from .config import CONFIG
 from .images import ImageError, make_image_source
 from .llm import Turn
+from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
 
@@ -61,6 +62,8 @@ class State:
     users = UserStore(CONFIG.users_file)
     sessions = SessionStore(CONFIG.session_idle_s, CONFIG.session_max_s)
     limiter = RateLimiter(CONFIG.login_fail_limit, CONFIG.login_fail_window_s)
+    music = MusicService(None)  # replaced at start: the YouTube provider when an API key is configured
+    music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
     cookie_secure = True  # always Secure (browsers accept Secure cookies on http://127.0.0.1 for local tests)
 
 
@@ -73,6 +76,7 @@ async def lifespan(app: FastAPI):
     n_users = len(S.users.names())
     if n_users == 0:
         log.warning("no users in %s: nobody can log in (add one with scripts/add_web_user.sh)", CONFIG.users_file)
+    S.music = make_music_service(CONFIG)
     S.assistant = Assistant(CONFIG)
     try:
         S.assistant.start()  # blocking (~1 min with warm caches); port opens when models are loaded
@@ -284,7 +288,8 @@ async def health(request: Request):
     s = require_session(request)
     taigi = bool(S.ready and S.assistant and S.assistant.asr.taigi_available)
     return {"ready": S.ready, "error": S.error, "image_source": S.image_source.name,
-            "browser_image": S.image_source.uses_browser_image, "taigi": taigi, "user": s.user}
+            "browser_image": S.image_source.uses_browser_image, "taigi": taigi, "user": s.user,
+            "music": S.music.enabled}
 
 
 @app.post("/api/reset")
@@ -292,6 +297,38 @@ async def reset(request: Request):
     s = require_session(request)
     s.history.clear()
     return {"ok": True}
+
+
+MAX_QUERY_CHARS = 100
+
+
+@app.post("/api/music/search")
+async def music_search(request: Request):
+    """Search YouTube for a song (the card's "other results" / search again). Same shape as the turn's music
+    event, without "say". The query goes to Google from the server; it is not logged."""
+    s = require_session(request)
+    try:
+        body = await request.json()
+        raw = body.get("query", "")
+        if not isinstance(raw, str) or len(raw) > MAX_QUERY_CHARS:
+            return _err("Enter a song to search for.")
+        query = clean_query(raw)
+        lang = "zh" if body.get("lang") == "zh" else "en"
+    except Exception:  # noqa: BLE001
+        return _err("Bad request.")
+    if not query or len(query) > MAX_QUERY_CHARS:
+        return _err("Enter a song to search for.")
+    outcome = await S.music.search(query, lang, s.user)
+    return outcome.to_event()
+
+
+async def _music_intent(a, text: str):
+    """Music request? Clear phrasings are decided by rules; only borderline ones ask the LLM (short, greedy)."""
+    intent = detect_music_intent(text)
+    if intent.kind == "maybe":
+        complete = getattr(a, "complete", None)
+        intent = await classify_music(text, complete) if complete else None
+    return intent if intent is not None and intent.kind == "music" else None
 
 
 def _err(msg: str, status: int = 400) -> JSONResponse:
@@ -358,7 +395,7 @@ async def turn(request: Request,
 
     async def events():
         t0 = time.perf_counter()
-        user_text, reply = text, ""
+        user_text, reply, intent = text, "", None
         try:
             if pcm is not None:
                 tr = await a.transcribe(pcm, lang or None)
@@ -367,11 +404,19 @@ async def turn(request: Request,
                 if not tr.text:
                     yield _line({"type": "error", "message": "No speech was recognised. Please try again."})
                     return
-                gen = a.reply(tr.text, frame, history, speak=want_audio, t0=t0, language=tr.language)
+                reply_lang = tr.language
             else:
                 # typed text: Chinese characters -> reply in Chinese, otherwise English
-                text_lang = "zh" if has_chinese(text) else "en"
-                gen = a.reply(text, frame, history, speak=want_audio, t0=t0, language=text_lang)
+                reply_lang = "zh" if has_chinese(text) else "en"
+            music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
+            intent = await _music_intent(a, user_text) if S.music_on else None
+            if intent is not None:
+                outcome = await S.music.search(intent.query, music_lang, sess.user)
+                say = spoken_line(outcome, music_lang)
+                yield _line({**outcome.to_event(), "say": say})
+                gen = a.say(say, music_lang, speak=want_audio, t0=t0)
+            else:
+                gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang)
             async for ev in gen:
                 if ev.kind == "text":
                     yield _line({"type": "delta", "text": ev.text})
@@ -382,8 +427,9 @@ async def turn(request: Request,
                     reply = ev.text
                     tm = {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}
                     yield _line({"type": "done", "text": reply, "timings": tm})
-                    log.info("turn: lang=%s voice=%s image=%s in_chars=%d out_chars=%d timings=%s",
-                             lang or "auto", pcm is not None, frame is not None, len(user_text), len(reply), tm)
+                    log.info("turn: lang=%s voice=%s image=%s music=%s in_chars=%d out_chars=%d timings=%s",
+                             lang or "auto", pcm is not None, frame is not None, intent is not None,
+                             len(user_text), len(reply), tm)
         except asyncio.CancelledError:  # client went away
             raise
         except Exception:  # noqa: BLE001

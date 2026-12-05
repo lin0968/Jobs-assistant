@@ -106,6 +106,24 @@ class Assistant:
         timings["total_s"] = time.perf_counter() - t0
         yield Event("done", text=full.strip(), timings=timings)
 
+    async def complete(self, system: str, user: str, max_tokens: int = 32) -> str:
+        """Short text-only LLM call (temperature 0), e.g. the music-intent check for unclear requests."""
+        return await self.llm.complete(system, user, max_tokens)
+
+    async def say(self, text: str, language: str, speak: bool = True, t0: float | None = None) -> AsyncIterator[Event]:
+        """Speak a fixed line (no LLM), e.g. "Playing Yellow on YouTube.": the same events as reply()."""
+        t0 = t0 or time.perf_counter()
+        yield Event("text", text=text)
+        timings: dict = {"first_token_s": time.perf_counter() - t0}
+        if speak:
+            english = language == "en"
+            for sent in split_sentences(text):
+                samples, sr = await asyncio.to_thread(self.tts.synth, sent, english)
+                timings.setdefault("first_audio_s", time.perf_counter() - t0)
+                yield Event("audio", audio=samples, sample_rate=sr)
+        timings["total_s"] = time.perf_counter() - t0
+        yield Event("done", text=text, timings=timings)
+
     async def voice_turn(self, audio: np.ndarray, image: Image.Image | None,
                          history: list[Turn], language: str | None = None) -> AsyncIterator[Event]:
         """language: "zh" | "en" | "nan" (台語, replies in Mandarin) | None (auto Mandarin/English)."""

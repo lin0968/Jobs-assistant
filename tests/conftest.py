@@ -46,6 +46,17 @@ class FakeAssistant:
         yield Event("done", text="好的。", timings={"first_token_s": 0.1, "total_s": 0.2})
 
 
+    async def say(self, text, language, speak=True, t0=None):
+        self.calls.append({"say": text, "language": language})
+        yield Event("text", text=text)
+        if speak:
+            yield Event("audio", audio=np.zeros(2400, np.float32), sample_rate=24000)
+        yield Event("done", text=text, timings={"first_token_s": 0.0, "total_s": 0.1})
+
+    async def complete(self, system, user, max_tokens=32):
+        return '{"music": false, "query": ""}'
+
+
 @asynccontextmanager
 async def _no_lifespan(app):
     yield
