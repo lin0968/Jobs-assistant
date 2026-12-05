@@ -38,6 +38,10 @@ iPhone (Safari records mp4/aac).
   Optional API key (YouTube Data API v3): one line in `/workspace/vv-secrets/youtube_api_key` (chmod 600; path
   overridable with `VV_YOUTUBE_API_KEY_FILE`, or `VV_YOUTUBE_API_KEY` in the environment). Without a key the card
   offers "Search on YouTube". Search queries go to Google from the server and are not logged.
+- Song lists: "play songs by X" / 「播放周杰倫的歌」 queue up to 10 songs that play one after another (setting
+  "Autoplay next song"); refused videos are skipped. Commands while a song is active: "next song" / 「下一首」,
+  "previous song" / 「上一首」, "stop the music" / 「停止音樂」, "pause" / 「暫停音樂」, "resume" / 「繼續播放」.
+- Typing does not switch the microphone on; after a typed turn or a song it returns to its earlier state.
 - Tests: `pytest -q tests/`, `node --test tests/js/`, `scripts/ui_v3_screens.py` (fake models and fake YouTube,
   port 7884), desktop e2e `desktop/test/e2e/music.e2e.test.js` (port 7873). Interfaces: `docs/UI_V3_CONTRACTS.md`.
 
