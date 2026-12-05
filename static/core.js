@@ -97,6 +97,7 @@
     transcript: { def: true, ok: (v) => typeof v === "boolean" },
     autoPauseMin: { def: 2, ok: (v) => [0, 1, 2, 5].includes(v) },              // 0 = never
     uiLang:     { def: "en", ok: (v) => v === "en" || v === "zh" },             // interface: English first / 中文 first
+    autoNext:   { def: true, ok: (v) => typeof v === "boolean" },              // song lists: play the next song by itself
   };
 
   function defaults() {

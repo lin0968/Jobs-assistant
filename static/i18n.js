@@ -178,6 +178,7 @@
     "set.never": { en: "Never", zh: "不暫停" },
     "set.display": { en: "Display & sound", zh: "顯示與聲音" },
     "set.speak": { en: "Speak replies", zh: "朗讀回答" },
+    "set.autoNext": { en: "Autoplay next song", zh: "自動播放下一首" },
     "set.transcript": { en: "Show transcript", zh: "顯示對話" },
     "set.camera": { en: "Camera", zh: "相機" },
     "set.cameraOn": { en: "Camera on", zh: "開啟相機" },
