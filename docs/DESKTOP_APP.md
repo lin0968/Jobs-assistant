@@ -127,6 +127,14 @@ bash desktop/scripts/build.sh all      # everything
   `apt-get install -y --no-install-recommends xvfb xauth libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64
   libcups2t64 libdrm2 libgtk-3-0t64 libgbm1 libasound2t64 libxkbcommon0 libxcomposite1 libxdamage1
   libxrandr2 libxss1 libxtst6 libpango-1.0-0 libcairo2 libsecret-1-0 libnotify4 fonts-noto-cjk`
+- Electron binary for the e2e tests: `npm ci` does not fetch it reliably, and `node_modules/electron/install.js`
+  downloads the Linux zip (~119 MB) to **`/root/.cache/electron`** (it ignores `ELECTRON_CACHE`). That folder is
+  on the container disk, so after a pod restart either copy the saved zip back (kept in the repo's git-ignored
+  `.cache/desktop/electron/`):
+  `mkdir -p /root/.cache/electron && cp -r <repo>/.cache/desktop/electron/. /root/.cache/electron/`,
+  or let `node node_modules/electron/install.js` (run in the build folder's `app/`) download it again.
+- A second checkout (e.g. a worktree) must use its own build folder (`VV_DESKTOP_BUILD_DIR=/root/.vv-desktop-build-v3`)
+  so it does not overwrite another session's build.
 
 ### Route B: on a Windows PC (alternative)
 
