@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -27,8 +28,9 @@ POSITIVE = [
     ("play some jazz", "jazz"),
     ("play me some Jay Chou", "Jay Chou"),
     ("play me Yesterday", "Yesterday"),
-    ("play songs by Taylor Swift", "Taylor Swift"),
-    ("play some music by Adele", "Adele"),
+    # (text, query) for one song, (text, query, "list") for a song list
+    ("play songs by Taylor Swift", "Taylor Swift songs", "list"),
+    ("play some music by Adele", "Adele songs", "list"),
     ("play The Beatles", "The Beatles"),
     ("play Stand by Me", "Stand by Me"),
     ("play Hey Jude", "Hey Jude"),
@@ -45,8 +47,8 @@ POSITIVE = [
     ("let's listen to Norah Jones", "Norah Jones"),
     ("I'd like you to play Dancing Queen", "Dancing Queen"),
     ("okay play \"Viva la Vida\"", "Viva la Vida"),
-    ("play some music", EN_DEFAULT),
-    ("play music", EN_DEFAULT),
+    ("play some music", EN_DEFAULT, "list"),
+    ("play music", EN_DEFAULT, "list"),
     ("please play a song", EN_DEFAULT),
     ("can you play something", EN_DEFAULT),
     ("play 周杰倫的晴天", "周杰倫 晴天"),
@@ -56,8 +58,8 @@ POSITIVE = [
     ("播放 Yellow", "Yellow"),
     ("播晴天", "晴天"),
     ("放晴天", "晴天"),
-    ("幫我放周杰倫的歌", "周杰倫"),
-    ("帮我放周杰伦的歌", "周杰伦"),
+    ("幫我放周杰倫的歌", "周杰倫 歌曲", "list"),
+    ("帮我放周杰伦的歌", "周杰伦 歌曲", "list"),
     ("幫我放周杰倫的晴天好嗎", "周杰倫 晴天"),
     ("我想聽周杰倫", "周杰倫"),
     ("我想听稻香", "稻香"),
@@ -70,15 +72,15 @@ POSITIVE = [
     ("聽一下晴天", "晴天"),
     ("請播放「小幸運」。", "小幸運"),
     ("请播放夜曲这首歌", "夜曲"),
-    ("可以放五月天的歌嗎", "五月天"),
+    ("可以放五月天的歌嗎", "五月天 歌曲", "list"),
     ("播放 周杰倫 的 晴天", "周杰倫 晴天"),
     ("放輕音樂", "輕音樂"),
-    ("放點音樂", ZH_DEFAULT),
-    ("放点音乐吧", ZH_DEFAULT),
+    ("放點音樂", ZH_DEFAULT, "list"),
+    ("放点音乐吧", ZH_DEFAULT, "list"),
     ("放首歌", ZH_DEFAULT),
     ("來首歌吧", ZH_DEFAULT),
-    ("播放音樂", ZH_DEFAULT),
-    ("我想聽歌", ZH_DEFAULT),
+    ("播放音樂", ZH_DEFAULT, "list"),
+    ("我想聽歌", ZH_DEFAULT, "list"),
     ("播放下雨天", "下雨天"),
     ("播個周杰倫", "周杰倫"),
     ("你可以播放周杰倫嗎", "周杰倫"),
@@ -94,7 +96,7 @@ NEGATIVE = [
     "播放速度太快", "我想玩遊戲", "放在桌上", "放心", "放假", "放學", "解放", "開放", "我想聽你說",
     "我想聽聽你的意見", "播報新聞", "播新聞", "廣播", "這是什麼歌", "這首歌叫什麼", "你好", "這是什麼",
     "放大一點", "放鬆一下", "放這裡", "幫我放在桌上", "我想聽故事", "聽不懂", "聽說今天會下雨",
-    "再放一次", "我想聽", "播放下一首", "play the next song", "stop the music", "放牛", "放這首歌", "放學了嗎", "誰唱的", "好聽", "", "   ",
+    "再放一次", "我想聽", "放牛", "放這首歌", "放學了嗎", "誰唱的", "好聽", "", "   ",
 ]
 
 MAYBE = [
@@ -106,9 +108,10 @@ MAYBE = [
 ]
 
 
-@pytest.mark.parametrize("text,query", POSITIVE)
-def test_music_positive(text, query):
-    assert detect_music_intent(text) == Intent("music", query)
+@pytest.mark.parametrize("case", POSITIVE, ids=[c[0] for c in POSITIVE])
+def test_music_positive(case):
+    text, query, mode = (*case, "single")[:3]
+    assert detect_music_intent(text) == Intent("music", query, mode)
 
 
 @pytest.mark.parametrize("text", NEGATIVE)
@@ -123,6 +126,122 @@ def test_music_maybe(text):
 
 def test_counts():
     assert len(POSITIVE) + len(NEGATIVE) + len(MAYBE) >= 60
+
+
+# ---- Playlists (UI v3.1): list requests, single requests that must stay single, player control ----
+
+LIST = [
+    # English (speech recognition: often no punctuation)
+    ("play songs by Coldplay", "Coldplay songs"),
+    ("Play songs by Coldplay.", "Coldplay songs"),
+    ("play some Coldplay songs", "Coldplay songs"),
+    ("play Coldplay songs", "Coldplay songs"),
+    ("can you play some Taylor Swift songs please", "Taylor Swift songs"),
+    ("play Coldplay's greatest hits", "Coldplay greatest hits"),
+    ("play the greatest hits by Queen", "Queen greatest hits"),
+    ("play the best of Queen", "best of Queen"),
+    ("play top songs by Adele", "Adele top songs"),
+    ("play an Adele playlist", "Adele playlist"),
+    ("play Adele playlist", "Adele playlist"),
+    ("play a chill playlist", "chill playlist"),
+    ("play more Coldplay", "Coldplay songs"),
+    ("play more Coldplay songs", "Coldplay songs"),
+    ("play more music", EN_DEFAULT),
+    ("I want to listen to Coldplay songs", "Coldplay songs"),
+    ("I'd like to hear some Beatles songs", "Beatles songs"),
+    ("hey play me some songs by Norah Jones", "Norah Jones songs"),
+    ("play classical music", "classical music"),
+    ("play songs", EN_DEFAULT),
+    ("play 周杰倫的歌", "周杰倫 歌曲"),
+    # Chinese
+    ("播放周杰倫的歌", "周杰倫 歌曲"),
+    ("播放周杰倫的歌。", "周杰倫 歌曲"),
+    ("播放周杰倫的歌曲", "周杰倫 歌曲"),
+    ("我想聽周杰倫的歌曲", "周杰倫 歌曲"),
+    ("我想听周杰伦的歌", "周杰伦 歌曲"),
+    ("來幾首周杰倫", "周杰倫 歌曲"),
+    ("來幾首周杰倫的歌", "周杰倫 歌曲"),
+    ("来几首周杰伦的歌吧", "周杰伦 歌曲"),
+    ("播放周杰倫的歌單", "周杰倫 歌單"),
+    ("播放周杰倫的精選", "周杰倫 精選"),
+    ("放一些周杰倫的歌", "周杰倫 歌曲"),
+    ("播周杰倫的歌給我聽", "周杰倫 歌曲"),
+    ("請播放五月天的音樂", "五月天 歌曲"),
+    ("播放周杰倫歌曲", "周杰倫 歌曲"),
+    ("來點周杰倫", "周杰倫 歌曲"),
+    ("放點音樂吧", ZH_DEFAULT),
+]
+
+SINGLE = [
+    ("play Yellow", "Yellow"),
+    ("play Coldplay", "Coldplay"),  # artist only: rules cannot tell an artist from a title -> one song
+    ("play the song Yellow by Coldplay", "Yellow by Coldplay"),
+    ("play a song", EN_DEFAULT),
+    ("play something", EN_DEFAULT),
+    ("play some jazz", "jazz"),
+    ("put on Kind of Blue", "Kind of Blue"),
+    ("播放周杰倫的晴天", "周杰倫 晴天"),
+    ("播放晴天這首歌", "晴天"),
+    ("來一首周杰倫的歌", "周杰倫"),
+    ("來首歌", ZH_DEFAULT),
+    ("放輕音樂", "輕音樂"),
+    ("我想聽周杰倫", "周杰倫"),
+]
+
+CONTROL = [
+    ("next song", "next"), ("Next song.", "next"), ("skip", "next"), ("skip this song", "next"),
+    ("please skip", "next"), ("play the next song", "next"), ("can you play the next song please", "next"),
+    ("go to the next track", "next"), ("下一首", "next"), ("播放下一首", "next"), ("換一首", "next"),
+    ("跳過", "next"), ("請幫我跳過這首", "next"), ("下一首歌吧", "next"),
+    ("previous song", "previous"), ("go back to the last song", "previous"), ("play the previous song", "previous"),
+    ("上一首", "previous"), ("播放上一首", "previous"),
+    ("stop the music", "stop"), ("stop playing", "stop"), ("please stop the music", "stop"),
+    ("turn off the music", "stop"), ("停止音樂", "stop"), ("停止播放", "stop"), ("不要聽了", "stop"),
+    ("關掉音樂", "stop"), ("把音樂關掉", "stop"),
+    ("pause the music", "pause"), ("pause", "pause"), ("Pause.", "pause"), ("暫停音樂", "pause"), ("暫停", "pause"),
+    ("請暫停一下", "pause"),
+    ("resume", "resume"), ("continue playing", "resume"), ("resume the music", "resume"), ("keep playing", "resume"),
+    ("繼續播放", "resume"), ("继续播放", "resume"), ("繼續放音樂", "resume"),
+]
+
+NOT_CONTROL = [
+    "what's the next song about", "what is the next song", "stop telling me that", "stop", "next", "go back",
+    "skip the intro", "pause for a second and think", "resume my essay", "continue", "continue the story",
+    "can you stop talking", "the next song is great", "停止", "繼續", "下一個問題", "跳過這一題", "暫停一下再說吧好不好我想想",
+    "下一首歌是什麼", "不要停", "上一首歌叫什麼名字",
+]
+
+
+@pytest.mark.parametrize("text,query", LIST)
+def test_list_requests(text, query):
+    assert detect_music_intent(text) == Intent("music", query, "list")
+
+
+@pytest.mark.parametrize("text,query", SINGLE)
+def test_single_stays_single(text, query):
+    assert detect_music_intent(text) == Intent("music", query, "single")
+
+
+@pytest.mark.parametrize("text,action", CONTROL)
+def test_control_commands(text, action):
+    r = detect_music_intent(text)
+    assert (r.kind, r.action, r.query) == ("control", action, "")
+
+
+@pytest.mark.parametrize("text", NOT_CONTROL)
+def test_not_control(text):
+    assert detect_music_intent(text).kind != "control"
+
+
+def test_intent_defaults_and_frozen():
+    i = Intent("music", "x")
+    assert (i.mode, i.action) == ("single", "") and i == Intent("music", "x", "single", "")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        i.mode = "list"  # type: ignore[misc]
+
+
+def test_playlist_counts():
+    assert len(LIST) + len(SINGLE) + len(CONTROL) + len(NOT_CONTROL) >= 30
 
 
 def test_query_cap_and_bad_input():
@@ -147,7 +266,16 @@ def _complete(reply=None, exc=None):
 def test_classify_good_json():
     complete, seen = _complete('{"music": true, "query": "Jay Chou"}')
     assert asyncio.run(classify_music("I'm in the mood for some Jay Chou", complete)) == Intent("music", "Jay Chou")
-    assert "JSON" in seen["system"] and seen["max_tokens"] <= 40
+    assert "JSON" in seen["system"] and '"list"' in seen["system"] and seen["max_tokens"] <= 40
+
+
+@pytest.mark.parametrize("reply,mode", [('{"music": true, "query": "Jay Chou songs", "list": true}', "list"),
+                                        ('{"music": true, "query": "Jay Chou", "list": false}', "single"),
+                                        ('{"music": true, "query": "Jay Chou", "list": "yes"}', "single")])
+def test_classify_list_flag(reply, mode):
+    complete, _ = _complete(reply)
+    r = asyncio.run(classify_music("I'm in the mood for some Jay Chou", complete))
+    assert r.kind == "music" and r.mode == mode and r.query.startswith("Jay Chou")
 
 
 def test_classify_json_with_noise():

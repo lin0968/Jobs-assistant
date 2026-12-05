@@ -29,7 +29,7 @@ from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
 from .config import CONFIG
 from .images import ImageError, make_image_source
 from .llm import Turn
-from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_line
+from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
 
@@ -328,7 +328,7 @@ async def _music_intent(a, text: str):
     if intent.kind == "maybe":
         complete = getattr(a, "complete", None)
         intent = await classify_music(text, complete) if complete else None
-    return intent if intent is not None and intent.kind == "music" else None
+    return intent if intent is not None and intent.kind in ("music", "control") else None
 
 
 def _err(msg: str, status: int = 400) -> JSONResponse:
@@ -355,7 +355,8 @@ async def turn(request: Request,
                image: UploadFile | None = File(None),
                text: str = Form(""),
                speak: str = Form("1"),
-               lang: str = Form("")):
+               lang: str = Form(""),
+               music: str = Form("0")):
     sess = require_session(request)
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
@@ -392,6 +393,7 @@ async def turn(request: Request,
     a = S.assistant
     history = list(sess.history)
     want_audio = speak == "1"
+    music_active = music == "1"   # the page has a song playing or paused (for "next song", 「下一首」, …)
 
     async def events():
         t0 = time.perf_counter()
@@ -410,8 +412,12 @@ async def turn(request: Request,
                 reply_lang = "zh" if has_chinese(text) else "en"
             music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
             intent = await _music_intent(a, user_text) if S.music_on else None
-            if intent is not None:
-                outcome = await S.music.search(intent.query, music_lang, sess.user)
+            if intent is not None and intent.kind == "control":
+                say = spoken_control(intent.action, music_lang, music_active)
+                yield _line({"type": "music_control", "action": intent.action if music_active else "none", "say": say})
+                gen = a.say(say, music_lang, speak=want_audio, t0=t0)
+            elif intent is not None:
+                outcome = await S.music.search(intent.query, music_lang, sess.user, mode=intent.mode)
                 say = spoken_line(outcome, music_lang)
                 yield _line({**outcome.to_event(), "say": say})
                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)

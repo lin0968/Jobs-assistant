@@ -17,7 +17,7 @@ import vv.music as music  # noqa: E402
 from vv.config import CONFIG  # noqa: E402
 from vv.music import (  # noqa: E402
     FakeProvider, MusicResult, MusicService, ProviderError, QuotaError, SearchOutcome, YouTubeProvider,
-    load_api_key, make_music_service, parse_iso_duration, spoken_line, youtube_search_url,
+    load_api_key, make_music_service, parse_iso_duration, spoken_control, spoken_line, youtube_search_url,
 )
 
 KEY = "AIzaTEST-not-a-real-key-0123456789"
@@ -134,6 +134,31 @@ def test_max_three_results_and_urls_from_id():
     assert res[0].url == f"https://www.youtube.com/watch?v={ids[0]}"
 
 
+def test_list_mode_max_results_param():
+    ids = [f"listvideo{n:02d}" for n in range(12)]
+    api = Api([[search_item(i) for i in ids]])
+    res = run(api.provider().search("coldplay songs", "en", max_results=10))
+    assert api.requests[0].url.params["maxResults"] == "10"
+    assert [r.id for r in res] == ids[:10]
+    assert api.requests[1].url.params["id"] == ",".join(ids)  # all found ids checked in one videos.list call
+
+
+@pytest.mark.parametrize("asked,param,got", [(1, "5", 1), (3, "5", 3), (5, "5", 5), (7, "7", 7), (10, "10", 10),
+                                             (25, "10", 10)])
+def test_max_results_param_bounds(asked, param, got):
+    ids = [f"boundsvid{n:02d}" for n in range(12)]
+    api = Api([[search_item(i) for i in ids]])
+    res = run(api.provider().search("x", "en", max_results=asked))
+    assert api.requests[0].url.params["maxResults"] == param and len(res) == got
+
+
+def test_list_mode_fewer_playable_than_asked():
+    ids = [f"fewvideos{n:02d}" for n in range(4)]
+    api = Api([[search_item(i) for i in ids]], videos=[video_item(ids[0]), video_item(ids[2])])
+    res = run(api.provider().search("x", "en", max_results=10))
+    assert [r.id for r in res] == [ids[0], ids[2]]
+
+
 def test_html_unescape_and_caps():
     api = Api([[search_item(ID1, "Rock &amp; Roll &#39;n&#39; \x07Blues" + "x" * 300, "AC&amp;DC" + "y" * 200)]])
     r = run(api.provider().search("x", "en"))[0]
@@ -219,8 +244,8 @@ def test_ok_and_to_event_shape():
     assert svc.enabled
     out = run(svc.search("  Yellow   Coldplay ", "en", "alice"))
     ev = out.to_event()
-    assert set(ev) == {"type", "status", "query", "lang", "search_url", "results"}
-    assert ev["type"] == "music" and ev["status"] == "ok" and ev["lang"] == "en"
+    assert set(ev) == {"type", "status", "query", "lang", "mode", "search_url", "results"}
+    assert ev["type"] == "music" and ev["status"] == "ok" and ev["lang"] == "en" and ev["mode"] == "single"
     assert ev["query"] == "Yellow Coldplay"  # cleaned, case kept
     assert ev["search_url"] == "https://www.youtube.com/results?search_query=Yellow+Coldplay"
     assert len(ev["results"]) == 3
@@ -230,6 +255,58 @@ def test_ok_and_to_event_shape():
                   "url": "https://www.youtube.com/watch?v=yKNxeF4KMsY"}
     json.dumps(ev)
     assert fake.calls == [("Yellow Coldplay", "en")]
+
+
+def test_list_mode_service():
+    fake = FakeProvider()
+    svc = MusicService(fake, cfg())
+    out = run(svc.search("Coldplay songs", "en", "alice", mode="list"))
+    assert out.status == "ok" and out.mode == "list" and len(out.results) == 10
+    ev = out.to_event()
+    assert ev["mode"] == "list" and len(ev["results"]) == 10 and len({r["id"] for r in ev["results"]}) == 10
+    assert fake.limits == [10]
+    single = run(svc.search("Yellow", "en", "alice"))
+    assert single.mode == "single" and len(single.results) == 3 and fake.limits == [10, 3]
+    assert run(svc.search("Yellow", "en", "alice", mode="bogus")).mode == "single"
+
+
+def test_service_caps_provider_results():
+    many = [MusicResult.make(f"capresult{n:02d}", f"t{n}", "c") for n in range(15)]
+
+    class Greedy:  # ignores max_results
+        async def search(self, q, lang, max_results=3):
+            return many
+
+    svc = MusicService(Greedy(), cfg())
+    assert len(run(svc.search("a", "en", "u")).results) == 3
+    assert len(run(svc.search("a", "en", "u", mode="list")).results) == 10
+
+
+def test_cache_separated_by_mode():
+    fake, clock = FakeProvider(), Clock()
+    svc = MusicService(fake, cfg(), clock)
+    a = run(svc.search("Coldplay", "en", "u", mode="list"))
+    b = run(svc.search("Coldplay", "en", "u"))
+    assert (a.cached, b.cached) == (False, False) and len(a.results) == 10 and len(b.results) == 3
+    c = run(svc.search("coldplay", "en", "u", mode="list"))
+    d = run(svc.search("coldplay", "en", "u", mode="single"))
+    assert (c.cached, d.cached) == (True, True) and len(c.results) == 10 and len(d.results) == 3
+    assert c.mode == "list" and d.mode == "single" and len(fake.calls) == 2
+    assert MusicService.cache_key("A  b", "en", "list") != MusicService.cache_key("a b", "en")
+
+
+@pytest.mark.parametrize("status", ["no_key", "empty", "rate_limited", "error"])
+def test_mode_kept_on_failures(status):
+    if status == "no_key":
+        svc, q = MusicService(None, cfg()), "x"
+    elif status == "empty":
+        svc, q = MusicService(FakeProvider(), cfg()), "   "
+    elif status == "rate_limited":
+        svc, q = MusicService(FakeProvider(), cfg(music_rate_per_hour=0)), "x"
+    else:
+        svc, q = MusicService(FakeProvider(fail="error"), cfg()), "x"
+    out = run(svc.search(q, "en", "u", mode="list"))
+    assert out.status == status and out.mode == "list" and out.to_event()["mode"] == "list"
 
 
 def test_lang_normalised():
@@ -310,7 +387,7 @@ def test_quota_through_real_provider_class():
 
 def test_unexpected_exception_is_error():
     class Boom:
-        async def search(self, q, lang):
+        async def search(self, q, lang, max_results=3):
             raise RuntimeError("boom")
 
     assert run(MusicService(Boom(), cfg(), Clock()).search("q", "en", "a")).status == "error"
@@ -357,6 +434,44 @@ def test_spoken_line_ok():
     assert spoken_line(_ok("晴天 [MV] | 周杰倫"), "zh") == "為你播放〈晴天〉。"
     long = spoken_line(_ok("x" * 150), "en")
     assert len(long) < 100
+
+
+def _ok_list(n, title="Yellow (Official Video)", lang="en"):
+    res = [MusicResult.make(ID1, title, "c", 1)] + [MusicResult.make(f"spokenlst{i:02d}", f"t{i}", "c", 1)
+                                                     for i in range(n - 1)]
+    return SearchOutcome("ok", "q", lang, res, mode="list")
+
+
+def test_spoken_line_list():
+    assert spoken_line(_ok_list(10), "en") == "Playing 10 songs, starting with Yellow."
+    assert spoken_line(_ok_list(10, "晴天 [MV] | 周杰倫", "zh"), "zh") == "為你播放 10 首歌，先播〈晴天〉。"
+    assert spoken_line(_ok_list(4), "en") == "Playing 4 songs, starting with Yellow."
+    assert spoken_line(_ok_list(4), "zh") == "為你播放 4 首歌，先播〈Yellow〉。"
+    # a list search that found one song is announced like a single song
+    assert spoken_line(_ok_list(1), "en") == "Playing Yellow on YouTube."
+    # single mode unchanged even with several results
+    o = SearchOutcome("ok", "q", "en", _ok_list(5).results)
+    assert spoken_line(o, "en") == "Playing Yellow on YouTube."
+    # failures in list mode use the same lines as single mode
+    assert spoken_line(SearchOutcome("empty", "Yellow", "en", mode="list"), "en") == \
+        "I couldn't find Yellow on YouTube."
+
+
+@pytest.mark.parametrize("action,en,zh", [
+    ("next", "Next song.", "下一首。"),
+    ("previous", "Previous song.", "上一首。"),
+    ("stop", "Stopping the music.", "停止播放音樂。"),
+    ("pause", "Music paused.", "音樂已暫停。"),
+    ("resume", "Resuming the music.", "繼續播放音樂。"),
+    ("none", "Nothing is playing right now.", "目前沒有播放音樂。"),
+    ("bogus", "Nothing is playing right now.", "目前沒有播放音樂。"),
+])
+def test_spoken_control(action, en, zh):
+    assert spoken_control(action, "en", True) == en
+    assert spoken_control(action, "zh", True) == zh
+    assert spoken_control(action, "zh-Hant", True) == zh
+    assert spoken_control(action, "en", False) == "Nothing is playing right now."
+    assert spoken_control(action, "zh", False) == "目前沒有播放音樂。"
 
 
 @pytest.mark.parametrize("status", ["no_key", "error", "quota"])
@@ -440,6 +555,21 @@ def test_fake_provider_defaults():
     res = run(fake.search("Yellow", "en"))
     assert res[0].id == "yKNxeF4KMsY" and res[0].title == "Yellow" and res[0].channel == "Fake Channel"
     assert res[0].duration_s == 269 and all(music.VIDEO_ID_RE.match(r.id) for r in res)
+    assert [r.id for r in res] == ["yKNxeF4KMsY", "Fake0000002", "Fake0000003"]
+    assert fake.calls == [("Yellow", "en")] and fake.limits == [3]
+
+
+def test_fake_provider_ten_results():
+    fake = FakeProvider()
+    res = run(fake.search("Coldplay songs", "en", max_results=10))
+    assert [r.id for r in res] == ["yKNxeF4KMsY"] + [f"Fake{n:07d}" for n in range(2, 11)]
+    assert all(music.VIDEO_ID_RE.match(r.id) for r in res)
+    assert res[0].title == "Coldplay songs" and res[1].title == "Coldplay songs #2" and res[9].title == "Coldplay songs #10"
+    assert len(run(fake.search("x", "en", max_results=50))) == 10
+    assert len(run(fake.search("x", "en", max_results=1))) == 1
+    given = [MusicResult.make(f"givenvid{n:03d}", "t", "c") for n in range(6)]
+    assert len(run(FakeProvider(results=given).search("x", "en"))) == 3
+    assert len(run(FakeProvider(results=given).search("x", "en", max_results=10))) == 6
     with pytest.raises(QuotaError):
         run(FakeProvider(fail="quota").search("x", "en"))
     with pytest.raises(ProviderError):

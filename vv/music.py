@@ -16,6 +16,18 @@ Query cleanup decisions (detect_music_intent):
   English, "輕音樂" in Chinese.
 - Quotes and brackets 「」《》〈〉"" are removed, trailing punctuation is stripped, the query is capped at 100
   chars; an empty query means "none".
+
+Playlists (UI v3.1):
+- mode "list" when several songs are asked for: "songs by X", "(some) X songs", "X's greatest hits", "best of X",
+  "X playlist", "play more X", 「X的歌/的歌曲/的音樂/的歌單/的精選」, 「來幾首X」, 「放一些X的歌」, 「來點X」. The list query is
+  "X songs" / "X 歌曲", or keeps the playlist words ("Coldplay greatest hits", "chill playlist", "周杰倫 歌單").
+  Generic plural requests ("play some music", 「放點音樂」, 「播放音樂」) are lists; "play a song", 「放首歌」 and
+  「來一首X的歌」 (explicit 一首) stay single.
+- "play Coldplay" (a bare name) and "play some jazz" stay single: rules cannot tell an artist from a title.
+- 「播放周杰倫的晴天」 is single (ARTIST的TITLE); only the 的歌/的歌曲/的音樂/的歌單/的精選 endings make a list.
+- kind "control" (action next/previous/stop/pause/resume) only for whole short commands, with optional openers
+  and "please": "next song", "skip", 「下一首」, 「換一首」, "stop the music", 「暫停」, "resume", 「繼續播放」. Bare
+  "stop", "next", "continue", 「停止」, 「繼續」 are not commands (they are common in chat).
 """
 from __future__ import annotations
 
@@ -48,8 +60,10 @@ DEFAULT_QUERY = {"en": "relaxing music", "zh": "輕音樂"}
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # "music" | "none" | "maybe"
+    kind: str  # "music" | "control" | "none" | "maybe"
     query: str = ""
+    mode: str = "single"  # music: "single" (one song) | "list" (a song list)
+    action: str = ""  # control: "next" | "previous" | "stop" | "pause" | "resume"
 
 
 NONE = Intent("none", "")
@@ -158,6 +172,47 @@ def _strip_en_openers(s: str) -> str:
     return s
 
 
+# List requests ("play songs by X", "play X's greatest hits", "play more X", "play a chill playlist").
+# Each pattern returns the list-search query; "{x}" is the artist/topic.
+_EN_LIST_PATTERNS = [
+    (re.compile(r"^(?:songs|tracks|tunes|music|hits)\s+(?:by|from|of)\s+(?P<x>.+)$", re.I), "{x} songs"),
+    (re.compile(r"^(?:the\s+)?(?P<w>greatest|best|top|biggest)\s+(?P<n>hits|songs|tracks)\s+(?:by|from|of)\s+"
+                r"(?P<x>.+)$", re.I), "{x} {w} {n}"),
+    (re.compile(r"^(?:the\s+)?best\s+of\s+(?P<x>.+)$", re.I), "best of {x}"),
+    (re.compile(r"^(?:(?:an?|the|my|some)\s+)?(?P<x>.+?)(?:'s|s')?\s+(?P<w>(?:greatest|best|top|biggest)\s+"
+                r"(?:hits|songs|tracks)|hits|playlist|mix)$", re.I), "{x} {w}"),
+    (re.compile(r"^(?P<x>.+?)(?:'s|s')?\s+(?:songs|tracks|tunes)$", re.I), "{x} songs"),
+    (re.compile(r"^(?P<x>.+?)\s+music$", re.I), "{x} music"),
+]
+_EN_MORE = re.compile(r"^(?:some\s+)?more\s+(?:of\s+)?(?P<x>.+)$", re.I)
+_EN_SOME = re.compile(r"^(?:some|a few|a couple of|a couple|few|several)\s+", re.I)
+_EN_GENERIC_LIST = re.compile(r"\b(?:music|songs|tunes|tracks)$", re.I)
+
+
+def _en_list_query(q: str) -> str | None:
+    """The list-search query when q (the text after "play"/"listen to") asks for several songs, else None."""
+    s = re.sub(r"^(?:me|us)\s+", "", q, flags=re.I)
+    m = _EN_MORE.match(s)
+    more = bool(m)
+    if m:
+        s = m.group("x")
+    s = _EN_SOME.sub("", s, count=1).strip(_EDGE_PUNCT)
+    if more and _EN_GENERIC.match(s):
+        return DEFAULT_QUERY["en"]
+    for rx, fmt in _EN_LIST_PATTERNS:
+        m = rx.match(s)
+        if m:
+            g = {k: clean_query(v or "") for k, v in m.groupdict().items()}
+            x = g["x"]
+            if not x or _EN_GENERIC.match(x) or re.fullmatch(r"(?:the|a|an|my|some|this|that)", x, re.I):
+                return DEFAULT_QUERY["en"] if _EN_GENERIC.match(x or "music") else None
+            return clean_query(fmt.format(**g))
+    if more:
+        x = clean_query(s)
+        return clean_query(f"{x} songs") if x else None
+    return None
+
+
 def _detect_en(text: str) -> Intent | None:
     s = text.strip().strip(_EDGE_PUNCT).replace("’", "'")
     s = re.sub(r"\s+", " ", s)
@@ -177,13 +232,23 @@ def _detect_en(text: str) -> Intent | None:
         if kind == "put" and _EN_PUT_BLOCK.match(q):
             return NONE
         if _EN_GENERIC.match(q):
-            return Intent("music", DEFAULT_QUERY["en"])
+            # "play some music" / "play songs" -> a list; "play a song" / "play something" -> one song
+            mode = "list" if _EN_GENERIC_LIST.search(q) else "single"
+            return Intent("music", DEFAULT_QUERY["en"], mode)
+        if _has_cjk(q):
+            zq = clean_query(_zh_query(q))
+            lq = _zh_list_query(q)
+            if lq:
+                return Intent("music", lq, "list")
+            zq = clean_query(_zh_artist_title(zq))
+            return Intent("music", zq) if zq else NONE
+        lq = _en_list_query(q)
+        if lq:
+            return Intent("music", lq, "list")
         q2 = _EN_FILLER.sub("", q, count=1).strip(_EDGE_PUNCT)
         q2 = clean_query(q2 or q)
         if not q2 or _EN_GENERIC.match(q2):
             return Intent("music", DEFAULT_QUERY["en"]) if q2 else NONE
-        if _has_cjk(q2):
-            q2 = clean_query(_zh_artist_title(_zh_query(q2)))
         return Intent("music", q2) if q2 else NONE
     return None
 
@@ -201,7 +266,7 @@ _ZH_TRAIL = re.compile(
     r"聽聽|听听|聽一下|听一下|一下|好嗎|好吗|好不好|可以嗎|可以吗|行嗎|行吗|謝謝|谢谢|"
     r"嗎|吗|吧|啦|喔|哦|呢|嘛|啊|呀|唷|囉|啰|了)+$"
 )
-_ZH_LEAD = re.compile(r"^(?:一首|首|一些|一點|一点|點|点|些|一下|個|个|一個|一个)+")
+_ZH_LEAD = re.compile(r"^(?:一首|首|幾首|几首|一些|一點|一点|點|点|些|一下|個|个|一個|一个)+")
 _ZH_GENERIC = re.compile(
     r"^(?:好聽的|好听的|好的|輕鬆的|轻松的)?(?:音樂|音乐|歌|歌曲|首歌|點歌|点歌|東西|东西|什麼|什么)?$"
 )
@@ -228,7 +293,7 @@ _ZH_LISTEN_BLOCK = re.compile(
 _ZH_COMMANDS = [
     # (regex, kind); order matters
     (re.compile(r"^唱(?P<q>.+?)給我聽$|^唱(?P<q2>.+?)给我听$"), "sing"),
-    (re.compile(r"^(?:來|来|放|播|播放)(?:一首|首|一點|一点|點|点|些)(?P<q>.*)$"), "count"),
+    (re.compile(r"^(?:來|来|放|播|播放)(?P<c>一首|首|幾首|几首|一些|一點|一点|點|点|些)(?P<q>.*)$"), "count"),
     (re.compile(r"^播放(?P<q>.*)$"), "bofang"),
     (re.compile(r"^(?:我想要|我想|我要|想要|想|要|我也想|再來|再来|來|来)?(?:聽|听)(?P<q>.*)$"), "listen"),
     (re.compile(r"^播(?P<q>.+)$"), "bo"),
@@ -268,6 +333,39 @@ def _zh_artist_title(q: str) -> str:
     return q
 
 
+# List endings: 周杰倫的歌 / 的歌曲 / 的音樂 / 的歌單 / 的精選 (and 周杰倫歌曲 / 周杰倫歌單 without 的).
+_ZH_LIST_END = re.compile(
+    r"^(?P<x>.+?)\s*(?:的(?P<w1>歌曲|歌單|歌单|歌|音樂|音乐|精選集|精选集|精選|精选|金曲|經典歌曲|经典歌曲|熱門歌曲|热门歌曲|"
+    r"成名曲)|(?P<w2>歌曲|歌單|歌单|精選集|精选集|精選|精选|金曲|熱門歌曲|热门歌曲|成名曲))"
+    r"(?:給我聽|给我听|來聽聽|来听听|來聽|来听|聽聽|听听|聽一下|听一下|一下|好嗎|好吗|好不好|可以嗎|可以吗|行嗎|行吗|"
+    r"謝謝|谢谢|嗎|吗|吧|啦|喔|哦|呢|嘛|啊|呀)*$"
+)
+# Counters that ask for several songs (來幾首X, 放一些X的歌, 來點X); 一首/首 always mean one song.
+_ZH_LIST_COUNTERS = {"幾首", "几首", "一些", "些", "一點", "一点", "點", "点"}
+_ZH_SINGLE_COUNTERS = {"一首", "首"}
+_ZH_VAGUE = {"", "好聽", "好听", "好", "好的", "輕鬆", "轻松", "一些", "些"}
+
+
+def _zh_list_topic(x: str) -> str:
+    x = _zh_query(x)
+    return "" if x in _ZH_VAGUE or _ZH_GENERIC.match(x) else clean_query(x)
+
+
+def _zh_list_query(raw: str) -> str | None:
+    """The list-search query for "X的歌" style requests ("周杰倫 歌曲", "周杰倫 歌單"), else None."""
+    m = _ZH_LIST_END.match(raw.strip(_EDGE_PUNCT))
+    if not m:
+        return None
+    w = m.group("w1") or m.group("w2")
+    if not m.group("w1") and len(m.group("x")) < 2:
+        return None
+    x = _zh_list_topic(m.group("x"))
+    if not x:
+        return DEFAULT_QUERY["zh"]
+    word = "歌曲" if w in ("歌", "歌曲", "音樂", "音乐") else w
+    return clean_query(f"{x} {word}")
+
+
 def _detect_zh(text: str) -> Intent | None:
     s = _QUOTES.sub("", text)
     s = re.sub(r"\s+", " ", s).strip(_EDGE_PUNCT)
@@ -294,24 +392,93 @@ def _detect_zh(text: str) -> Intent | None:
             # Bare 放X without "幫我/給我" needs a music cue or a name-like X (no verbs we know of).
             if not helped and not re.search(r"(?:歌|音樂|音乐|曲)", raw) and len(raw) > 12:
                 return NONE
+        counter = m.groupdict().get("c") or ""
         q = _zh_query(raw)
         if _ZH_GENERIC.match(q):
             if kind == "listen" and not re.search(r"(?:歌|音樂|音乐)", raw):
                 return NONE  # 我想聽 alone / 我想聽什麼
-            return Intent("music", DEFAULT_QUERY["zh"])
+            # 放點音樂 / 播放音樂 / 我想聽歌 -> a list; 放首歌 / 來一首歌 -> one song
+            mode = "single" if counter in _ZH_SINGLE_COUNTERS else "list"
+            return Intent("music", DEFAULT_QUERY["zh"], mode)
+        if counter not in _ZH_SINGLE_COUNTERS:
+            lq = _zh_list_query(raw)
+            if lq:
+                return Intent("music", lq, "list")
+            if counter in _ZH_LIST_COUNTERS and "的" not in q:
+                x = _zh_list_topic(q)
+                return Intent("music", f"{x} 歌曲" if x else DEFAULT_QUERY["zh"], "list")
         q = clean_query(_zh_artist_title(q))
         return Intent("music", q) if q else NONE
     return None
 
 
+# ---- Player control ("next song", 「下一首」, "pause the music" ...): whole short commands only ----
+
+_EN_CONTROL = [
+    ("next", r"(?:(?:play|go to|skip to|give me)\s+)?(?:the\s+)?next\s+(?:song|track|one|video)"
+             r"|skip(?:\s+(?:it|this|that|ahead|songs?|tracks?|(?:this|the|that|current)\s+(?:song|track|one|video)))?"
+             r"|change\s+(?:the\s+)?(?:song|track)|(?:play\s+)?(?:a\s+)?different\s+song|another\s+song\s+please"),
+    ("previous", r"(?:(?:play|go to|go back to|back to|skip back to)\s+)?(?:the\s+)?(?:previous|last)\s+"
+                 r"(?:song|track|one|video)(?:\s+again)?|previous|go\s+back\s+(?:a|one)\s+(?:song|track)"),
+    ("stop", r"stop(?:\s+(?:the|this|that))?\s+(?:music|song|track|video|playback|player)"
+             r"|stop\s+playing(?:\s+(?:the\s+)?(?:music|songs?|this(?:\s+song)?|that(?:\s+song)?))?"
+             r"|turn\s+off\s+(?:the\s+)?music|turn\s+(?:the\s+)?music\s+off|music\s+off|no\s+more\s+music"),
+    ("pause", r"pause(?:\s+(?:it|playback|(?:the|this|that)?\s*(?:music|song|track|video)))?"),
+    ("resume", r"(?:resume|unpause|un-pause)(?:\s+(?:it|playback|playing|(?:the|this|that)?\s*(?:music|song|track|video)))?"
+               r"|continue\s+(?:playing(?:\s+(?:the\s+)?(?:music|song))?|the\s+(?:music|song))|keep\s+playing"
+               r"|play\s+(?:the\s+)?music\s+again"),
+]
+_EN_CONTROL = [(a, re.compile(f"^(?:{rx})$", re.I)) for a, rx in _EN_CONTROL]
+
+_ZH_CONTROL = [
+    ("next", r"(?:播放|播|放|換|换|切|跳到|跳去|來|来)?(?:下一首|下首|下一曲)(?:歌|歌曲)?|(?:換|换)(?:一首|首)(?:歌|歌曲)?"
+             r"|(?:換|换)歌|切歌|跳過(?:這首|這一首|這首歌|這一首歌)?|跳过(?:这首|这一首|这首歌|这一首歌)?|(?:不要|不想)(?:聽|听)這首(?:了)?"),
+    ("previous", r"(?:播放|播|放|回到|回去|回|返回|跳到|跳回|來|来)?(?:上一首|上首|上一曲)(?:歌|歌曲)?"),
+    ("stop", r"停止(?:播放)?(?:音樂|音乐|歌曲|歌)|停止播放|(?:關掉|关掉|關閉|关闭|關|关)(?:音樂|音乐|歌曲|歌)"
+             r"|把(?:音樂|音乐|歌)(?:關掉|关掉|關了|关了|關閉|关闭|停了|停掉|停下來|停下来)|(?:音樂|音乐)停(?:下來|下来|掉|止)?"
+             r"|(?:不要|不想|別|别|不用|不必)(?:再)?(?:聽|听|放|播)了"),
+    ("pause", r"(?:暫停|暂停)(?:播放|音樂|音乐|歌曲|歌|一下)?|(?:音樂|音乐)(?:暫停|暂停)"),
+    ("resume", r"(?:繼續|继续)(?:播放|放|播|聽|听)(?:音樂|音乐|歌|歌曲)?|(?:繼續|继续)(?:音樂|音乐)|(?:恢復|恢复)(?:播放|音樂|音乐)"
+               r"|取消(?:暫停|暂停)"),
+]
+_ZH_CONTROL = [(a, re.compile(f"^(?:{rx})$")) for a, rx in _ZH_CONTROL]
+_ZH_CONTROL_TRAIL = re.compile(r"(?:一下|好嗎|好吗|好不好|可以嗎|可以吗|謝謝|谢谢|吧|啦|喔|哦|呀|啊|嘛)+$")
+
+
+def detect_control(text: str) -> Intent | None:
+    """A player command ("next song", 「暫停」 ...) as Intent("control", action=...), else None."""
+    if _has_cjk(text):
+        s = _QUOTES.sub("", text)
+        s = re.sub(r"\s+", "", s).strip(_EDGE_PUNCT)
+        s, _ = _strip_zh_openers(s)
+        s = s.strip(_EDGE_PUNCT)
+        s = _ZH_CONTROL_TRAIL.sub("", s).strip(_EDGE_PUNCT) or s
+        table = _ZH_CONTROL
+    else:
+        s = re.sub(r"\s+", " ", text.strip().strip(_EDGE_PUNCT).replace("’", "'"))
+        s = _strip_en_openers(s).rstrip(_EDGE_PUNCT)
+        s = _EN_TRAIL.sub("", s).rstrip(_EDGE_PUNCT)
+        table = _EN_CONTROL
+    if not s or len(s) > 40:
+        return None
+    for action, rx in table:
+        if rx.match(s):
+            return Intent("control", "", "single", action)
+    return None
+
+
 def detect_music_intent(text: str) -> Intent:
-    """Rules-only music intent: "music" (with a search query), "maybe" (ask the LLM) or "none"."""
+    """Rules-only music intent: "music" (query + mode "single"/"list"), "control" (action), "maybe" (ask the LLM)
+    or "none"."""
     if not text or not isinstance(text, str):
         return NONE
     text = _CTRL.sub(" ", text).strip()
     if not text or len(text) > 300:
         return NONE
     try:
+        c = detect_control(text)
+        if c is not None:
+            return c
         if _has_cjk(text):
             r = _detect_zh(text)
             if r is None:
@@ -341,10 +508,11 @@ def _maybe(text: str) -> Intent:
 
 CLASSIFY_SYSTEM = (
     "You decide if the user wants music played. Reply with JSON only, exactly: "
-    '{"music": true|false, "query": "..."}. '
+    '{"music": true|false, "query": "...", "list": true|false}. '
     "music is true only if the user asks to play or listen to a song, artist or kind of music. "
     "query is a short YouTube search (artist and/or song title, or a genre), in the user's language; "
-    'empty when music is false. Example: {"music": true, "query": "Jay Chou"}'
+    "empty when music is false. list is true when they want several songs (an artist's songs, a genre, a playlist), "
+    'false for one specific song. Example: {"music": true, "query": "Jay Chou songs", "list": true}'
 )
 
 CompleteFn = Callable[[str, str, int], Awaitable[str]]
@@ -353,7 +521,7 @@ CompleteFn = Callable[[str, str, int], Awaitable[str]]
 async def classify_music(text: str, complete: CompleteFn) -> Intent:
     """Ask the LLM about an ambiguous utterance. Returns Intent "music" or "none"; never raises."""
     try:
-        out = await complete(CLASSIFY_SYSTEM, (text or "")[:300], 32)
+        out = await complete(CLASSIFY_SYSTEM, (text or "")[:300], 40)
         m = re.search(r"\{.*?\}", out or "", re.S)
         if not m:
             return NONE
@@ -362,9 +530,10 @@ async def classify_music(text: str, complete: CompleteFn) -> Intent:
             return NONE
         q = data.get("query")
         q = clean_query(q) if isinstance(q, str) else ""
+        mode = "list" if data.get("list") is True or data.get("mode") == "list" else "single"
         if not q:
             q = DEFAULT_QUERY["zh" if _has_cjk(text or "") else "en"]
-        return Intent("music", q)
+        return Intent("music", q, mode)
     except Exception:
         return NONE
 
@@ -483,18 +652,22 @@ class YouTubeProvider:
         except Exception:
             return r.status_code == 429
 
-    async def search(self, query: str, lang: str) -> list[MusicResult]:
+    async def search(self, query: str, lang: str, max_results: int | None = None) -> list[MusicResult]:
+        """Up to max_results (default self.max_results, capped at 10) playable videos; one search.list call
+        (maxResults max(5, max_results), at most 10) plus one videos.list call (two searches when the music
+        category gives nothing)."""
+        n = max(1, min(10, int(max_results if max_results is not None else self.max_results)))
         if self._client is not None:
-            return await self._search(self._client, query, lang)
+            return await self._search(self._client, query, lang, n)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            return await self._search(client, query, lang)
+            return await self._search(client, query, lang, n)
 
-    async def _search(self, client: httpx.AsyncClient, query: str, lang: str) -> list[MusicResult]:
+    async def _search(self, client: httpx.AsyncClient, query: str, lang: str, n: int) -> list[MusicResult]:
         params = {
             "part": "snippet", "type": "video", "videoEmbeddable": "true", "videoSyndicated": "true",
             "safeSearch": "strict", "regionCode": self.region,
             "relevanceLanguage": "zh-Hant" if lang == "zh" else "en",
-            "videoCategoryId": "10", "maxResults": "5", "q": query,
+            "videoCategoryId": "10", "maxResults": str(min(10, max(5, n))), "q": query,
         }
         data = await self._get(client, SEARCH_URL, params)
         items = data.get("items") or []
@@ -534,34 +707,39 @@ class YouTubeProvider:
             r = MusicResult.make(vid, title, channel, parse_iso_duration(cd.get("duration")))
             if r is not None:
                 out.append(r)
-            if len(out) >= self.max_results:
+            if len(out) >= n:
                 break
         return out
 
 
-FAKE_IDS = ("yKNxeF4KMsY", "Fake0000002", "Fake0000003")
+FAKE_IDS = ("yKNxeF4KMsY",) + tuple(f"Fake{n:07d}" for n in range(2, 11))  # 11-char ids
 
 
 class FakeProvider:
-    """Deterministic provider for tests and the scratch UI server. Records calls as (query, lang)."""
+    """Deterministic provider for tests and the scratch UI server. Records calls as (query, lang) and the
+    requested max_results in .limits."""
 
     def __init__(self, results: list[MusicResult] | None = None, fail: str | None = None):
         self.results = results
         self.fail = fail  # None | "quota" | "error"
         self.calls: list[tuple[str, str]] = []
+        self.limits: list[int] = []
 
-    async def search(self, query: str, lang: str) -> list[MusicResult]:
+    async def search(self, query: str, lang: str, max_results: int = 3) -> list[MusicResult]:
         self.calls.append((query, lang))
+        self.limits.append(max_results)
         if self.fail == "quota":
             raise QuotaError("simulated quota error")
         if self.fail == "error":
             raise ProviderError("simulated provider error")
+        n = max(0, min(int(max_results), len(FAKE_IDS)))
         if self.results is not None:
-            return list(self.results)[:3]
-        out = [MusicResult.make(FAKE_IDS[0], query, "Fake Channel", 269),
-               MusicResult.make(FAKE_IDS[1], f"{query} (live)", "Fake Channel", 301),
-               MusicResult.make(FAKE_IDS[2], f"{query} (cover)", "Another Channel", None)]
-        return [r for r in out if r is not None]
+            return list(self.results)[:n]
+        out = [MusicResult.make(FAKE_IDS[0], query, "Fake Channel", 269)]
+        for i in range(2, n + 1):
+            out.append(MusicResult.make(FAKE_IDS[i - 1], f"{query} #{i}",
+                                        "Fake Channel" if i % 2 == 0 else "Another Channel", 180 + 7 * i))
+        return [r for r in out[:n] if r is not None]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -586,6 +764,7 @@ class SearchOutcome:
     lang: str
     results: list[MusicResult] = field(default_factory=list)
     cached: bool = False
+    mode: str = "single"  # "single" | "list"
 
     @property
     def search_url(self) -> str:
@@ -593,10 +772,13 @@ class SearchOutcome:
 
     def to_event(self) -> dict:
         return {
-            "type": "music", "status": self.status, "query": self.query, "lang": self.lang,
+            "type": "music", "status": self.status, "query": self.query, "lang": self.lang, "mode": self.mode,
             "search_url": self.search_url,
             "results": [r.to_dict() for r in self.results] if self.status == "ok" else [],
         }
+
+
+MAX_RESULTS = {"single": 3, "list": 10}
 
 
 class MusicService:
@@ -604,7 +786,7 @@ class MusicService:
         self.provider = provider
         self.cfg = cfg
         self.clock = clock
-        self._cache: OrderedDict[tuple[str, str], tuple[float, list[MusicResult]]] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, str, str], tuple[float, list[MusicResult]]] = OrderedDict()
         self._rate: dict[str, deque] = {}
         self._backoff_until = 0.0
         self._backoff_status = "error"
@@ -615,22 +797,28 @@ class MusicService:
         return self.provider is not None
 
     @staticmethod
-    def cache_key(query: str, lang: str) -> tuple[str, str]:
-        return (re.sub(r"\s+", " ", query.lower()).strip(), lang)
+    def cache_key(query: str, lang: str, mode: str = "single") -> tuple[str, str, str]:
+        return (re.sub(r"\s+", " ", query.lower()).strip(), lang, mode)
 
     def _log(self, status: str, cache: str, n: int, t0: float) -> None:
         log.info("music search: status=%s cache=%s results=%d ms=%d", status, cache, n,
                  int((time.perf_counter() - t0) * 1000))
 
-    async def search(self, query: str, lang: str, user: str) -> SearchOutcome:
+    async def search(self, query: str, lang: str, user: str, mode: str = "single") -> SearchOutcome:
+        """Up to MAX_RESULTS[mode] results (3 single, 10 list). A list search counts once against the rate limit."""
         t0 = time.perf_counter()
         q = clean_query(query if isinstance(query, str) else "")
         lang = _norm_lang(lang)
+        mode = "list" if mode == "list" else "single"
+
+        def out(status: str, res: list[MusicResult] | None = None, cached: bool = False) -> SearchOutcome:
+            return SearchOutcome(status, q, lang, res or [], cached=cached, mode=mode)
+
         if self.provider is None:
-            return SearchOutcome("no_key", q, lang)
+            return out("no_key")
         if not q:
-            return SearchOutcome("empty", q, lang)
-        key = self.cache_key(q, lang)
+            return out("empty")
+        key = self.cache_key(q, lang, mode)
         async with self._lock:
             now = self.clock()
             hit = self._cache.get(key)
@@ -639,29 +827,30 @@ class MusicService:
                 res = list(hit[1])
                 status = "ok" if res else "empty"
                 self._log(status, "hit", len(res), t0)
-                return SearchOutcome(status, q, lang, res, cached=True)
+                return out(status, res, cached=True)
             if hit is not None:
                 del self._cache[key]
             if now < self._backoff_until:
                 self._log(self._backoff_status, "miss", 0, t0)
-                return SearchOutcome(self._backoff_status, q, lang)
+                return out(self._backoff_status)
             dq = self._rate.setdefault(str(user), deque())
             while dq and dq[0] <= now - 3600:
                 dq.popleft()
             if len(dq) >= self.cfg.music_rate_per_hour:
                 self._log("rate_limited", "miss", 0, t0)
-                return SearchOutcome("rate_limited", q, lang)
+                return out("rate_limited")
             dq.append(now)
         # The HTTP call runs outside the lock.
+        n = MAX_RESULTS[mode]
         try:
-            res = list(await self.provider.search(q, lang))[:3]
+            res = list(await self.provider.search(q, lang, max_results=n))[:n]
         except QuotaError:
-            return self._fail("quota", q, lang, t0)
+            return self._fail("quota", out, t0)
         except ProviderError:
-            return self._fail("error", q, lang, t0)
+            return self._fail("error", out, t0)
         except Exception as e:  # unexpected: same handling, log the type only
             log.warning("music search: unexpected %s", type(e).__name__)
-            return self._fail("error", q, lang, t0)
+            return self._fail("error", out, t0)
         async with self._lock:
             self._cache[key] = (self.clock() + self.cfg.music_cache_s, res)
             self._cache.move_to_end(key)
@@ -669,13 +858,13 @@ class MusicService:
                 self._cache.popitem(last=False)
         status = "ok" if res else "empty"
         self._log(status, "miss", len(res), t0)
-        return SearchOutcome(status, q, lang, res)
+        return out(status, res)
 
-    def _fail(self, status: str, q: str, lang: str, t0: float) -> SearchOutcome:
+    def _fail(self, status: str, out: Callable[[str], SearchOutcome], t0: float) -> SearchOutcome:
         self._backoff_until = self.clock() + self.cfg.music_quota_backoff_s
         self._backoff_status = status
         self._log(status, "miss", 0, t0)
-        return SearchOutcome(status, q, lang)
+        return out(status)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -703,6 +892,9 @@ def spoken_line(outcome: SearchOutcome, lang: str) -> str:
     s = outcome.status
     if s == "ok" and outcome.results:
         t = short_title(outcome.results[0].title) or q
+        n = len(outcome.results)
+        if outcome.mode == "list" and n > 1:
+            return f"為你播放 {n} 首歌，先播〈{t}〉。" if zh else f"Playing {n} songs, starting with {t}."
         return f"為你播放〈{t}〉。" if zh else f"Playing {t} on YouTube."
     if s == "rate_limited":
         return (f"搜尋次數太多了，請稍後再試，或點「在 YouTube 搜尋」找{q}。" if zh
@@ -711,6 +903,23 @@ def spoken_line(outcome: SearchOutcome, lang: str) -> str:
         return f"在 YouTube 找不到{q}。" if zh else f"I couldn't find {q} on YouTube."
     return (f"現在無法搜尋 YouTube，請點「在 YouTube 搜尋」找{q}。" if zh
             else f"I can't search YouTube right now. Tap Search on YouTube to find {q}.")
+
+
+CONTROL_LINES = {
+    "none": ("Nothing is playing right now.", "目前沒有播放音樂。"),
+    "next": ("Next song.", "下一首。"),
+    "previous": ("Previous song.", "上一首。"),
+    "stop": ("Stopping the music.", "停止播放音樂。"),
+    "pause": ("Music paused.", "音樂已暫停。"),
+    "resume": ("Resuming the music.", "繼續播放音樂。"),
+}
+
+
+def spoken_control(action: str, lang: str, active: bool) -> str:
+    """The short spoken reply to a player command; "nothing is playing" when no song is active."""
+    key = action if active and action in CONTROL_LINES else "none"
+    en, zh = CONTROL_LINES[key]
+    return zh if _norm_lang(lang) == "zh" else en
 
 
 # ---------------------------------------------------------------------------------------------------------------
