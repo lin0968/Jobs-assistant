@@ -10,6 +10,8 @@ VV_FAKE_SAY_MUSIC=1 -> "Play Yellow by Coldplay" (English) so a voice turn can t
 Fake reply: text after VV_FAKE_THINK_S (default 1.5 s), then VV_FAKE_SPEAK_S (default 2.5 s) of quiet audio.
 Fake say(): the fixed line, then a short quiet audio, then done (same events as vv.pipeline.Assistant.say).
 Fake complete(): always '{"music": false, "query": ""}' (the music-intent check for unclear requests).
+Playlists (UI v3.1): "play songs by Coldplay" gets 10 results (FakeProvider honours max_results); control
+phrases ("next song", "stop the music") are rule-based, so complete() is not involved.
 
 Music service (server.S.music):
     default                 MusicService(FakeProvider())  canned results, no network

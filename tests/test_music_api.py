@@ -7,6 +7,7 @@ PENDING on the lead's wiring in vv/server.py: every test here is skipped until P
 import dataclasses
 import json
 import logging
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -69,7 +70,7 @@ def events(resp):
     return [json.loads(line) for line in resp.text.splitlines() if line.strip()]
 
 
-def check_shape(obj, status):
+def check_shape(obj, status, max_results=3):
     assert obj["status"] == status, obj
     assert obj["search_url"].startswith(SEARCH_PREFIX)
     assert obj["lang"] in ("en", "zh")
@@ -77,7 +78,7 @@ def check_shape(obj, status):
     if status != "ok":
         assert obj["results"] == []
         return
-    assert 1 <= len(obj["results"]) <= 3
+    assert 1 <= len(obj["results"]) <= max_results
     for r in obj["results"]:
         assert set(r) == RESULT_KEYS, r
         assert len(r["id"]) == 11
@@ -198,3 +199,133 @@ def test_health_has_music_flag(mc, monkeypatch):
     assert h["music"] is True
     monkeypatch.setattr(server.S, "music", MusicService(None))
     assert isinstance(mc.get("/api/health").json()["music"], bool)
+
+
+# ---------------------------------------------------------------- playlists (UI v3.1): list mode and control
+
+LIST = "play songs by Coldplay"
+
+
+def music_event(ev):
+    m = [e for e in ev if e["type"] == "music"]
+    assert m, [e["type"] for e in ev]
+    return m[0]
+
+
+# The lead's server change wires list mode and music_control together; until then list/control tests skip.
+SERVER_WIRED = "music_control" in Path(server.__file__).read_text(encoding="utf-8")
+
+
+def need_list_mode(m):
+    if "mode" not in m or not SERVER_WIRED:
+        pytest.skip("PENDING: list mode / music_control not wired in vv/server.py yet")
+
+
+def control_events(mc, text, active):
+    ev = events(mc.post("/api/turn", data={"text": text, "speak": "1", "music": "1" if active else "0"}))
+    ctl = [e for e in ev if e["type"] == "music_control"]
+    if not ctl:
+        pytest.skip(f"PENDING: no music_control event for {text!r} (control intents not wired); got "
+                    f"{[e['type'] for e in ev]}")
+    return ev, ctl
+
+
+def check_said(mc, ev, say):
+    assert say
+    assert "".join(e["text"] for e in ev if e["type"] == "delta") == say
+    kinds = [e["type"] for e in ev]
+    assert kinds[-1] == "done" and ev[-1]["text"] == say and "error" not in kinds
+    assert mc.fake.calls == []  # the vision LLM was not asked
+
+
+def test_turn_list_request(mc):
+    ev = events(mc.post("/api/turn", data={"text": LIST, "speak": "1"}))
+    m = music_event(ev)
+    need_list_mode(m)
+    assert m["mode"] == "list", m
+    check_shape(m, "ok", max_results=10)
+    assert len(m["results"]) == 10
+    assert len({r["id"] for r in m["results"]}) == 10
+    assert m["results"][0]["id"] == "yKNxeF4KMsY"
+    assert m["say"].startswith("Playing 10 songs, starting with "), m["say"]
+    check_said(mc, ev, m["say"])
+    assert mc.fake.said == [(m["say"], "en")]
+
+
+def test_turn_single_still_three(mc):
+    m = music_event(events(mc.post("/api/turn", data={"text": PLAY, "speak": "0"})))
+    need_list_mode(m)
+    assert m["mode"] == "single", m
+    check_shape(m, "ok")
+    assert len(m["results"]) == 3
+
+
+def test_turn_chinese_list_request(mc):
+    ev = events(mc.post("/api/turn", data={"text": "播放周杰倫的歌", "speak": "0"}))
+    m = music_event(ev)
+    need_list_mode(m)
+    assert m["mode"] == "list" and m["lang"] == "zh", m
+    check_shape(m, "ok", max_results=10)
+    assert len(m["results"]) == 10
+    assert m["say"].startswith("為你播放 10 首歌"), m["say"]
+    check_said(mc, ev, m["say"])
+
+
+def test_list_and_single_cached_separately(mc):
+    a = music_event(events(mc.post("/api/turn", data={"text": "play songs by Coldplay", "speak": "0"})))
+    need_list_mode(a)
+    b = music_event(events(mc.post("/api/turn", data={"text": "play Coldplay", "speak": "0"})))
+    assert (a["mode"], len(a["results"])) == ("list", 10)
+    if b["mode"] == "single":
+        assert len(b["results"]) <= 3
+
+
+@pytest.mark.parametrize("text,lang", [("next song", "en"), ("下一首", "zh")])
+def test_control_next_when_playing(mc, text, lang):
+    ev, ctl = control_events(mc, text, active=True)
+    assert ev[0]["type"] == "music_control", [e["type"] for e in ev]
+    assert len(ctl) == 1 and ctl[0]["action"] == "next", ctl
+    assert "music" not in [e["type"] for e in ev]  # no search
+    check_said(mc, ev, ctl[0]["say"])
+    assert "audio" in [e["type"] for e in ev]
+    assert mc.fake.said == [(ctl[0]["say"], lang)]
+
+
+@pytest.mark.parametrize("text,action", [("previous song", "previous"), ("上一首", "previous"),
+                                         ("stop the music", "stop"), ("停止音樂", "stop"),
+                                         ("pause the music", "pause"), ("暫停音樂", "pause"),
+                                         ("resume", "resume"), ("繼續播放", "resume")])
+def test_control_actions(mc, text, action):
+    ev, ctl = control_events(mc, text, active=True)
+    assert ctl[0]["action"] == action, (text, ctl)
+    check_said(mc, ev, ctl[0]["say"])
+
+
+def test_control_next_when_nothing_plays(mc):
+    ev, ctl = control_events(mc, "next song", active=False)
+    assert ctl[0]["action"] == "none", ctl
+    assert ctl[0]["say"] == "Nothing is playing right now."
+    check_said(mc, ev, ctl[0]["say"])
+
+
+def test_control_chinese_when_nothing_plays(mc):
+    ev, ctl = control_events(mc, "下一首", active=False)
+    assert ctl[0]["action"] == "none", ctl
+    check_said(mc, ev, ctl[0]["say"])
+    assert mc.fake.said[0][1] == "zh"
+
+
+def test_control_without_music_field_is_inactive(mc):
+    """Older pages do not send the field: treated as music=0."""
+    ev = events(mc.post("/api/turn", data={"text": "next song", "speak": "0"}))
+    ctl = [e for e in ev if e["type"] == "music_control"]
+    if not ctl:
+        pytest.skip("PENDING: control intents not wired")
+    assert ctl[0]["action"] == "none"
+
+
+def test_non_control_text_with_music_on(mc):
+    ev = events(mc.post("/api/turn", data={"text": "what do you see?", "speak": "0", "music": "1"}))
+    kinds = [e["type"] for e in ev]
+    assert "music_control" not in kinds and "music" not in kinds and kinds[-1] == "done"
+    assert len(mc.fake.calls) == 1

@@ -44,7 +44,10 @@ from collections import OrderedDict, deque
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable
 
-import httpx
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # httpx is imported only when a real search runs: it adds seconds to the app's start
+    import httpx
 
 from .config import CONFIG
 
@@ -621,6 +624,7 @@ class YouTubeProvider:
         return f"YouTubeProvider(region={self.region!r})"
 
     async def _get(self, client: httpx.AsyncClient, url: str, params: dict) -> dict:
+        import httpx
         try:
             r = await client.get(url, params=params, headers={"X-Goog-Api-Key": self._key},
                                  timeout=self.timeout)
@@ -659,6 +663,7 @@ class YouTubeProvider:
         n = max(1, min(10, int(max_results if max_results is not None else self.max_results)))
         if self._client is not None:
             return await self._search(self._client, query, lang, n)
+        import httpx
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             return await self._search(client, query, lang, n)
 

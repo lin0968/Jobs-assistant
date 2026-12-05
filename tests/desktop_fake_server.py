@@ -39,7 +39,7 @@ class DesktopFakeAssistant(FakeAssistant):
         yield Event("done", text=text, timings={"first_token_s": 0.01, "total_s": 0.02})
 
     async def complete(self, system, user, max_tokens=32):
-        return "music" if "play" in user.lower() or "播放" in user else "none"
+        return '{"music": false, "query": ""}'  # clear requests are found by the rules; never guess
 
 
 def _fake_music_service():

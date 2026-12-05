@@ -47,6 +47,14 @@ const SEL = {
   stop: '#log .music-card.is-playing .mc-stop',
   // "Open on YouTube" link on the card.
   openLink: `#log .music-card a.mc-open[target="_blank"][href^="${WATCH_PREFIX}"]`,
+  // Playlists (UI v3.1): list card with a numbered queue; ⏭ in the now-playing pill.
+  listCard: '#log .music-card.is-list[data-status="ok"]',
+  listPlay: '#log .music-card.is-list .mc-play',
+  // Only the unfolded rows exist (folded after 5); "Show all {n}" carries n in data-mvars.
+  queueRow: '#log .music-card.is-list .mc-qlist .mc-qrow',
+  queueMore: '#log .music-card.is-list .mc-qmore',
+  pillNext: '#nowPlaying .np-next',
+  pillStop: '#nowPlaying .np-stop',
 };
 
 const FAKE_PLAYER = path.join(REPO, 'tests/fake_yt_player.html');
@@ -64,7 +72,7 @@ function startFake(port) {
   children.push(child);
   child.stderr.on('data', (d) => out.push(String(d)));
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`fake server ${port} did not start: ${out.join('')}`)), 30000);
+    const t = setTimeout(() => reject(new Error(`fake server ${port} did not start: ${out.join('')}`)), 60000);   // 60 s: a cold start on a busy pod can take ~30 s
     child.on('exit', (code) => { clearTimeout(t); reject(new Error(`fake server ${port} exited (${code}): ${out.join('')}`)); });
     child.stdout.on('data', (d) => {
       out.push(String(d));
@@ -92,13 +100,20 @@ async function launch(userData) {
   return { app, win };
 }
 
-/** Serve the fake player for the embed and a tiny image for thumbnails. Returns the request log. */
+/** Serve the fake player for the embed and a tiny image for thumbnails. Returns the request log.
+ *  hits.plan[i] is the fake player's FAKE_CONFIG (see tests/fake_yt_player.html) for the i-th distinct video id
+ *  embedded (hits.seen), e.g. { endAfterMs: 1500 } or { errorCode: 150 }; default {} = play until told otherwise. */
 async function interceptYouTube(app) {
-  const hits = { embed: [], thumb: [] };
+  const hits = { embed: [], thumb: [], plan: [], seen: [] };
   const ctx = app.context();
   await ctx.route(`${EMBED_PREFIX}**`, (route) => {
-    hits.embed.push(route.request().url());
-    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fs.readFileSync(FAKE_PLAYER) });
+    const url = route.request().url();
+    hits.embed.push(url);
+    const vid = url.slice(EMBED_PREFIX.length).split(/[?#/]/)[0];
+    if (!hits.seen.includes(vid)) hits.seen.push(vid);
+    const cfg = hits.plan[hits.seen.indexOf(vid)] || {};
+    const body = fs.readFileSync(FAKE_PLAYER, 'utf8').replace('/*FAKE_CONFIG*/ {}', JSON.stringify(cfg));
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body });
   });
   await ctx.route('https://i.ytimg.com/**', (route) => {
     hits.thumb.push(route.request().url());
@@ -209,6 +224,82 @@ test('music: card, embedded player (play / pause / stop), orb and now-playing pi
     await win.waitForSelector('#logout'); // still the assistant page
 
     // The main window never navigated during all this.
+    assert.equal(win.url(), appUrl);
+    assert.deepEqual(navs, []);
+  } finally {
+    await app.close().catch(() => {});
+  }
+});
+
+/** The video id in the player iframe's src ('' when there is no player). */
+async function playerId(win) {
+  return win.evaluate((prefix) => {
+    const f = document.querySelector(`#log iframe[src^="${prefix}"]`);
+    return f ? f.getAttribute('src').slice(prefix.length, prefix.length + 11) : '';
+  }, EMBED_PREFIX);
+}
+
+async function waitPlayerIdNot(win, notId, timeout) {
+  await win.waitForFunction(([prefix, id]) => {
+    const f = document.querySelector(`#log iframe[src^="${prefix}"]`);
+    return f && f.getAttribute('src').slice(prefix.length, prefix.length + 11) !== id;
+  }, [EMBED_PREFIX, notId], { timeout });
+  return playerId(win);
+}
+
+test('music: song list: queue of 10, auto-advance after "ended", skip a refused video, ⏭ in the pill, stop', async () => {
+  const { app, win } = await launch(profile('music-list'));
+  try {
+    const hits = await interceptYouTube(app);
+    // song 1 ends after 1.5 s of playing, song 2 refuses the embed (error 150), the rest play on
+    hits.plan = [{ endAfterMs: 1500 }, { errorCode: 150 }];
+    await login(win);
+    const appUrl = win.url();
+    const navs = watchNavigations(win);
+
+    await win.fill(SEL.textInput, 'play songs by Coldplay');
+    await win.press(SEL.textInput, 'Enter');
+    await win.waitForSelector(SEL.listCard, { timeout: 20000 });
+    assert.equal(await win.locator(SEL.queueRow).count(), 5); // folded
+    assert.equal(JSON.parse(await win.getAttribute(SEL.queueMore, 'data-mvars')).n, 10);
+
+    // Autoplay after the spoken line ("Playing 10 songs, ..."), else the card's play button.
+    try {
+      await win.waitForSelector(SEL.orbMusic, { timeout: 10000 });
+    } catch {
+      await win.click(SEL.listPlay);
+      await win.waitForSelector(SEL.orbMusic, { timeout: 15000 });
+    }
+    await win.waitForSelector(SEL.iframe, { state: 'attached', timeout: 15000 });
+    const id1 = await playerId(win);
+    assert.match(id1, /^[A-Za-z0-9_-]{11}$/);
+    const frame1 = await waitEmbedFrame(win, 15000);
+    await frame1.waitForFunction(() => document.getElementById('state').textContent === 'playing', null, { timeout: 10000 });
+
+    // Song 1 "ends" -> song 2 is tried, refuses the embed -> song 3 plays; the orb stays in "music".
+    const id3 = await waitPlayerIdNot(win, id1, 15000);
+    await win.waitForFunction(([prefix, a, b]) => {
+      const f = document.querySelector(`#log iframe[src^="${prefix}"]`);
+      const id = f ? f.getAttribute('src').slice(prefix.length, prefix.length + 11) : '';
+      return id && id !== a && id !== b;
+    }, [EMBED_PREFIX, id1, hits.seen[1] || id1], { timeout: 15000 });
+    const now = await playerId(win);
+    assert.ok(hits.seen.length >= 3, `distinct embeds: ${hits.seen.join(', ')} (first switch to ${id3})`);
+    assert.equal(now, hits.seen[2], `expected song 3 after the refused song 2; embeds: ${hits.seen.join(', ')}`);
+    await win.waitForSelector(SEL.orbMusic, { timeout: 10000 });
+    await win.waitForSelector('#log .music-card.is-list .mc-qlist li:nth-child(3) .mc-qrow[aria-current="true"]', { state: 'attached', timeout: 10000 });
+
+    // ⏭ in the pill -> song 4 (a different video id in the iframe).
+    await win.click(SEL.pillNext);
+    const id4 = await waitPlayerIdNot(win, now, 10000);
+    assert.equal(id4, hits.seen[3]);
+    await win.waitForSelector(SEL.orbMusic, { timeout: 10000 });
+
+    // ⏹ -> player removed, orb leaves "music".
+    await win.click(SEL.pillStop);
+    await win.waitForSelector('#log .music-card iframe', { state: 'detached', timeout: 10000 });
+    await win.waitForFunction((sel) => document.querySelector(sel).dataset.state !== 'music', SEL.orb, { timeout: 10000 });
+
     assert.equal(win.url(), appUrl);
     assert.deepEqual(navs, []);
   } finally {

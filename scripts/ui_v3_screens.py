@@ -6,6 +6,8 @@ microphone) and saves PNGs to screenshots/v3-<name>-desktop.png and -phone.png (
 By default there is NO real network: every request that is not to the scratch server is blocked, the YouTube
 embed (youtube-nocookie.com/embed/...) is served from tests/fake_yt_player.html and thumbnails (i.ytimg.com) are
 a generated placeholder JPEG. Console errors, page errors, CSP violations and blocked requests are failures.
+The playlist steps tell the fake player, per video (in the order the videos are first embedded), to report
+"ended" after a while or to refuse the embed (error 150): see Run.plan_embeds and tests/fake_yt_player.html.
 
     PLAYWRIGHT_BROWSERS_PATH=/workspace/vision-voice-ui/.cache/ms-playwright \\
         .venv/bin/python -I scripts/ui_v3_screens.py [--only home,settings,...] [--keep-going]
@@ -42,6 +44,8 @@ URL = f"http://127.0.0.1:{PORT}"
 PASSWORD = os.environ.get("VV_TEST_PASSWORD", "ui-v3-test-only-1")  # test-only value for the temp users file
 VIEWPORTS = (("desktop", {"width": 1280, "height": 800}, 1), ("phone", {"width": 390, "height": 844}, 2))
 MUSIC_TEXT = "play Yellow by Coldplay"
+LIST_TEXT = "play songs by Coldplay"
+LIST_SIZE = 10
 REAL_SEARCH_TEXT = "play Yellow Coldplay"
 YT_EMBED = "https://www.youtube-nocookie.com/embed/**"
 YT_THUMBS = "https://i.ytimg.com/**"
@@ -65,6 +69,11 @@ SEL = {
     "np_pause": "#nowPlaying .np-toggle",
     "np_stop": "#nowPlaying .np-stop",
     "nokey_card": ".music-card[data-status='no_key']",
+    # playlists (UI v3.1): list card with a numbered queue, the current row has aria-current
+    "list_card": ".music-card.is-list[data-status='ok']",
+    "queue_row": ".mc-qlist .mc-qrow",                # inside a list card (only the unfolded rows exist)
+    "queue_more": ".mc-qmore",                        # "Show all {n}" / "Show less" (folded after 5)
+    "np_next": "#nowPlaying .np-next",
     "nokey_link": ".music-card[data-status='no_key'] a.mc-primary[href^='https://www.youtube.com/results?search_query=']",
     "settings_btn": "#settingsBtn",
     "settings_open": "#settings[open]",
@@ -151,6 +160,10 @@ class Run:
         self.ctx.add_init_script(CSP_LISTENER)
         self.errors: list[str] = []
         self.blocked: list[str] = []
+        # Fake player behaviour per video, by the order in which distinct video ids are first embedded:
+        # embed_plan[i] is the FAKE_CONFIG of the i-th distinct id (see tests/fake_yt_player.html), {} = default.
+        self.embed_plan: list[dict] = []
+        self.embed_seen: list[str] = []
         if not real_embed:
             # registered first = lowest priority: anything that is not the scratch server is blocked
             self.ctx.route("**/*", self._only_local)
@@ -173,7 +186,17 @@ class Run:
             self.errors.append(f"missing {FAKE_YT.relative_to(ROOT)} (fake YouTube player)")
             route.abort()
             return
-        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=FAKE_YT.read_bytes())
+        vid = route.request.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+        if vid not in self.embed_seen:
+            self.embed_seen.append(vid)
+        i = self.embed_seen.index(vid)
+        cfg = self.embed_plan[i] if i < len(self.embed_plan) else {}
+        body = FAKE_YT.read_text(encoding="utf-8").replace("/*FAKE_CONFIG*/ {}", json.dumps(cfg))
+        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body.encode())
+
+    def plan_embeds(self, plan: list[dict]):
+        """Sets the fake player behaviour for the next distinct videos (counted from now)."""
+        self.embed_plan, self.embed_seen = list(plan), []
 
     def shot(self, name):
         p = SHOTS / f"v3-{name}-{self.tag}.png"
@@ -355,6 +378,136 @@ def step_nokey(r: Run):
     r.shot("music-nokey")
 
 
+# ---- playlists (UI v3.1)
+
+QUEUE_JS = """(sel) => {
+  const cards = [...document.querySelectorAll(sel.card)];
+  const card = cards[cards.length - 1];
+  if (!card) return null;
+  const rows = [...card.querySelectorAll(sel.row)];
+  const more = card.querySelector(sel.more);
+  let n = rows.length;
+  if (more && more.getAttribute('aria-expanded') === 'false') {
+    try { n = JSON.parse(more.getAttribute('data-mvars') || '{}').n || n; } catch (e) { /* keep rows */ }
+  }
+  const f = document.querySelector(sel.frame);
+  const src = f ? f.getAttribute('src') : '';
+  return {n, shown: rows.length, cur: rows.findIndex((e) => e.getAttribute('aria-current') && e.getAttribute('aria-current') !== 'false'),
+          titles: rows.map((e) => e.textContent.trim()), vid: (src.split('/embed/')[1] || '').slice(0, 11)};
+}"""
+
+
+def queue(r: Run) -> dict:
+    q = r.page.evaluate(QUEUE_JS, {"card": SEL["list_card"], "row": SEL["queue_row"], "more": SEL["queue_more"],
+                                   "frame": SEL["player_frame"]})
+    if q is None:
+        raise Failure(f"no list card ({SEL['list_card']})")
+    return q
+
+
+def wait_current(r: Run, idx: int, timeout=10000, why=""):
+    """Waits until queue row idx (0-based) is the current one and the orb is (still) in "music"."""
+    deadline = time.monotonic() + timeout / 1000
+    q = queue(r)
+    while time.monotonic() < deadline:
+        q = queue(r)
+        if q["cur"] == idx and r.state() == "music":
+            return q
+        r.page.wait_for_timeout(100)
+    raise Failure(f"{why}: expected song {idx + 1} current with the orb in 'music'; current is song {q['cur'] + 1}, "
+                  f"orb {r.state()!r}")
+
+
+def start_list(r: Run, plan: list[dict]) -> dict:
+    """Types the list request, checks the queue of LIST_SIZE and waits for song 1 to play (autoplay after the
+    spoken line, else the card's play button)."""
+    r.plan_embeds(plan)
+    n_cards = len(r.page.query_selector_all(SEL["list_card"]))
+    send_text(r, LIST_TEXT)
+    try:
+        r.page.wait_for_function(f"() => document.querySelectorAll({json.dumps(SEL['list_card'])}).length > {n_cards}",
+                                 timeout=20000)
+    except Exception:
+        raise Failure(f"no new list card ({SEL['list_card']}) after {LIST_TEXT!r}") from None
+    q = queue(r)
+    if q["n"] != LIST_SIZE:
+        raise Failure(f"queue has {q['n']} rows ({SEL['queue_row']}), expected {LIST_SIZE}")
+    try:
+        r.wait_state("music", 15000)  # autoplay once "Playing 10 songs, ..." has been said
+    except Failure:
+        cards = r.page.query_selector_all(SEL["list_card"])
+        btn = cards[-1].query_selector(".mc-play")
+        if not btn:
+            raise
+        btn.click()
+        r.wait_state("music", 15000)
+    r.wait_visible("now_playing", what="#nowPlaying pill")
+    return wait_current(r, 0, 5000, "list start")
+
+
+def step_playlist(r: Run):
+    p = r.page
+    # song 1 ends after 1.5 s, song 2 after 2.5 s, song 3 refuses the embed (150), the rest play on
+    start_list(r, [{"endAfterMs": 1500}, {"endAfterMs": 2500}, {"errorCode": 150}])
+    q = wait_current(r, 1, 10000, "auto-advance after song 1 ended")
+    if q["vid"] == r.embed_seen[0]:
+        raise Failure("song 2 is current but the player still shows song 1's video")
+    wait_current(r, 3, 15000, "song 3 refused (error 150) should be skipped")
+    if len(r.embed_seen) < 4:
+        raise Failure(f"expected 4 distinct embeds (song 3 was tried), got {len(r.embed_seen)}")
+    p.wait_for_timeout(600)
+    cards = p.query_selector_all(SEL["list_card"])
+    rows = cards[-1].query_selector_all(SEL["queue_row"])
+    rows[min(3, len(rows) - 1)].scroll_into_view_if_needed()
+    p.wait_for_timeout(300)
+    r.shot("playlist")  # the queue (folded) with song 4 playing
+    more = cards[-1].query_selector(SEL["queue_more"])
+    if more and more.is_visible():
+        more.click()
+        p.wait_for_timeout(400)
+        if queue(r)["shown"] != LIST_SIZE:
+            raise Failure(f"'Show all' shows {queue(r)['shown']} rows, expected {LIST_SIZE}")
+        cards[-1].query_selector_all(SEL["queue_row"])[-1].scroll_into_view_if_needed()
+        p.wait_for_timeout(300)
+        r.shot("playlist-expanded")
+    else:
+        print(f"  {r.tag:7s} playlist: note: no visible 'Show all' ({SEL['queue_more']}), no expanded shot", flush=True)
+    before = queue(r)["vid"]
+    r.wait_visible("np_next", what="next button in #nowPlaying").click()
+    q = wait_current(r, 4, 8000, "⏭ in the pill")
+    if q["vid"] == before:
+        raise Failure("⏭: the player still shows the previous video")
+    r.wait_visible("np_stop", what="stop button in #nowPlaying").click()
+    r.wait_state(QUIET_STATES, 10000)
+    p.wait_for_timeout(500)
+    if p.is_visible(SEL["now_playing"]):
+        raise Failure("#nowPlaying still visible after Stop")
+    if p.query_selector(SEL["player_frame"]):
+        raise Failure("player iframe still on the page after Stop")
+
+
+def step_control(r: Run):
+    p = r.page
+    start_list(r, [])
+    send_text(r, "next song")
+    wait_current(r, 1, 20000, "typed 'next song' (music_control next)")
+    wait_turn_over_music(r)
+    send_text(r, "stop the music")
+    r.wait_state(QUIET_STATES, 20000)
+    wait_turn_over(r)
+    p.wait_for_timeout(500)
+    if p.is_visible(SEL["now_playing"]):
+        raise Failure("#nowPlaying still visible after 'stop the music'")
+    if p.query_selector(SEL["player_frame"]):
+        raise Failure("player iframe still on the page after 'stop the music'")
+    r.shot("control-stopped")
+
+
+def wait_turn_over_music(r: Run, timeout=20000):
+    """After a control turn that keeps music on: waits until the orb is back in "music"."""
+    r.wait_state("music", timeout)
+
+
 def phone_overflow(r: Run):
     if r.tag == "phone" and r.page.evaluate("document.documentElement.scrollWidth > window.innerWidth"):
         wide = r.page.evaluate("""() => [...document.querySelectorAll('body *')]
@@ -365,7 +518,8 @@ def phone_overflow(r: Run):
 
 
 STEPS_MAIN = (("home", step_home), ("settings", step_settings), ("sections", step_sections),
-              ("music-card", step_music_card), ("music-playing", step_music_playing))
+              ("music-card", step_music_card), ("music-playing", step_music_playing),
+              ("playlist", step_playlist), ("control", step_control))
 
 
 # ---------------------------------------------------------------- runs
@@ -432,7 +586,7 @@ def main() -> int:
     ap.add_argument("--real-embed", action="store_true", help="real YouTube embed and thumbnails (lead only)")
     ap.add_argument("--real-search", action="store_true", help="real YouTube Data API, one search (lead only)")
     ap.add_argument("--only", default="", help="comma list of steps: home,settings,sections,music-card,"
-                                               "music-playing,nokey")
+                                               "music-playing,playlist,control,nokey")
     ap.add_argument("--keep-going", action="store_true", help="continue after a failed step")
     a = ap.parse_args()
     from playwright.sync_api import sync_playwright

@@ -4,7 +4,12 @@
      protocol like the real player: answers "listening" with initialDelivery + onReady, then reports playing
      (autoplay); "command" pauseVideo / playVideo / stopVideo change the state. Tests can call
      window.fakeEnd() (state 0 = ended) or window.fakeError(code) inside the frame. window.fakeLog lists the
-     messages received. Query ?noreply=1 simulates a player that never answers. -->
+     messages received. Query ?noreply=1 simulates a player that never answers.
+     Per-request behaviour (the embed URL is built by music.js, so tests cannot add query params): the route
+     handler that serves this file may replace the placeholder object after FAKE_CONFIG below with JSON, e.g.
+     {"endAfterMs": 1500} (report "ended" after 1.5 s of playing) or {"errorCode": 150} (after onReady report
+     onError 150 instead of playing, like a video whose owner refused embedding). Served unchanged = default
+     behaviour (autoplay, play until told otherwise). -->
 <html><head><meta charset="utf-8"><title>Fake YouTube player</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 14px system-ui, sans-serif; }
@@ -20,6 +25,7 @@
   <div class="bar"></div>
 <script>
   "use strict";
+  const CONFIG = Object.assign({}, /*FAKE_CONFIG*/ {});
   const params = new URLSearchParams(location.search);
   const target = params.get("origin") || "*";
   const vid = location.pathname.split("/").pop();
@@ -45,7 +51,16 @@
       id = m.id;
       send({ event: "initialDelivery", info: { playerState: -1, videoData: { video_id: vid } } });
       send({ event: "onReady" });
+      if (CONFIG.errorCode) { setTimeout(() => window.fakeError(CONFIG.errorCode), 150); return; }
       setTimeout(() => setState(1), 150); // autoplay
+      if (CONFIG.endAfterMs > 0) {
+        // counts playing time only (pausing holds the countdown)
+        let left = CONFIG.endAfterMs;
+        const tick = setInterval(() => {
+          if (state === 1) left -= 100;
+          if (left <= 0) { clearInterval(tick); setState(0); }
+        }, 100);
+      }
     } else if (m.event === "command") {
       if (m.func === "pauseVideo") setState(2);
       else if (m.func === "playVideo") setState(1);
