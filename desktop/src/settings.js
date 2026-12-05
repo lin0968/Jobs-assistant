@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const { normalizeServer } = require('./policy');
+const { publishedServerOk } = require('./serverconfig');
 
 const SETTINGS = 'settings.json';
 const CACHE = 'server-cache.json';
@@ -42,7 +43,8 @@ function loadOverride(userDataDir, { migrateLegacy = false, allowLocalHttp = fal
   if (!data) return null;
   const n = normalizeServer(data.server);
   if (data.version === undefined && migrateLegacy) {
-    if (n.ok && (n.origin.startsWith('https://') || allowLocalHttp) && !loadCache(userDataDir, { allowLocalHttp })) {
+    // only an address that server.json could also give (https://<name>.proxy.runpod.net) becomes "last known"
+    if (n.ok && publishedServerOk(n.origin, { allowLocalHttp }) && !loadCache(userDataDir, { allowLocalHttp })) {
       saveCache(userDataDir, n.origin);
     }
     writeJson(file, { version: 2 });
@@ -64,11 +66,11 @@ function clearServer(userDataDir) {
   writeJson(path.join(userDataDir, SETTINGS), { version: 2 });
 }
 
-/** Last address read from the published server config (https only; allowLocalHttp: tests), or null. */
+/** Last address read from the published server config (same rules as server.json; allowLocalHttp: tests), or null. */
 function loadCache(userDataDir, { allowLocalHttp = false } = {}) {
   const data = readJson(path.join(userDataDir, CACHE));
   const n = normalizeServer(data && data.server);
-  return n.ok && (n.origin.startsWith('https://') || allowLocalHttp) ? n.origin : null;
+  return n.ok && publishedServerOk(n.origin, { allowLocalHttp }) ? n.origin : null;
 }
 
 function saveCache(userDataDir, origin, now = new Date()) {

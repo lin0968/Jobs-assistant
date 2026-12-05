@@ -102,8 +102,8 @@ test('published config unreachable: the last known address is used', async () =>
   }
 });
 
-test('invalid published config (not https/localhost) is ignored', async () => {
-  configBody = JSON.stringify({ server: 'http://example.org' });
+test('published address that is not https://<name>.proxy.runpod.net is ignored', async () => {
+  configBody = JSON.stringify({ server: 'https://example.org' });
   const dir = profile('invalid', { 'server-cache.json': { server: S2 } });
   const { app, win } = await launch(dir);
   try {

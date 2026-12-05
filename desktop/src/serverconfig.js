@@ -6,12 +6,28 @@
 //   2. the published server.json, when it could be read now,
 //   3. the last address read from it (server-cache.json),
 //   4. the built-in default (app.config.json defaultServer).
-// Only https:// addresses are accepted from the file (and the file itself must be fetched over https).
+// Only https://<name>.proxy.runpod.net addresses (default port) are accepted from the file, and the file itself
+// must be fetched over https. (The Settings override may be any https address.)
 // The file: {"server": "https://<POD_ID>-7870.proxy.runpod.net"} (other keys are ignored).
 const { normalizeServer } = require('./policy');
 
 const MAX_BYTES = 4096;
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const PUBLISHED_HOST_SUFFIX = '.proxy.runpod.net';
+
+/**
+ * May an address from server.json (or the cache of it) be used? Only https://<name>.proxy.runpod.net on the
+ * default port; allowLocalHttp: also http://localhost (tests of the unpackaged app only). `origin` must already be
+ * normalised (normalizeServer).
+ */
+function publishedServerOk(origin, { allowLocalHttp = false } = {}) {
+  let u;
+  try { u = new URL(origin); } catch { return false; }
+  if (allowLocalHttp && u.protocol === 'http:' && LOCAL_HOSTS.has(u.hostname)) return true;
+  const host = u.hostname.toLowerCase();
+  return u.protocol === 'https:' && u.port === '' && host.endsWith(PUBLISHED_HOST_SUFFIX)
+    && host.length > PUBLISHED_HOST_SUFFIX.length && !host.slice(0, -PUBLISHED_HOST_SUFFIX.length).includes('.');
+}
 
 /** Is `url` an acceptable location for the server config? https only; http://localhost only when allowed (tests). */
 function configUrlOk(url, { allowLocalHttp = false } = {}) {
@@ -35,7 +51,9 @@ function parseServerConfig(text, { allowLocalHttp = false } = {}) {
     return { ok: false, error: 'server must start with https://' };
   }
   const n = normalizeServer(data.server);
-  return n.ok ? { ok: true, origin: n.origin } : { ok: false, error: n.error };
+  if (!n.ok) return { ok: false, error: n.error };
+  if (!publishedServerOk(n.origin, { allowLocalHttp })) return { ok: false, error: `server must be https://<name>${PUBLISHED_HOST_SUFFIX}` };
+  return { ok: true, origin: n.origin };
 }
 
 /**
@@ -83,4 +101,4 @@ function makeThrottle(minIntervalMs, now = () => Date.now()) {
   };
 }
 
-module.exports = { configUrlOk, parseServerConfig, fetchServerConfig, resolveServer, makeThrottle, MAX_BYTES };
+module.exports = { configUrlOk, publishedServerOk, parseServerConfig, fetchServerConfig, resolveServer, makeThrottle, MAX_BYTES };

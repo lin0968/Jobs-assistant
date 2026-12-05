@@ -29,6 +29,35 @@ test('parse: {"server": "https://..."} only', () => {
   }
 });
 
+test('parse: only https://<name>.proxy.runpod.net from server.json', () => {
+  const parse = (server) => sc.parseServerConfig(JSON.stringify({ server }));
+  assert.deepEqual(parse('https://NEWPOD123-7870.proxy.runpod.net'), { ok: true, origin: 'https://newpod123-7870.proxy.runpod.net' });
+  for (const bad of [
+    'https://example.org',                          // any other https site
+    'https://proxy.runpod.net',                     // the suffix itself, no pod name
+    'https://a.b.proxy.runpod.net',                 // nested name
+    'https://abc-7870.proxy.runpod.net.evil.example', // suffix not at the end
+    'https://abc-7870proxy.runpod.net',             // no dot before the suffix
+    'https://evilproxy.runpod.net',
+    'https://abc-7870.proxy.runpod.net:8443',       // non-default port
+    'https://runpod.net',
+    'http://abc-7870.proxy.runpod.net',             // not https
+  ]) {
+    const r = parse(bad);
+    assert.equal(r.ok, false, bad);
+  }
+  assert.match(parse('https://example.org').error, /proxy\.runpod\.net/);
+});
+
+test('publishedServerOk', () => {
+  assert.equal(sc.publishedServerOk('https://abc-7870.proxy.runpod.net'), true);
+  assert.equal(sc.publishedServerOk('https://example.org'), false);
+  assert.equal(sc.publishedServerOk('http://127.0.0.1:7881'), false);
+  assert.equal(sc.publishedServerOk('http://127.0.0.1:7881', { allowLocalHttp: true }), true);
+  assert.equal(sc.publishedServerOk('http://example.org', { allowLocalHttp: true }), false);
+  assert.equal(sc.publishedServerOk('not a url'), false);
+});
+
 test('parse: http://localhost only with allowLocalHttp (tests of the unpackaged app)', () => {
   const t = JSON.stringify({ server: 'http://127.0.0.1:7881' });
   assert.equal(sc.parseServerConfig(t).ok, false);
@@ -44,6 +73,12 @@ test('config URL: https only (http://localhost only when allowed, for tests)', (
   assert.equal(sc.configUrlOk('http://example.org/server.json', { allowLocalHttp: true }), false);
   assert.equal(sc.configUrlOk('file:///etc/passwd'), false);
   assert.equal(sc.configUrlOk('not a url'), false);
+});
+
+test('fetch: an allowed https site that is not a RunPod proxy is refused', async () => {
+  const r = await sc.fetchServerConfig('https://cfg.example/server.json', async (u) => res(200, JSON.stringify({ server: 'https://example.org' }), { url: u }));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /proxy\.runpod\.net/);
 });
 
 test('fetch: good answer', async () => {

@@ -52,7 +52,8 @@ Every app reads a small file with the current server address:
 
 - Read at every start (up to 5 s; the window shows "Connecting…" meanwhile), every 6 hours, and when the
   offline screen retries (at most once a minute: so if the server moved, the offline screen finds the new one).
-- Only `https://` addresses are accepted (no path, no user name/password); the file must be valid JSON with
+- Only **`https://<name>.proxy.runpod.net`** addresses are accepted from the file (default port, no path, no user
+  name/password; a custom domain would need a new app release); the file must be valid JSON with
   `server`, at most 4 KB. Anything else is ignored and logged.
 - The address in use, in this order: (1) an address the user saved in **Settings** (an override, for testing),
   (2) `server.json` read now, (3) the **last address read** from it (`%APPDATA%\Vision Voice\server-cache.json`)
@@ -72,7 +73,8 @@ Also update `defaultServer` in `desktop/app.config.json` with the next release (
 has never been able to read `server.json`).
 
 **Settings (for testing).** **App → Settings…** shows the address in use and where it comes from. Saving an
-address there overrides the automatic address (only `https://`; `http://` only for `localhost`); **Use
+address there overrides the automatic address (any `https://` address, not only RunPod; `http://` only for
+`localhost`); **Use
 automatic address** removes the override. The setting is stored in `%APPDATA%\Vision Voice\settings.json`
 (`{"version": 2, "server": ...}`; nothing else, never passwords).
 
@@ -278,7 +280,7 @@ npm start                                        # run the app unpackaged (devel
 
 | Test | What | Command |
 |---|---|---|
-| Unit (38) | address validation, navigation/permission decisions, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (https only, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token) | `bash desktop/scripts/build.sh test` (also in CI) |
+| Unit (42) | address validation, navigation/permission decisions, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token) | `bash desktop/scripts/build.sh test` (also in CI) |
 | End-to-end (13 + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
 | Build checks (11) | exe icon and version info, fuses, `app.asar` contents incl. electron-updater, update feed (NSIS builds) | after every `build.sh` build |
 | CI checks | tag = version, no placeholder server in a tagged release, unit tests, `latest.yml` size/sha512 = installer, update feed = releases repo over https | every workflow run |
