@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Test scripts/deploy_update.sh and scripts/pod_autostart.sh without GPU: a scratch "origin" (bare repo), a
+# clone that plays the serving pod, and a dummy app (tiny HTTP server that answers with the deployed version).
+# Cases: up to date; good update; failing tests -> rollback without restart; app that does not start ->
+# rollback + restart of the previous version; package change -> not deployed; local changes -> refused;
+# autostart starts the app, respects VV_AUTOSTART=0, and never fails. Port 17891. Run: bash tests/test_deploy_update.sh
+set -uo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d)"
+export VV_RUN_DIR="$T/run" VV_LOG_DIR="$T/logs" VV_PORT=17891 VV_RESTART_BASE_S=1 VV_STOP_TIMEOUT_S=3 \
+       VV_DEPLOY_READY_TIMEOUT_S=8 VV_DEPLOY_TEST_CMD='test ! -f fail_tests'
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+W="$T/work"
+trap 'bash "$W/scripts/start_runpod.sh" stop >/dev/null 2>&1; rm -rf "$T"' EXIT
+pass=0; fail=0
+ok()  { echo "  ok   $1"; pass=$((pass+1)); }
+bad() { echo "  FAIL $1"; fail=$((fail+1)); }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+served() { curl -s -m 2 "http://127.0.0.1:$VV_PORT/login"; }
+q() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
+
+# --- origin with the real scripts and a dummy app
+git init -q --bare -b master "$T/origin.git"
+S="$T/seed"; git init -q -b master "$S"; mkdir -p "$S/scripts"
+cp "$SRC"/scripts/{start_runpod.sh,runpod_env.sh,deploy_update.sh,pod_autostart.sh} "$S/scripts/"
+echo "v1" > "$S/version"; echo "pinned==1" > "$S/requirements.lock.txt"
+cat > "$S/app.py" <<'EOF'
+import http.server, os, signal, sys
+if os.path.exists("crash"):
+    sys.exit(3)
+body = open("version").read().strip().encode()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+http.server.HTTPServer(("127.0.0.1", int(os.environ["VV_PORT"])), H).serve_forever()
+EOF
+q "$S" add -A; q "$S" commit -m v1; q "$S" remote add origin "$T/origin.git"; q "$S" push origin master
+git clone -q "$T/origin.git" "$W"
+export VV_APP_CMD="$SRC/.venv/bin/python app.py"
+push() { (cd "$S" && eval "$1" && git add -A && git commit -qm "$2" && git push -q origin master) >/dev/null 2>&1; }
+D() { bash "$W/scripts/deploy_update.sh" "$@" > "$T/out" 2>&1; }
+
+echo "== autostart"
+bash "$W/scripts/pod_autostart.sh"; rc=$?
+check "autostart exits 0" "[[ $rc == 0 ]]"
+for _ in $(seq 1 50); do [[ "$(served)" == v1 ]] && break; sleep 0.1; done
+check "autostart started the app (serves v1)" '[[ "$(served)" == v1 ]]'
+check "autostart log written" 'grep -q "pod start" "$VV_LOG_DIR/autostart.log"'
+bash "$W/scripts/pod_autostart.sh"
+check "second autostart: still one app" 'grep -q "already running" "$VV_LOG_DIR/autostart.log"'
+bash "$W/scripts/start_runpod.sh" stop >/dev/null
+VV_AUTOSTART=0 bash "$W/scripts/pod_autostart.sh"; rc=$?
+check "VV_AUTOSTART=0: exit 0, app not started" '[[ $rc == 0 ]] && sleep 1 && [[ -z "$(served)" ]]'
+VV_APP_CMD= bash "$W/scripts/pod_autostart.sh"; rc=$?
+check "no .venv: exit 0 with a hint" '[[ $rc == 0 ]] && grep -q "setup not finished" "$VV_LOG_DIR/autostart.log"'
+bash "$W/scripts/pod_autostart.sh"; for _ in $(seq 1 50); do [[ -n "$(served)" ]] && break; sleep 0.1; done
+
+echo "== deploy_update"
+D; check "up to date: exit 0" '[[ $? == 0 ]] && grep -q "already up to date" "$T/out"'
+
+push 'echo v2 > version' v2
+D --check; check "--check: lists the commit, changes nothing" 'grep -q " v2" "$T/out" && [[ "$(cat "$W/version")" == v1 ]]'
+D; rc=$?
+check "good update: exit 0, v2 served" '[[ $rc == 0 ]] && [[ "$(served)" == v2 ]]'
+check "deploy.log: OK line" 'grep -q " OK " "$VV_LOG_DIR/deploy.log"'
+
+pid_before="$(cat "$VV_RUN_DIR/app.pid")"; head_before="$(git -C "$W" rev-parse HEAD)"
+push 'echo v3 > version; touch fail_tests' "v3 breaks tests"
+D; rc=$?
+check "failing tests: exit 1, back on the previous commit" '[[ $rc == 1 ]] && [[ "$(git -C "$W" rev-parse HEAD)" == "$head_before" ]]'
+check "failing tests: app not restarted, still v2" '[[ "$(cat "$VV_RUN_DIR/app.pid")" == "$pid_before" && "$(served)" == v2 ]]'
+
+push 'rm -f fail_tests; echo v4 > version; touch crash' "v4 does not start"
+D; rc=$?
+check "start fails: exit 1, rolled back" '[[ $rc == 1 ]] && [[ ! -f "$W/crash" ]] && grep -q "rolled back" "$T/out"'
+check "start fails: previous version (v2) served again" '[[ "$(served)" == v2 ]]'
+check "deploy.log: ROLLBACK lines" '[[ $(grep -c ROLLBACK "$VV_LOG_DIR/deploy.log") == 2 ]]'
+
+push 'rm -f crash; echo v5 > version; echo pinned==2 > requirements.lock.txt' "v5 changes packages"
+head_before="$(git -C "$W" rev-parse HEAD)"
+D; rc=$?
+check "package change: exit 3, not deployed, maintenance steps shown" \
+  '[[ $rc == 3 ]] && [[ "$(git -C "$W" rev-parse HEAD)" == "$head_before" ]] && grep -q "Maintenance update" "$T/out"'
+
+echo "local edit" >> "$W/version"
+D; rc=$?
+check "local changes: refused" '[[ $rc == 1 ]] && grep -q "local changes" "$T/out"'
+git -C "$W" checkout -q -- version
+
+echo; echo "passed $pass, failed $fail"
+(( fail == 0 ))

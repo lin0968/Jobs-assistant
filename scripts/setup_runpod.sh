@@ -39,7 +39,11 @@ if (( CUDA_MAJOR >= 13 )); then VARIANT="cu130"
 elif (( CUDA_MAJOR == 12 && CUDA_MINOR >= 9 )); then VARIANT="cu129-fallback"
 else die "driver CUDA $CUDA_VER is too old (need >= 12.9, best >= 13.0); deploy the pod with a newer CUDA version"
 fi
-(( MEM_MIB >= 18000 )) || echo "warning: less than 18 GB GPU memory; the app needs about 12 GB"
+if [[ "${VV_PROFILE:-default}" == small ]]; then
+  (( MEM_MIB >= 15000 )) || echo "warning: less than 16 GB GPU memory; the small profile needs about 10 GB plus headroom"
+else
+  (( MEM_MIB >= 18000 )) || echo "warning: less than 18 GB GPU memory; the app needs about 12 GB (16 GB card: VV_PROFILE=small)"
+fi
 echo "package variant: $VARIANT"
 
 # ---------------------------------------------------------------- 2. uv (pinned release, sha256-checked)

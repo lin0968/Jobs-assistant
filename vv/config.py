@@ -1,6 +1,7 @@
 """Configuration. Non-secret values only; every value can be overridden by an environment variable.
 
-This app needs no secrets: the login is done by Caddy (basic_auth) in front of 127.0.0.1.
+This app needs no secrets in its configuration: the login users live in data/users.json (not in git).
+VV_PROFILE selects a memory profile (see PROFILES below).
 """
 from __future__ import annotations
 
@@ -11,8 +12,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# Memory profiles: defaults per card size. An explicitly set VV_* variable always wins over the profile.
+#   default  L4 / RTX A4500 / RTX 4090 (20-24 GB): the settings used so far.
+#   small    16 GB cards (RTX 2000 Ada serving pod, 6 vCPU): smaller fixed KV cache, shorter context, smaller
+#            prefill steps, 2 parallel sequences, 4 TTS threads. Whisper and Breeze stay fp16; if memory gets
+#            tight, VV_TAIGI_COMPUTE=int8_float16 saves ~1.7 GB. See docs/SERVING_POD.md.
+PROFILES: dict[str, dict[str, str]] = {
+    "default": {},
+    "small": {
+        "VV_LLM_GPU_MEM": "0.40",
+        "VV_LLM_MAX_LEN": "4096",
+        "VV_LLM_KV_CACHE_BYTES": str(512 * 1024 * 1024),
+        "VV_LLM_MAX_BATCH_TOKENS": "2048",
+        "VV_LLM_MAX_SEQS": "2",
+        "VV_TTS_THREADS": "4",
+    },
+}
+PROFILE = os.environ.get("VV_PROFILE", "default") or "default"
+if PROFILE not in PROFILES:
+    raise ValueError(f"unknown VV_PROFILE {PROFILE!r}; choose one of {sorted(PROFILES)}")
+
+
 def _env(name: str, default: str) -> str:
-    return os.environ.get(name, default)
+    """Explicit environment value, else the profile's default, else the built-in default."""
+    return os.environ.get(name, PROFILES[PROFILE].get(name, default))
 
 
 @dataclass(frozen=True)
@@ -31,6 +54,8 @@ class Config:
     llm_kv_cache_bytes: int = int(_env("VV_LLM_KV_CACHE_BYTES", "0"))
     # Tokens per prefill step (0 = vLLM default). Lower values shrink peak activation memory.
     llm_max_batch_tokens: int = int(_env("VV_LLM_MAX_BATCH_TOKENS", "0"))
+    # Parallel sequences in the vLLM engine (concurrent turns).
+    llm_max_num_seqs: int = int(_env("VV_LLM_MAX_SEQS", "4"))
     llm_max_new_tokens: int = int(_env("VV_LLM_MAX_NEW_TOKENS", "384"))
     llm_temperature: float = float(_env("VV_LLM_TEMPERATURE", "0.7"))
     llm_enable_thinking: bool = _env("VV_LLM_THINKING", "0") == "1"

@@ -1,5 +1,8 @@
 # vision-voice on RunPod
 
+This page covers the development pod (network volume). The always-on serving pod (RTX 2000 Ada 16 GB, local
+volume disk, autostart, updates from GitHub) is described in [SERVING_POD.md](SERVING_POD.md).
+
 Target: a RunPod pod in **EU-RO-1** with an **RTX A4500 (20 GB, Ampere)**; if none is free, an **L4** or
 **RTX 4090** (24 GB). Network volume mounted at `/workspace`; the app is reached through RunPod's HTTPS proxy
 on port 7870. Template: **Runpod PyTorch 2.8.0** (the app brings its own Python 3.12 and packages; the

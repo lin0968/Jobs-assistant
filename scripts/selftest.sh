@@ -49,9 +49,10 @@ if not (CONFIG.taigi_path / 'model.bin').is_file(): missing.append('breeze-asr-2
 assert not missing, f'missing: {missing}'"
 
 echo "== fast tests"
-run_check "pytest (auth, proxy, server smoke)" "$PY" -m pytest -q tests/
+run_check "pytest (auth, proxy, profiles, server smoke)" "$PY" -m pytest -q tests/
 run_check "users file / migration / Caddy scripts" bash tests/test_add_web_user.sh
 run_check "supervisor (start_runpod.sh)" bash tests/test_start_runpod.sh
+run_check "deploy_update.sh / pod_autostart.sh" bash tests/test_deploy_update.sh
 run_check "Caddy retirement script (skipped without caddy)" bash tests/test_gcloud_remove_vision_block.sh
 
 if (( ! QUICK )); then

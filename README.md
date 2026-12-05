@@ -21,6 +21,7 @@ https://vision.104-155-230-247.sslip.io with an in-app login.
 | In-app login with 登出 | done and live: service restarted 04:10 UTC, Caddy basic_auth removed from the vision site |
 | 5 README | **open** |
 | V2 RunPod move (EU-RO-1, RTX A4500 20 GB / L4 / 4090) | scripts and docs done and tested on the VM (setup, supervisor, selftest, proxy support); **pod not created yet** |
+| V3 Serving pod (RTX 2000 Ada 16 GB, always on) | scripts and docs done; `VV_PROFILE=small` measured on a simulated 16 GB card: 10.9 GB at rest, 11.4 GB peak, first audio 1.3–2.3 s; **pod not created yet** |
 
 Live state: GPU ~11.7 GB for this app (+1.8 GB grade9-chat); users `vision`, `Jobs` in `data/users.json`
 (0600, not in git; managed with `bash scripts/add_web_user.sh`, no sudo).
@@ -34,6 +35,10 @@ iPhone (Safari records mp4/aac).
 `scripts/setup_runpod.sh` (install everything under /workspace/vision-voice), `scripts/start_runpod.sh
 start|stop|status|restart|logs`, `scripts/selftest.sh [--quick]`. App memory on RunPod: ~11.5 GB (fixed 1 GiB KV
 cache, set in `scripts/runpod_env.sh`). Details: [docs/RUNPOD.md](docs/RUNPOD.md).
+
+**Serving pod** (always on, RTX 2000 Ada 16 GB, `VV_PROFILE=small`): `scripts/setup_serving_pod.sh` (one-command
+setup), `scripts/pod_autostart.sh` (start at pod start), `scripts/deploy_update.sh` (update from GitHub with
+rollback). Details: [docs/SERVING_POD.md](docs/SERVING_POD.md).
 
 ## Quick reference (Google Cloud VM)
 

@@ -74,7 +74,8 @@ supervise() {
   crashes=()
   while :; do
     note "starting app"
-    VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 &
+    # 9>&-: children must not inherit the lock, or a leftover would block the next supervisor
+    VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 9>&- &
     app_pid=$!
     echo "$app_pid" > "$RUN/app.pid"
     while :; do
@@ -102,7 +103,7 @@ supervise() {
     fi
     pause=$(( BASE * (1 << (${#crashes[@]} - 1)) )); (( pause > 300 )) && pause=300
     note "app exited unexpectedly (code $rc); restarting in ${pause}s"
-    sleep "$pause" & wait $!
+    sleep "$pause" 9>&- & wait $!
     if (( stopping )); then note "stopped during the restart pause"; break; fi
   done
   rm -f "$RUN/supervisor.pid"

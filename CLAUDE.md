@@ -10,7 +10,8 @@ Voice + vision assistant on a web page (Qwen3.5-2B, speech in, speech out, camer
 - Never read `~/.secrets` (or any file inside it).
 - No secrets in files or in git: passwords, hashes, tokens and keys live only in the environment or in
   files outside the repo that the user creates. Use placeholders in examples.
-- Local git repo only; never add a remote, never push.
+- Git remote: origin = private GitHub repo (set up by the user). Push to origin master only from the development
+  pod and only when the user asks; the serving pod has a read-only deploy key and never pushes.
 - All messages, code comments, commit messages and docs are in English.
 - Plan first and wait for the user's OK before implementing a phase.
 - Ask before any download over 1 GB and before long GPU runs (more than a few minutes).
@@ -34,3 +35,11 @@ never the live service; tests must point VV_USERS_FILE at a temp file.
 - Keep all caches under /workspace/vision-voice (scripts/runpod_env.sh); the container disk is reset on pod start.
 - GPU budget on the pod: the app ~11.5 GB of 20 GB; the scratch-instance testing rule still applies: stop the
   app (start_runpod.sh stop) before scripts/selftest.sh, or use --quick.
+
+## Serving pod (Task V3)
+- Always-on RunPod RTX 2000 Ada 16 GB, no network volume (local volume disk at /workspace), ports 7870 HTTP + 22
+  TCP only (no Jupyter). It only serves; development and training stay on the development pod. See docs/SERVING_POD.md.
+- VV_PROFILE=small (vv/config.py PROFILES) in its runpod.env; the default profile (L4 behaviour) must stay unchanged.
+- Setup: scripts/setup_serving_pod.sh; autostart: template start command -> scripts/pod_autostart.sh, then /start.sh;
+  updates: scripts/deploy_update.sh (fast-forward, fast tests, restart, rollback). Users are created on the pod with
+  add_web_user.sh; users.json is never copied or committed.

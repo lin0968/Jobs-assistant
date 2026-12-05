@@ -33,10 +33,21 @@ URL = os.environ.get("VV_TEST_URL", "http://127.0.0.1:7871").rstrip("/")
 USER, PASSWORD = os.environ.get("VV_TEST_USER", ""), os.environ.get("VV_TEST_PASSWORD", "")
 CLIPS = ROOT / "data" / "test_clips"
 
+
+def img_zh_or_shapes():
+    """The Chinese sign needs a CJK font (fonts-noto-cjk). RunPod's container disk, where system fonts live, is
+    reset at every pod start, so the font is usually missing there: then use the shapes image. The 國語 turn
+    still checks the 國語 transcript and a Chinese spoken reply."""
+    try:
+        return img_sign_zh()
+    except OSError:
+        print("\n  (no CJK font: 國語 turn uses the shapes image)")
+        return img_shapes()
+
 # (lang field or None, clip, image factory, expected transcript language, words the transcript must contain,
 #  reply must be Chinese?)
 CASES = [
-    ("zh", "q2_sign_zh", img_sign_zh, "zh", ["營業時間"], True),
+    ("zh", "q2_sign_zh", img_zh_or_shapes, "zh", ["營業時間"], True),
     ("en", "q3_platform_en", img_sign_en, "en", ["platform", "train"], False),
     # 台語 path: Breeze-ASR-26 writes Mandarin characters; a Mandarin clip stands in until real 台語 clips exist.
     ("nan", "q1_shapes_zh", img_shapes, "nan", ["形狀"], True),

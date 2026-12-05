@@ -12,9 +12,19 @@ export VLLM_CACHE_ROOT="$APP/.cache/vllm"
 export FLASHINFER_WORKSPACE_BASE="$APP/.cache"
 export VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 export PATH="$VV_TOOLS:$PATH"
-# GPU memory: a fixed 1 GiB KV cache instead of a fraction of the card, so the app needs about 12 GB on any
-# card (RTX A4500 20 GB, L4 / RTX 4090 24 GB): Qwen ~5.8 GB (weights, activations, KV) + Whisper and
-# Breeze fp16 ~5.7 GB. Override in runpod.env if needed.
-export VV_LLM_KV_CACHE_BYTES="${VV_LLM_KV_CACHE_BYTES:-1073741824}"
-# Optional non-secret overrides (e.g. VV_LLM_KV_CACHE_BYTES, VV_TAIGI_COMPUTE) in runpod.env.
-if [[ -f "$APP/runpod.env" ]]; then set -a; source "$APP/runpod.env"; set +a; fi
+# Optional non-secret overrides (e.g. VV_PROFILE, VV_LOCAL_VENV, VV_TAIGI_COMPUTE) in runpod.env, read first so
+# that VV_PROFILE there decides the defaults below. Variables already set in the environment win.
+if [[ -f "$APP/runpod.env" ]]; then
+  while IFS= read -r _line; do
+    [[ "$_line" =~ ^[[:space:]]*([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
+    _k="${BASH_REMATCH[1]}"; _v="${BASH_REMATCH[2]}"; _v="${_v%\"}"; _v="${_v#\"}"
+    [[ -n "${!_k+x}" ]] || export "$_k=$_v"
+  done < "$APP/runpod.env"
+  unset _line _k _v
+fi
+# GPU memory, default profile: a fixed 1 GiB KV cache instead of a fraction of the card, so the app needs about
+# 11.5 GB on any card (RTX A4500 20 GB, L4 / RTX 4090 24 GB): Qwen ~5.8 GB (weights, activations, KV) + Whisper
+# and Breeze fp16 ~5.7 GB. VV_PROFILE=small (16 GB cards) brings its own, smaller values (vv/config.py).
+if [[ "${VV_PROFILE:-default}" != "small" ]]; then
+  export VV_LLM_KV_CACHE_BYTES="${VV_LLM_KV_CACHE_BYTES:-1073741824}"
+fi
