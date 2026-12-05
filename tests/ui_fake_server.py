@@ -3,7 +3,7 @@ thinking / speaking states last long enough to see and screenshot. Never the liv
 
     .venv/bin/python -I tests/ui_fake_server.py <port> <users-file>     (VV_TEST_PASSWORD in the environment)
 
-Fake recognizer: lang "en" -> English, otherwise 國語 (auto). Fake reply: text after VV_FAKE_THINK_S (default
+Fake recognizer: lang "zh" -> 國語, "nan" -> 台語, otherwise English (auto). Fake reply: text after VV_FAKE_THINK_S (default
 1.5 s), then VV_FAKE_SPEAK_S (default 2.5 s) of quiet audio.
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ SPEAK = float(os.environ.get("VV_FAKE_SPEAK_S", "2.5"))
 
 class SlowFake(FakeAssistant):
     async def transcribe(self, pcm, language=None):
-        lang = language or "zh"
+        lang = language or "en"  # auto: English when unclear (vv/asr.py pick_language)
         text = {"zh": "這是什麼東西？", "en": "What is this?", "nan": "這是啥物？"}[lang]
         return Transcript(text, lang, len(pcm) / 16000, 0.01)
 

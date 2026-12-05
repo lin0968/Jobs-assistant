@@ -20,14 +20,14 @@ def test_all_branches(app_client):
     h = c.get("/api/health").json()
     assert h["ready"] and h["taigi"] and h["user"] == "alice", h
     assert "Content-Security-Policy" in c.get("/").headers
-    for lang, heard in (("zh", "你好"), ("en", "hello"), ("nan", "汝好"), ("", "你好")):
+    for lang, heard in (("zh", "你好"), ("en", "hello"), ("nan", "汝好"), ("", "hello")):
         ev = events(c.post("/api/turn", data={"lang": lang, "speak": "1"},
                            files={"audio": ("a.wav", wav_bytes(), "audio/wav"),
                                   "image": ("f.jpg", jpeg_bytes(), "image/jpeg")}))
         kinds = [e["type"] for e in ev]
-        assert ev[0] == {"type": "transcript", "text": heard, "language": lang or "zh"}, ev[0]
+        assert ev[0] == {"type": "transcript", "text": heard, "language": lang or "en"}, ev[0]
         assert "audio" in kinds and kinds[-1] == "done", kinds
-        assert fake.calls[-1]["language"] == (lang or "zh") and fake.calls[-1]["image"]
+        assert fake.calls[-1]["language"] == (lang or "en") and fake.calls[-1]["image"]
     ev = events(c.post("/api/turn", data={"text": "What is this?", "speak": "0"}))
     assert [e["type"] for e in ev] == ["delta", "done"] and fake.calls[-1]["language"] == "en"
     events(c.post("/api/turn", data={"text": "這是什麼？"}))

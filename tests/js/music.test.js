@@ -1,0 +1,208 @@
+"use strict";
+// Unit tests for the pure helpers in static/music.js. Run: $NODE --test tests/js/
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const M = require("../../static/music.js");
+
+const ID = "dQw4w9WgXcQ";
+
+test("isValidVideoId: exactly 11 of [A-Za-z0-9_-]", () => {
+  for (const ok of [ID, "abc_DEF-123", "___________", "-----------"]) assert.equal(M.isValidVideoId(ok), true, ok);
+  for (const bad of ["", "short", "dQw4w9WgXcQx", "dQw4w9WgXc!", "dQw4w9WgXc ", "dQw4w9WgXc\n", "../../etc/x",
+    "dQw4w9Wg%cQ", "<script>a</", null, undefined, 12345678901, {}, ["dQw4w9WgXcQ"]]) {
+    assert.equal(M.isValidVideoId(bad), false, String(bad));
+  }
+});
+
+test("formatDuration", () => {
+  assert.equal(M.formatDuration(269), "4:29");
+  assert.equal(M.formatDuration(62), "1:02");
+  assert.equal(M.formatDuration(5), "0:05");
+  assert.equal(M.formatDuration(0), "0:00");
+  assert.equal(M.formatDuration(3723), "1:02:03");
+  assert.equal(M.formatDuration(36000), "10:00:00");
+  assert.equal(M.formatDuration(59.6), "1:00");
+  assert.equal(M.formatDuration("269"), "4:29");
+  for (const bad of [null, undefined, "", "abc", NaN, Infinity, -1, true, {}]) assert.equal(M.formatDuration(bad), "", String(bad));
+});
+
+test("embedUrl: fixed host and parameters, origin encoded, invalid id -> null", () => {
+  assert.equal(M.embedUrl(ID, "https://abc-7870.proxy.runpod.net"),
+    `https://www.youtube-nocookie.com/embed/${ID}?enablejsapi=1&autoplay=1&playsinline=1&rel=0` +
+    "&origin=https%3A%2F%2Fabc-7870.proxy.runpod.net");
+  assert.equal(M.embedUrl(ID, "http://127.0.0.1:7871"), `https://www.youtube-nocookie.com/embed/${ID}?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=http%3A%2F%2F127.0.0.1%3A7871`);
+  // no usable origin (file://, "null", junk with a path or injection attempt) -> no origin parameter
+  for (const o of [undefined, "null", "", "file://", "https://x.example/path", "https://x.example&autoplay=0"]) {
+    assert.ok(!M.embedUrl(ID, o).includes("origin="), String(o));
+  }
+  assert.equal(M.embedUrl("bad", "https://x.example"), null);
+  assert.equal(M.embedUrl("dQw4w9WgXcQ?x=1", "https://x.example"), null);
+  const u = new URL(M.embedUrl(ID, "https://x.example"));
+  assert.equal(u.origin, M.EMBED_ORIGIN);
+  assert.equal(u.searchParams.get("origin"), "https://x.example");
+  assert.equal(u.searchParams.get("enablejsapi"), "1");
+});
+
+test("thumbUrl / watchUrl / searchUrl", () => {
+  assert.equal(M.thumbUrl(ID), `https://i.ytimg.com/vi/${ID}/mqdefault.jpg`);
+  assert.equal(M.watchUrl(ID), `https://www.youtube.com/watch?v=${ID}`);
+  assert.equal(M.thumbUrl("x"), null);
+  assert.equal(M.watchUrl("javascript:a"), null);
+  assert.equal(M.searchUrl("yellow coldplay"), "https://www.youtube.com/results?search_query=yellow+coldplay");
+  assert.equal(M.searchUrl(" 周杰倫 晴天 "), "https://www.youtube.com/results?search_query=" +
+    encodeURIComponent("周杰倫") + "+" + encodeURIComponent("晴天"));
+  assert.equal(M.searchUrl("a&b=c#d?e/f\"<x>"), "https://www.youtube.com/results?search_query=a%26b%3Dc%23d%3Fe%2Ff%22%3Cx%3E");
+  assert.equal(new URL(M.searchUrl("a&b c+d")).searchParams.get("search_query"), "a&b c+d");
+  assert.equal(M.searchUrl(null), "https://www.youtube.com/results?search_query=");
+});
+
+test("safeSearchUrl keeps a plain YouTube search link, else rebuilds from the query", () => {
+  const good = "https://www.youtube.com/results?search_query=yellow+coldplay";
+  assert.equal(M.safeSearchUrl({ search_url: good, query: "zzz" }), good);
+  for (const bad of ["javascript:alert(1)", "https://evil.example/results?search_query=x", "http://www.youtube.com/results?search_query=x",
+    "https://www.youtube.com.evil.example/results?search_query=x", "https://www.youtube.com/results?search_query=x\"onclick", undefined]) {
+    assert.equal(M.safeSearchUrl({ search_url: bad, query: "yellow coldplay" }), good, String(bad));
+  }
+});
+
+test("cleanResults drops invalid ids, keeps at most 3, normalises fields", () => {
+  const r = M.cleanResults({ results: [
+    { id: ID, title: " Yellow ", channel: "Coldplay", duration_s: 269 },
+    { id: "bad id", title: "x" },
+    null,
+    { id: "abc_DEF-123", title: "", channel: 5, duration_s: "12" },
+    { id: "abc_DEF-124" }, { id: "abc_DEF-125" },
+  ] });
+  assert.equal(r.length, 3);
+  assert.deepEqual(r[0], { id: ID, title: "Yellow", channel: "Coldplay", duration_s: 269 });
+  assert.deepEqual(r[1], { id: "abc_DEF-123", title: "YouTube", channel: "", duration_s: null });
+  assert.deepEqual(M.cleanResults({}), []);
+  assert.deepEqual(M.cleanResults(null), []);
+});
+
+test("cleanResults keeps up to 10 in list mode", () => {
+  const many = Array.from({ length: 14 }, (_, i) => ({ id: `abcdefghi${String(i).padStart(2, "0")}`, title: `S${i}` }));
+  assert.equal(M.cleanResults({ mode: "list", results: many }).length, 10);
+  assert.equal(M.cleanResults({ mode: "single", results: many }).length, 3);
+  assert.equal(M.cleanResults({ results: many }).length, 3);
+  assert.equal(M.isListMode({ mode: "list" }), true);
+  for (const ev of [{ mode: "single" }, {}, null, { mode: "LIST" }]) assert.equal(M.isListMode(ev), false);
+});
+
+test("queueNext / queuePrev: neighbours, -1 at the ends", () => {
+  assert.equal(M.queueNext(0, 3), 1);
+  assert.equal(M.queueNext(1, 3), 2);
+  assert.equal(M.queueNext(2, 3), -1);
+  assert.equal(M.queuePrev(2, 3), 1);
+  assert.equal(M.queuePrev(0, 3), -1);
+  assert.equal(M.queueNext(0, 1), -1);
+  assert.equal(M.queuePrev(0, 1), -1);
+  for (const [i, n] of [[-1, 3], [3, 3], [0, 0], [1.5, 3], [NaN, 3], [null, 3], ["1", 3], [0, "3"]]) {
+    assert.equal(M.queueNext(i, n), -1, `${i},${n}`);
+    assert.equal(M.queuePrev(i, n), -1, `${i},${n}`);
+  }
+});
+
+test("queueNext / queuePrev skip unavailable songs (Set or array)", () => {
+  assert.equal(M.queueNext(0, 5, new Set([1, 2])), 3);
+  assert.equal(M.queueNext(0, 5, [1, 2, 3, 4]), -1);
+  assert.equal(M.queuePrev(4, 5, new Set([3, 2])), 1);
+  assert.equal(M.queuePrev(2, 5, [0, 1]), -1);
+  assert.equal(M.queueNext(1, 5, new Set([1])), 2);   // the current one itself may be unavailable
+  assert.equal(M.queueNext(0, 3, null), 1);
+});
+
+test("queueVisible: folded after 5, the current song stays visible", () => {
+  assert.equal(M.queueVisible(3, 0, false), 3);
+  assert.equal(M.queueVisible(5, 4, false), 5);
+  assert.equal(M.queueVisible(10, 0, false), 5);
+  assert.equal(M.queueVisible(10, 4, false), 5);
+  assert.equal(M.queueVisible(10, 6, false), 7);
+  assert.equal(M.queueVisible(10, 9, false), 10);
+  assert.equal(M.queueVisible(10, 0, true), 10);
+  assert.equal(M.queueVisible(0, 0, false), 0);
+  assert.equal(M.queueVisible(10, -1, false), 5);
+});
+
+test("afterStop: the queue model when a song ends or fails", () => {
+  const base = { list: true, autoNext: true, n: 4 };
+  // ended: list + autoNext -> next; last song, autoNext off, single card -> ended
+  assert.deepEqual(M.afterStop({ ...base, kind: "ended", index: 0 }), { action: "next", index: 1 });
+  assert.deepEqual(M.afterStop({ ...base, kind: "ended", index: 3 }), { action: "end", reason: "ended" });
+  assert.deepEqual(M.afterStop({ ...base, kind: "ended", index: 0, autoNext: false }), { action: "end", reason: "ended" });
+  assert.deepEqual(M.afterStop({ kind: "ended", list: false, index: 0, n: 3 }), { action: "end", reason: "ended" });
+  // errors (refusals 101/150/153 and others) skip in list mode even with autoNext off, over unavailable songs
+  for (const code of [101, 150, 153, 2, 5, 100]) {
+    assert.deepEqual(M.afterStop({ ...base, kind: "error", code, index: 1, autoNext: false }), { action: "next", index: 2 });
+  }
+  assert.deepEqual(M.afterStop({ ...base, kind: "error", code: 150, index: 0, skip: new Set([0, 1, 2]) }), { action: "next", index: 3 });
+  assert.deepEqual(M.afterStop({ ...base, kind: "error", code: 150, index: 3 }), { action: "end", reason: "error", code: 150 });
+  assert.deepEqual(M.afterStop({ kind: "error", code: 101, list: false, index: 0, n: 3 }), { action: "end", reason: "error", code: 101 });
+  // a whole list of refused videos: walks to the end, then one error
+  let i = 0; const skip = new Set(); const seen = [];
+  for (;;) {
+    skip.add(i);
+    const d = M.afterStop({ ...base, kind: "error", code: 150, index: i, skip });
+    if (d.action === "end") { assert.equal(d.reason, "error"); break; }
+    seen.push(d.index); i = d.index;
+  }
+  assert.deepEqual(seen, [1, 2, 3]);
+});
+
+test("strings: playlist keys", () => {
+  for (const k of ["music.next", "music.previous", "music.showAll", "music.showLess", "music.queue", "music.unavailable"]) {
+    assert.ok(M.STRINGS[k], k);
+  }
+  assert.ok(M.STRINGS["music.showAll"].en.includes("{n}") && M.STRINGS["music.showAll"].zh.includes("{n}"));
+  assert.equal(M.STRINGS["music.next"].zh, "下一首");
+  assert.equal(M.STRINGS["music.previous"].zh, "上一首");
+});
+
+test("parsePlayerMessage: YouTube's JSON strings", () => {
+  assert.deepEqual(M.parsePlayerMessage('{"event":"onReady","id":1,"channel":"widget"}'), { kind: "ready" });
+  assert.deepEqual(M.parsePlayerMessage('{"event":"onStateChange","info":1,"id":1}'), { kind: "state", state: 1 });
+  for (const s of [-1, 0, 1, 2, 3, 5]) {
+    assert.deepEqual(M.parsePlayerMessage(JSON.stringify({ event: "onStateChange", info: s })), { kind: "state", state: s });
+  }
+  assert.deepEqual(M.parsePlayerMessage('{"event":"infoDelivery","info":{"playerState":2,"currentTime":12.5},"id":1}'),
+    { kind: "state", state: 2 });
+  assert.equal(M.parsePlayerMessage('{"event":"infoDelivery","info":{"currentTime":12.5}}'), null);
+  assert.deepEqual(M.parsePlayerMessage('{"event":"initialDelivery","info":{"playerState":-1,"videoData":{}}}'),
+    { kind: "state", state: -1 });
+  assert.deepEqual(M.parsePlayerMessage('{"event":"initialDelivery","info":{}}'), { kind: "ready" });
+  assert.deepEqual(M.parsePlayerMessage('{"event":"onError","info":150}'), { kind: "error", code: 150 });
+  assert.deepEqual(M.parsePlayerMessage('{"event":"onError"}'), { kind: "error", code: null });
+});
+
+test("parsePlayerMessage: objects, junk and unknown events", () => {
+  assert.deepEqual(M.parsePlayerMessage({ event: "onStateChange", info: 0 }), { kind: "state", state: 0 });
+  assert.deepEqual(M.parsePlayerMessage({ event: "infoDelivery", info: { playerState: 1 } }), { kind: "state", state: 1 });
+  for (const junk of [null, undefined, "", "hello", "{", "[1,2]", "null", "42", '"onReady"', 42, true, [], ["onReady"],
+    {}, { event: 5 }, { type: "onReady" }, '{"event":"onStateChange","info":4}', '{"event":"onStateChange","info":"1"}',
+    '{"event":"onStateChange"}', '{"event":"infoDelivery","info":5}', '{"event":"infoDelivery","info":{"playerState":9}}',
+    '{"event":"onPlaybackQualityChange","info":"hd720"}', '{"event":"apiInfoDelivery","info":{}}', "x".repeat(300000)]) {
+    assert.equal(M.parsePlayerMessage(junk), null, typeof junk === "string" ? junk.slice(0, 40) : JSON.stringify(junk));
+  }
+});
+
+test("commandMessage / listeningMessage: the IFrame API's wire format", () => {
+  assert.deepEqual(JSON.parse(M.commandMessage("pauseVideo")), { event: "command", func: "pauseVideo", args: [], id: 1, channel: "widget" });
+  assert.deepEqual(JSON.parse(M.commandMessage("addEventListener", ["onStateChange"], "vv-yt-2")),
+    { event: "command", func: "addEventListener", args: ["onStateChange"], id: "vv-yt-2", channel: "widget" });
+  assert.deepEqual(JSON.parse(M.commandMessage("playVideo", "nope")).args, []);
+  assert.equal(typeof M.commandMessage("playVideo"), "string");
+  assert.deepEqual(JSON.parse(M.listeningMessage("vv-yt-1")), { event: "listening", id: "vv-yt-1", channel: "widget" });
+  assert.deepEqual(JSON.parse(M.listeningMessage()), { event: "listening", id: 1, channel: "widget" });
+});
+
+test("strings: every key has en and zh; fallback statuses covered", () => {
+  for (const [k, v] of Object.entries(M.STRINGS)) {
+    assert.match(k, /^music\./);
+    assert.ok(v.en && v.zh, k);
+  }
+  assert.ok(M.STRINGS["music.empty"].en.includes("{q}") && M.STRINGS["music.empty"].zh.includes("{q}"));
+});
+
+test("create() needs a document (Node has none)", () => {
+  assert.throws(() => M.create({}), /document/);
+});

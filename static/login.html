@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="zh-Hant-TW">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>登入 · Vision Voice</title>
+  <title>Log in · Vision Voice</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/i18n.js" defer></script>
   <script src="/static/login.js" defer></script>
 </head>
 <body class="login-body">
@@ -14,12 +15,12 @@
     <h1>Vision Voice</h1>
     <p id="notice" class="login-notice" hidden></p>
     <form id="loginForm" autocomplete="on">
-      <label for="username">帳號 <span lang="en">Username</span></label>
+      <label for="username" data-i18n="login.username">Username 帳號</label>
       <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none"
              spellcheck="false" maxlength="32" required autofocus>
-      <label for="password">密碼 <span lang="en">Password</span></label>
+      <label for="password" data-i18n="login.password">Password 密碼</label>
       <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
-      <button id="loginBtn" type="submit" class="primary">登入 <span lang="en">Log in</span></button>
+      <button id="loginBtn" type="submit" class="primary" data-i18n="login.submit">Log in 登入</button>
       <p id="error" class="login-error" role="alert" hidden></p>
     </form>
   </main>

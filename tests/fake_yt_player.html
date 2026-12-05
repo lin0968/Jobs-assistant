@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- FAKE YouTube embedded player for browser tests (served with Playwright's page.route in place of
+     https://www.youtube-nocookie.com/embed/<id>; never on the network). It speaks the IFrame API's postMessage
+     protocol like the real player: answers "listening" with initialDelivery + onReady, then reports playing
+     (autoplay); "command" pauseVideo / playVideo / stopVideo change the state. Tests can call
+     window.fakeEnd() (state 0 = ended) or window.fakeError(code) inside the frame. window.fakeLog lists the
+     messages received. Query ?noreply=1 simulates a player that never answers.
+     Per-request behaviour (the embed URL is built by music.js, so tests cannot add query params): the route
+     handler that serves this file may replace the placeholder object after FAKE_CONFIG below with JSON, e.g.
+     {"endAfterMs": 1500} (report "ended" after 1.5 s of playing) or {"errorCode": 150} (after onReady report
+     onError 150 instead of playing, like a video whose owner refused embedding). Served unchanged = default
+     behaviour (autoplay, play until told otherwise). -->
+<html><head><meta charset="utf-8"><title>Fake YouTube player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 14px system-ui, sans-serif; }
+  body { display: grid; place-items: center; text-align: center; }
+  #state { font-size: 22px; font-weight: 700; margin-top: 6px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; height: 4px; background: #f33; transform-origin: left;
+         animation: prog 30s linear forwards; }
+  body.paused .bar { animation-play-state: paused; }
+  @keyframes prog { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+</style></head>
+<body>
+  <div><div>FAKE PLAYER <span id="vid"></span></div><div id="state">unstarted</div></div>
+  <div class="bar"></div>
+<script>
+  "use strict";
+  const CONFIG = Object.assign({}, /*FAKE_CONFIG*/ {});
+  const params = new URLSearchParams(location.search);
+  const target = params.get("origin") || "*";
+  const vid = location.pathname.split("/").pop();
+  document.getElementById("vid").textContent = vid;
+  const NAMES = { "-1": "unstarted", 0: "ended", 1: "playing", 2: "paused", 3: "buffering", 5: "cued" };
+  let id = null, state = -1, time = 0;
+  window.fakeLog = [];
+  function send(obj) { if (!params.get("noreply")) parent.postMessage(JSON.stringify(Object.assign({ id, channel: "widget" }, obj)), target); }
+  function setState(s) {
+    state = s;
+    document.getElementById("state").textContent = NAMES[s];
+    document.body.classList.toggle("paused", s !== 1);
+    send({ event: "onStateChange", info: s });
+    send({ event: "infoDelivery", info: { playerState: s, currentTime: time } });
+  }
+  window.fakeEnd = () => setState(0);
+  window.fakeError = (code) => send({ event: "onError", info: code });
+  window.addEventListener("message", (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    window.fakeLog.push(m);
+    if (m.event === "listening") {
+      if (id !== null) return;
+      id = m.id;
+      send({ event: "initialDelivery", info: { playerState: -1, videoData: { video_id: vid } } });
+      send({ event: "onReady" });
+      if (CONFIG.errorCode) { setTimeout(() => window.fakeError(CONFIG.errorCode), 150); return; }
+      setTimeout(() => setState(1), 150); // autoplay
+      if (CONFIG.endAfterMs > 0) {
+        // counts playing time only (pausing holds the countdown)
+        let left = CONFIG.endAfterMs;
+        const tick = setInterval(() => {
+          if (state === 1) left -= 100;
+          if (left <= 0) { clearInterval(tick); setState(0); }
+        }, 100);
+      }
+    } else if (m.event === "command") {
+      if (m.func === "pauseVideo") setState(2);
+      else if (m.func === "playVideo") setState(1);
+      else if (m.func === "stopVideo") setState(5);
+    }
+  });
+  setInterval(() => { if (state === 1) { time += 0.5; send({ event: "infoDelivery", info: { currentTime: time } }); } }, 500);
+</script>
+</body></html>

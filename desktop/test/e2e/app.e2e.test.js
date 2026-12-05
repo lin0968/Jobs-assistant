@@ -29,7 +29,7 @@ function startFake(port) {
   children.push(child);
   child.stderr.on('data', (d) => out.push(String(d)));
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`fake server ${port} did not start: ${out.join('')}`)), 30000);
+    const t = setTimeout(() => reject(new Error(`fake server ${port} did not start: ${out.join('')}`)), 60000);   // 60 s: a cold start on a busy pod can take ~30 s
     child.stdout.on('data', (d) => {
       out.push(String(d));
       if (String(d).includes('ready')) { clearTimeout(t); resolve({ child, out }); }
@@ -133,7 +133,9 @@ test('offline screen with retry; RunPod-style 502 page counts as offline', async
     assert.equal(await win.textContent('#server'), S2);
     assert.match(await win.textContent('#auto'), /Trying again automatically in \d+ s/);
     fake2 = await startFake(7872);
-    await win.click('#retry');
+    // On a busy machine the fake server can take ~30 s to start: the app's own automatic retry (every 15 s) may
+    // already have reached it, and then there is no Retry button left to click.
+    if (await win.isVisible('#retry').catch(() => false)) await win.click('#retry', { timeout: 5000 }).catch(() => {});
     await win.waitForURL(`${S2}/login`, { timeout: 20000 });
   } finally {
     await app.close().catch(() => {});

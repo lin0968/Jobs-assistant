@@ -45,6 +45,14 @@ def preload_cuda12_libs() -> str | None:
     return str(lib)
 
 
+def pick_language(probs: dict[str, float], zh_min: float) -> str:
+    """Auto mode: Mandarin or English from Whisper's language probabilities, English when unclear.
+    The Chinese score is zh + yue (Whisper often labels Taiwan Mandarin as Cantonese); "zh" only if that score
+    reaches zh_min and is higher than English, otherwise "en"."""
+    chinese = probs.get("zh", 0.0) + probs.get("yue", 0.0)
+    return "zh" if chinese >= zh_min and chinese > probs.get("en", 0.0) else "en"
+
+
 @dataclass
 class Transcript:
     text: str
@@ -94,17 +102,16 @@ class SpeechRecognizer:
         return np.concatenate(chunks).astype(np.float32) / 32768.0
 
     def transcribe(self, audio: np.ndarray, language: str | None = None) -> Transcript:
-        """language: "zh" (國語), "en", "nan" (台語) or None (auto: Mandarin or English)."""
+        """language: "zh" (國語), "en", "nan" (台語) or None (auto: Mandarin or English, English when unclear)."""
         assert self._model is not None, "call start() first"
         t0 = time.perf_counter()
         if language == "nan":
             return self._transcribe_taigi(audio, t0)
         if language in ("zh", "en"):
             lang = language
-        else:  # auto: restrict to Mandarin or English, whichever of the two is more likely
+        else:  # auto: Mandarin or English; English unless Chinese is clearly more likely (pick_language)
             _, _, probs = self._model.detect_language(audio)
-            p = dict(probs)
-            lang = "zh" if p.get("zh", 0.0) >= p.get("en", 0.0) else "en"
+            lang = pick_language(dict(probs), self.cfg.lang_zh_min)
         segments, _ = self._model.transcribe(
             audio, language=lang, beam_size=5, vad_filter=True,
             initial_prompt=ZH_PROMPT if lang == "zh" else None,
