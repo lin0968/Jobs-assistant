@@ -95,6 +95,8 @@ function warnIfWindowsBlocks(mediaTypes) {
   });
 }
 
+// The embedded YouTube player (origin www.youtube-nocookie.com) gets no camera/microphone or anything else: its
+// requests carry its own requestingUrl, which is not the server origin.
 function setupSession() {
   ses = session.fromPartition(PARTITION);
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -113,16 +115,22 @@ function setupSession() {
 
 app.on('web-contents-created', (_e, wc) => {
   wc.on('will-attach-webview', (e) => e.preventDefault());
+  // New windows (window.open, target="_blank") from any frame of this webContents land here: the page's own
+  // links ("Open on YouTube", "Search on YouTube") and links inside the embedded YouTube player (logo,
+  // "Watch on YouTube") alike. Nothing opens inside the app; other http(s) sites go to the normal browser.
   wc.setWindowOpenHandler(({ url }) => {
     const a = policy.navigationAction(url, serverOrigin, LOCAL_PREFIX);
     if (a === 'external') openExternal(url);
     else if (a === 'allow' && win && !win.isDestroyed()) win.loadURL(url);
     return { action: 'deny' };
   });
-  const guard = (e, url) => {
-    const a = policy.navigationAction(url, serverOrigin, LOCAL_PREFIX);
-    if (a === 'allow') return;
-    if (a === 'local' && wc.getURL().startsWith(LOCAL_PREFIX)) return; // local pages only from local pages
+  // Main-frame navigations only. 'will-redirect' (and 'will-navigate' in newer Electron) also fire for
+  // sub-frames: without this check a redirect inside the embedded YouTube player would be cancelled and opened
+  // in the browser. Sub-frames are limited by the server page's CSP (frame-src: only the YouTube player).
+  // A sub-frame trying to navigate the whole window is a main-frame navigation and is still guarded.
+  const guard = (e, url, _isInPlace, legacyIsMainFrame) => {
+    const a = policy.guardAction(url, serverOrigin, LOCAL_PREFIX, policy.isMainFrameEvent(e, legacyIsMainFrame), wc.getURL());
+    if (a === 'ignore' || a === 'allow') return;
     e.preventDefault();
     if (a === 'external') openExternal(url);
   };
@@ -151,6 +159,8 @@ function createWindow() {
       webviewTag: false,
       spellcheck: false,
       devTools: DEVTOOLS,
+      // autoplayPolicy is left at Electron's default, 'no-user-gesture-required': the spoken replies and the
+      // embedded YouTube player (allow="autoplay") may start sound without a click in the page.
     },
   });
   win.on('page-title-updated', (e) => e.preventDefault());

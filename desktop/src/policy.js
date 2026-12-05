@@ -62,6 +62,35 @@ function navigationAction(url, serverOrigin, localPrefix) {
 }
 
 /**
+ * Did a 'will-navigate' / 'will-redirect' event come from the main frame? Electron 45 passes an event object
+ * with `isMainFrame` (and still the deprecated positional arguments (event, url, isInPlace, isMainFrame, ...)).
+ * Defensive: when neither is a boolean, treat it as the main frame (the guard then applies, as before).
+ */
+function isMainFrameEvent(event, legacyIsMainFrame) {
+  if (event && typeof event.isMainFrame === 'boolean') return event.isMainFrame;
+  if (typeof legacyIsMainFrame === 'boolean') return legacyIsMainFrame;
+  return true;
+}
+
+/**
+ * Navigation guard decision for one 'will-navigate' / 'will-redirect' event:
+ *  'ignore'   : a sub-frame (e.g. the embedded YouTube player and its own redirects); not the app's business:
+ *               the page's CSP frame-src limits which sites may load in frames at all
+ *  'allow'    : the configured server, or one of the app's local pages navigated from a local page
+ *  'external' : cancel and open in the normal browser (another http(s) site)
+ *  'block'    : cancel (other schemes, local pages requested by a non-local page)
+ * `currentUrl` is the URL of the window's page now (the local-page rule needs it).
+ */
+function guardAction(url, serverOrigin, localPrefix, isMainFrame, currentUrl) {
+  if (isMainFrame === false) return 'ignore';
+  const a = navigationAction(url, serverOrigin, localPrefix);
+  if (a === 'local') {
+    return localPrefix && typeof currentUrl === 'string' && currentUrl.startsWith(localPrefix) ? 'allow' : 'block';
+  }
+  return a;
+}
+
+/**
  * Permission decision: only camera/microphone ("media"), only for the configured server, nothing else
  * (no notifications, geolocation, clipboard, fullscreen, screen capture, MIDI, HID/USB/serial ...).
  */
@@ -92,4 +121,7 @@ function isOfflineStatus(code) {
     code === 522 || code === 523 || code === 524;
 }
 
-module.exports = { normalizeServer, originOf, isServerUrl, navigationAction, allowPermission, classifyProbe, isOfflineStatus };
+module.exports = {
+  normalizeServer, originOf, isServerUrl, navigationAction, isMainFrameEvent, guardAction, allowPermission, classifyProbe,
+  isOfflineStatus,
+};

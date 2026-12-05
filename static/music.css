@@ -1,0 +1,105 @@
+/* Vision Voice music (UI v3): chat card, embedded player, fallback card, header now-playing pill.
+   Uses the app's variables from style.css (--panel, --line, --accent, --radius, ...), so dark mode follows. */
+
+/* ---------- card ---------- */
+/* A bot bubble holding a card gets a fixed comfortable width (the chat column is narrow anyway). */
+.msg:has(> .music-card) { width: min(100%, 384px); max-width: 100%; }
+.music-card { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: .55rem;
+  white-space: normal; line-height: 1.35; color: var(--text); }
+.msg .music-card { margin-top: .35rem; }
+.music-card .mi { width: 1.1em; height: 1.1em; fill: currentColor; flex: none; }
+
+.mc-media { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: 0 4px 14px #0002; }
+.mc-thumb { all: unset; position: absolute; inset: 0; cursor: pointer; display: block; }
+.mc-thumb:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; border-radius: 12px; }
+.mc-img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s ease, filter .35s; }
+.mc-thumb:hover .mc-img { transform: scale(1.03); filter: brightness(.9); }
+.mc-overlay { position: absolute; left: 50%; top: 50%; width: 3.6rem; height: 3.6rem; margin: -1.8rem 0 0 -1.8rem;
+  border-radius: 50%; display: grid; place-items: center; color: #fff; background: #000a;
+  box-shadow: 0 4px 18px #0006; backdrop-filter: blur(4px); transition: transform .2s, background .2s; }
+.mc-overlay .mi { width: 1.7rem; height: 1.7rem; margin-left: .2rem; }
+.mc-thumb:hover .mc-overlay { transform: scale(1.08); background: var(--accent); color: var(--accent-text); }
+.mc-dur { position: absolute; right: .4rem; bottom: .4rem; font-size: .72rem; font-weight: 600; color: #fff;
+  background: #000c; border-radius: 6px; padding: .05rem .35rem; font-variant-numeric: tabular-nums; }
+.mc-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }
+
+.mc-info { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.mc-title { font-weight: 650; font-size: .98rem; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.mc-sub { contain: inline-size; font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-msg { margin: 0; font-size: .85rem; color: var(--rec); }
+
+/* buttons (also the links styled as buttons) */
+.mc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.mc-btn { font: inherit; font-size: .88rem; display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .8rem;
+  border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer;
+  text-decoration: none; line-height: 1.2; text-align: left; }
+.mc-btn:hover { border-color: var(--accent); }
+.mc-btn:disabled { opacity: .5; cursor: not-allowed; }
+.mc-primary, .mc-play { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 650; }
+.mc-play { padding: .3rem 1rem .3rem .3rem; font-size: .95rem; }
+.mc-play .mi { width: 2.1rem; height: 2.1rem; padding: .5rem .45rem .5rem .55rem; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-text) 22%, transparent); }
+.mc-play:hover, .mc-primary:hover { filter: brightness(1.08); }
+.mc-open { background: transparent; color: var(--muted); }
+.mc-open:hover { color: var(--text); }
+.mc-toggle, .mc-stop { display: none; }
+.music-card.is-playing .mc-play { display: none; }
+.music-card.is-playing .mc-toggle, .music-card.is-playing .mc-stop { display: inline-flex; }
+.music-card.is-playing .mc-toggle { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+/* other results */
+.mc-others { border-top: 1px solid var(--line); padding-top: .45rem; }
+.mc-others-h { font-size: .74rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em;
+  margin-bottom: .3rem; }
+.mc-olist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
+.mc-other { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: .55rem; padding: .25rem;
+  border-radius: 10px; cursor: pointer; }
+.mc-other:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.mc-other:focus-visible { outline: 3px solid var(--accent); outline-offset: 0; }
+.mc-othumb { width: 4.4rem; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; flex: none;
+  background: color-mix(in srgb, var(--text) 10%, var(--panel)); }
+.mc-otext { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: .05rem; contain: inline-size; }
+.mc-otitle { font-size: .85rem; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-osub { font-size: .74rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* fallback card (no key, error, quota, rate limit, no results) */
+.mc-fallback { display: flex; align-items: flex-start; gap: .55rem; }
+.mc-ficon { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 50%; display: grid; place-items: center;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.mc-ficon .mi { width: 1.2rem; height: 1.2rem; }
+.mc-ftext { margin: .35rem 0 0; font-size: .92rem; overflow-wrap: anywhere; }
+
+/* ---------- header: now-playing pill ---------- */
+.now-playing { display: inline-flex; align-items: center; gap: .15rem; min-width: 0; max-width: min(17rem, 40vw);
+  padding: .1rem .15rem .1rem .2rem; border-radius: 99px; border: 1px solid var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-size: .8rem; }
+.now-playing .mi { width: 1.05rem; height: 1.05rem; fill: currentColor; flex: none; }
+.now-playing button { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center;
+  border-radius: 99px; }
+.now-playing button:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.np-title { gap: .35rem; padding: .2rem .4rem; min-width: 0; color: var(--text); font-weight: 600; }
+.np-title .mi { color: var(--accent); animation: np-bob 1.6s ease-in-out infinite; }
+.now-playing.is-paused .np-title .mi { animation: none; opacity: .6; }
+.np-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 11rem; }
+.np-btn { width: 1.75rem; height: 1.75rem; justify-content: center; flex: none; }
+.np-btn:hover, .np-title:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+@keyframes np-bob { 50% { transform: translateY(-2px) rotate(-6deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .np-title .mi { animation: none; }
+  .mc-img, .mc-overlay { transition: none; }
+}
+
+/* ---------- phone ---------- */
+@media (max-width: 760px) {
+  .now-playing { max-width: 42vw; }
+  .np-text { max-width: 7rem; }
+}
+@media (max-width: 480px) {
+  .np-text { display: none; }             /* icon + buttons only */
+  .np-title { padding: .2rem .3rem; }
+  .music-card { width: 100%; }
+  .mc-btn { font-size: .84rem; padding: .4rem .7rem; }
+  .mc-play { padding: .25rem .9rem .25rem .25rem; }
+}

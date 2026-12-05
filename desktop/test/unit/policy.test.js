@@ -50,6 +50,43 @@ test('navigationAction: server in app, other sites in the browser, the rest bloc
   assert.equal(p.navigationAction('garbage', S, LOCAL), 'block');
 });
 
+test('isMainFrameEvent: event.isMainFrame, else the legacy argument, else main frame', () => {
+  assert.equal(p.isMainFrameEvent({ isMainFrame: true }, false), true);
+  assert.equal(p.isMainFrameEvent({ isMainFrame: false }, true), false);
+  assert.equal(p.isMainFrameEvent({}, false), false);
+  assert.equal(p.isMainFrameEvent({}, true), true);
+  assert.equal(p.isMainFrameEvent({}, undefined), true);
+  assert.equal(p.isMainFrameEvent(undefined, undefined), true);
+  assert.equal(p.isMainFrameEvent({ isMainFrame: 'no' }, 0), true); // not booleans -> main frame (guarded)
+});
+
+test('guardAction: sub-frames (the embedded YouTube player) are ignored, the main frame is guarded', () => {
+  const YT = 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?enablejsapi=1';
+  // sub-frame navigations and redirects: not cancelled, not opened externally (CSP frame-src limits them)
+  assert.equal(p.guardAction(YT, S, LOCAL, false, `${S}/`), 'ignore');
+  assert.equal(p.guardAction('https://www.youtube.com/embed/x', S, LOCAL, false, `${S}/`), 'ignore');
+  assert.equal(p.guardAction('https://accounts.google.com/x', S, LOCAL, false, `${S}/`), 'ignore');
+  // main frame: as before
+  assert.equal(p.guardAction(`${S}/`, S, LOCAL, true, `${LOCAL}offline.html`), 'allow');
+  assert.equal(p.guardAction(YT, S, LOCAL, true, `${S}/`), 'external');
+  assert.equal(p.guardAction('https://www.youtube.com/watch?v=dQw4w9WgXcQ', S, LOCAL, true, `${S}/`), 'external');
+  assert.equal(p.guardAction('javascript:alert(1)', S, LOCAL, true, `${S}/`), 'block');
+  assert.equal(p.guardAction('file:///C:/Windows/', S, LOCAL, true, `${S}/`), 'block');
+  // local pages only from local pages
+  assert.equal(p.guardAction(`${LOCAL}settings.html`, S, LOCAL, true, `${LOCAL}offline.html`), 'allow');
+  assert.equal(p.guardAction(`${LOCAL}settings.html`, S, LOCAL, true, `${S}/`), 'block');
+  assert.equal(p.guardAction(`${LOCAL}settings.html`, S, LOCAL, true, undefined), 'block');
+  // unknown frame (undefined) counts as the main frame
+  assert.equal(p.guardAction(YT, S, LOCAL, undefined, `${S}/`), 'external');
+  assert.equal(p.guardAction(YT, S, LOCAL, p.isMainFrameEvent({}, undefined), `${S}/`), 'external');
+});
+
+test('allowPermission: the embedded YouTube player gets nothing', () => {
+  for (const perm of ['media', 'fullscreen', 'notifications', 'clipboard-read', 'geolocation']) {
+    assert.equal(p.allowPermission(perm, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ', S, ['audio', 'video']), false, perm);
+  }
+});
+
 test('allowPermission: only camera/microphone, only for the configured server', () => {
   assert.equal(p.allowPermission('media', `${S}/`, S, ['audio']), true);
   assert.equal(p.allowPermission('media', `${S}/`, S, ['audio', 'video']), true);
