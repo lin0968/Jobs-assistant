@@ -2,7 +2,7 @@
   "productName": "Vision Voice",
   "appId": "com.example.visionvoice",
   "executableName": "VisionVoice",
-  "defaultServer": "https://SERVING-POD-ID-7870.proxy.runpod.net",
+  "defaultServer": "https://ty0alsgkytgjg4-7870.proxy.runpod.net",
   "serverConfigUrl": "https://raw.githubusercontent.com/lin0968/Jobs-assistant-releases/main/server.json",
   "releases": { "owner": "lin0968", "repo": "Jobs-assistant-releases" },
   "publisher": "Vision Voice (placeholder)"
