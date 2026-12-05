@@ -80,6 +80,84 @@ test("cleanResults drops invalid ids, keeps at most 3, normalises fields", () =>
   assert.deepEqual(M.cleanResults(null), []);
 });
 
+test("cleanResults keeps up to 10 in list mode", () => {
+  const many = Array.from({ length: 14 }, (_, i) => ({ id: `abcdefghi${String(i).padStart(2, "0")}`, title: `S${i}` }));
+  assert.equal(M.cleanResults({ mode: "list", results: many }).length, 10);
+  assert.equal(M.cleanResults({ mode: "single", results: many }).length, 3);
+  assert.equal(M.cleanResults({ results: many }).length, 3);
+  assert.equal(M.isListMode({ mode: "list" }), true);
+  for (const ev of [{ mode: "single" }, {}, null, { mode: "LIST" }]) assert.equal(M.isListMode(ev), false);
+});
+
+test("queueNext / queuePrev: neighbours, -1 at the ends", () => {
+  assert.equal(M.queueNext(0, 3), 1);
+  assert.equal(M.queueNext(1, 3), 2);
+  assert.equal(M.queueNext(2, 3), -1);
+  assert.equal(M.queuePrev(2, 3), 1);
+  assert.equal(M.queuePrev(0, 3), -1);
+  assert.equal(M.queueNext(0, 1), -1);
+  assert.equal(M.queuePrev(0, 1), -1);
+  for (const [i, n] of [[-1, 3], [3, 3], [0, 0], [1.5, 3], [NaN, 3], [null, 3], ["1", 3], [0, "3"]]) {
+    assert.equal(M.queueNext(i, n), -1, `${i},${n}`);
+    assert.equal(M.queuePrev(i, n), -1, `${i},${n}`);
+  }
+});
+
+test("queueNext / queuePrev skip unavailable songs (Set or array)", () => {
+  assert.equal(M.queueNext(0, 5, new Set([1, 2])), 3);
+  assert.equal(M.queueNext(0, 5, [1, 2, 3, 4]), -1);
+  assert.equal(M.queuePrev(4, 5, new Set([3, 2])), 1);
+  assert.equal(M.queuePrev(2, 5, [0, 1]), -1);
+  assert.equal(M.queueNext(1, 5, new Set([1])), 2);   // the current one itself may be unavailable
+  assert.equal(M.queueNext(0, 3, null), 1);
+});
+
+test("queueVisible: folded after 5, the current song stays visible", () => {
+  assert.equal(M.queueVisible(3, 0, false), 3);
+  assert.equal(M.queueVisible(5, 4, false), 5);
+  assert.equal(M.queueVisible(10, 0, false), 5);
+  assert.equal(M.queueVisible(10, 4, false), 5);
+  assert.equal(M.queueVisible(10, 6, false), 7);
+  assert.equal(M.queueVisible(10, 9, false), 10);
+  assert.equal(M.queueVisible(10, 0, true), 10);
+  assert.equal(M.queueVisible(0, 0, false), 0);
+  assert.equal(M.queueVisible(10, -1, false), 5);
+});
+
+test("afterStop: the queue model when a song ends or fails", () => {
+  const base = { list: true, autoNext: true, n: 4 };
+  // ended: list + autoNext -> next; last song, autoNext off, single card -> ended
+  assert.deepEqual(M.afterStop({ ...base, kind: "ended", index: 0 }), { action: "next", index: 1 });
+  assert.deepEqual(M.afterStop({ ...base, kind: "ended", index: 3 }), { action: "end", reason: "ended" });
+  assert.deepEqual(M.afterStop({ ...base, kind: "ended", index: 0, autoNext: false }), { action: "end", reason: "ended" });
+  assert.deepEqual(M.afterStop({ kind: "ended", list: false, index: 0, n: 3 }), { action: "end", reason: "ended" });
+  // errors (refusals 101/150/153 and others) skip in list mode even with autoNext off, over unavailable songs
+  for (const code of [101, 150, 153, 2, 5, 100]) {
+    assert.deepEqual(M.afterStop({ ...base, kind: "error", code, index: 1, autoNext: false }), { action: "next", index: 2 });
+  }
+  assert.deepEqual(M.afterStop({ ...base, kind: "error", code: 150, index: 0, skip: new Set([0, 1, 2]) }), { action: "next", index: 3 });
+  assert.deepEqual(M.afterStop({ ...base, kind: "error", code: 150, index: 3 }), { action: "end", reason: "error", code: 150 });
+  assert.deepEqual(M.afterStop({ kind: "error", code: 101, list: false, index: 0, n: 3 }), { action: "end", reason: "error", code: 101 });
+  // a whole list of refused videos: walks to the end, then one error
+  let i = 0; const skip = new Set(); const seen = [];
+  for (;;) {
+    skip.add(i);
+    const d = M.afterStop({ ...base, kind: "error", code: 150, index: i, skip });
+    if (d.action === "end") { assert.equal(d.reason, "error"); break; }
+    seen.push(d.index); i = d.index;
+  }
+  assert.deepEqual(seen, [1, 2, 3]);
+});
+
+test("strings: playlist keys", () => {
+  for (const k of ["music.next", "music.previous", "music.showAll", "music.showLess", "music.queue", "music.unavailable"]) {
+    assert.ok(M.STRINGS[k], k);
+  }
+  assert.ok(M.STRINGS["music.showAll"].en.includes("{n}") && M.STRINGS["music.showAll"].zh.includes("{n}"));
+  assert.equal(M.STRINGS["music.next"].zh, "下一首");
+  assert.equal(M.STRINGS["music.previous"].zh, "上一首");
+});
+
 test("parsePlayerMessage: YouTube's JSON strings", () => {
   assert.deepEqual(M.parsePlayerMessage('{"event":"onReady","id":1,"channel":"widget"}'), { kind: "ready" });
   assert.deepEqual(M.parsePlayerMessage('{"event":"onStateChange","info":1,"id":1}'), { kind: "state", state: 1 });

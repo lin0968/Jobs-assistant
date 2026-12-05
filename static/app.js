@@ -267,10 +267,14 @@ function afterPlayback() {
   const left = ctx && st.playing.length ? Math.max(0, st.nextTime - ctx.currentTime) : 0;
   clearTimeout(st.endTimer);
   st.endTimer = setTimeout(() => {
-    if (machine.state === "speaking") machine.send("playEnd");
+    if (st.turnRest && st.turnRest !== "listening") restTo(st.turnRest);   // typed turn: the mic stays as it was
+    else if (machine.state === "speaking") machine.send("playEnd");
     else if (machine.state === "thinking") machine.send("replyDone");
+    st.turnRest = null;
     const pm = st.pendingMusic; st.pendingMusic = null;
     if (pm && pm.card.isConnected) { st.musicTry = pm; music.play(pm.result, pm.card); }   // after "Playing …" is said
+    const pc = st.pendingControl; st.pendingControl = null;
+    if (pc) musicControl(pc);
   }, left * 1000 + 300);
 }
 
@@ -465,20 +469,22 @@ els.textForm.addEventListener("submit", async (e) => {
   audioCtx(); stopPlayback();
   if (music.isPlaying()) music.pause();
   els.textInput.value = "";
+  const rest = C.restOf(machine.state);   // typing does not switch the microphone on
   machine.send("send");
-  send({ text, image: await currentImage() });
+  send({ text, image: await currentImage(), rest });
 });
 
 // ---------------------------------------------------------------- one turn
-async function send({ audio, audioName, text, image }) {
+async function send({ audio, audioName, text, image, rest = null }) {
   if (st.abort) st.abort.abort();
-  st.pendingMusic = null;
+  st.pendingMusic = null; st.pendingControl = null; st.turnRest = rest;
   const ctrl = new AbortController(); st.abort = ctrl;
   const fd = new FormData();
   if (audio) fd.append("audio", audio, audioName);
   if (text) fd.append("text", text);
   if (image) fd.append("image", image, "frame.jpg");
   fd.append("speak", settings.speak ? "1" : "0");
+  fd.append("music", music.isActive() ? "1" : "0");   // lets "next song" / 「下一首」 control the active song
   if (audio) fd.append("lang", C.speechLangParam(settings.language));
   if (text && settings.language !== "auto") setHeard("");
   const thumb = image ? URL.createObjectURL(image) : null;
@@ -511,8 +517,10 @@ async function send({ audio, audioName, text, image }) {
           const card = music.card(ev);
           botLi.querySelector(".body").after(card);
           const first = ev.status === "ok" ? VVMusic.cleanResults(ev)[0] : null;
-          if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0 };
+          if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0, mode: ev.mode };
           els.log.scrollTop = els.log.scrollHeight;
+        } else if (ev.type === "music_control") {
+          st.pendingControl = ev.action;   // carried out after the spoken "Next song." has finished
         } else if (ev.type === "delta") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
           replyText += ev.text; setBody(botLi, replyText);
@@ -535,7 +543,9 @@ async function send({ audio, audioName, text, image }) {
     if (st.abort === ctrl) {
       st.abort = null;
       if (ok) afterPlayback();
-      else if (machine.state === "thinking" || machine.state === "speaking") machine.send(machine.state === "thinking" ? "turnError" : "stop");
+      else if (st.turnRest && st.turnRest !== "listening" && ["thinking", "speaking"].includes(machine.state)) {
+        restTo(st.turnRest); st.turnRest = null;
+      } else if (machine.state === "thinking" || machine.state === "speaking") machine.send(machine.state === "thinking" ? "turnError" : "stop");
     }
   }
 }
@@ -575,7 +585,7 @@ function fillForm() {
   f.uiLang.value = settings.uiLang;
   f.language.value = settings.language; f.inputMode.value = settings.inputMode;
   f.silenceMs.value = settings.silenceMs; f.autoPauseMin.value = String(settings.autoPauseMin);
-  f.speak.checked = settings.speak; f.transcript.checked = settings.transcript; f.camera.checked = settings.camera;
+  f.speak.checked = settings.speak; f.transcript.checked = settings.transcript; f.autoNext.checked = settings.autoNext; f.camera.checked = settings.camera;
   els.cameraSelect.value = settings.cameraId;
   els.silenceOut.textContent = `${(settings.silenceMs / 1000).toFixed(1)} s`;
 }
@@ -583,7 +593,7 @@ function readForm() {
   const f = els.form.elements;
   return C.validate({
     uiLang: f.uiLang.value, language: f.language.value, inputMode: f.inputMode.value, silenceMs: Number(f.silenceMs.value),
-    autoPauseMin: Number(f.autoPauseMin.value), speak: f.speak.checked, transcript: f.transcript.checked,
+    autoPauseMin: Number(f.autoPauseMin.value), speak: f.speak.checked, transcript: f.transcript.checked, autoNext: f.autoNext.checked,
     camera: f.camera.checked, cameraId: els.cameraSelect.value,
   });
 }
@@ -631,6 +641,7 @@ I.onChange(() => { music.refreshTexts(); VVSections.refresh(); });
 const music = VVMusic.create({
   t: (k) => I.t(k),
   nowPlayingEl: $("nowPlaying"),
+  autoNext: () => settings.autoNext,
   onPlayStart: () => { stopPlayback(); musicStarted(); },
   onResume: () => musicStarted(),
   onPause: () => musicStopped(),
@@ -640,7 +651,9 @@ const music = VVMusic.create({
     // Many label videos refuse to play embedded (player error 101/150, or 153) even when the API lists them as
     // embeddable: while auto-playing, try the card's next result instead of stopping at an error.
     const tr = st.musicTry;
-    if (reason === "error" && [101, 150, 153].includes(code) && tr && tr.card.isConnected && tr.i + 1 < tr.list.length) {
+    // (Song lists skip refused videos inside music.js; this covers single-song cards.)
+    if (reason === "error" && [101, 150, 153].includes(code) && tr && tr.mode !== "list" && tr.card.isConnected &&
+        tr.i + 1 < tr.list.length) {
       tr.i += 1;
       setTimeout(() => music.play(tr.list[tr.i], tr.card), 0);
     } else st.musicTry = null;
@@ -655,16 +668,32 @@ const music = VVMusic.create({
 function musicStarted() {
   if (machine.state === "music") return;
   if (machine.state === "hearing" || machine.state === "thinking") return;   // the user is talking: don't take over
-  st.mutedBeforeMusic = machine.state === "muted" || machine.state === "paused";
+  st.beforeMusic = C.restOf(machine.state);
   machine.send("musicStart");
 }
 function musicStopped() {
   if (machine.state !== "music") return;
-  machine.send(st.mutedBeforeMusic ? "mute" : "musicEnd");
+  restTo(st.beforeMusic || "listening");
+}
+// Return to an earlier microphone state (C.restOf): "idle" (never switched on), "muted", or "listening".
+function restTo(target) {
+  const s = machine.state;
+  if (target === "idle") machine.send("restIdle");
+  else if (target === "muted") machine.send("mute");
+  else machine.send({ music: "musicEnd", thinking: "replyDone", speaking: "playEnd" }[s] || "unmute");
+}
+
+// Spoken/typed commands for the active song ("next song", 「下一首」, "stop the music", …), from the server.
+function musicControl(action) {
+  if (action === "next") music.next();
+  else if (action === "previous") music.previous();
+  else if (action === "stop") music.stop();
+  else if (action === "pause") music.pause();
+  else if (action === "resume") music.resume();
 }
 function listenOverMusic() {   // mic button / orb during music: pause the song and listen
   st.musicTry = null;
-  st.mutedBeforeMusic = false;
+  st.beforeMusic = "listening";
   music.pause();
   if (machine.state === "music") machine.send("unmute");
 }

@@ -64,6 +64,34 @@
 .mc-otitle { font-size: .85rem; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-osub { font-size: .74rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------- song lists (mode "list"): icon-only ⏮ ⏭, numbered queue ---------- */
+.mc-icon { padding: .45rem; justify-content: center; }
+.mc-icon .mi { width: 1.15rem; height: 1.15rem; }
+.music-card.is-list .mc-actions { gap: .35rem; }
+.mc-queue { border-top: 1px solid var(--line); padding-top: .45rem; min-width: 0; }
+.mc-qlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .1rem; }
+.mc-qrow { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: .5rem;
+  padding: .22rem .35rem .22rem .2rem; border-radius: 10px; cursor: pointer; min-width: 0; }
+.mc-qrow:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.mc-qrow:focus-visible { outline: 3px solid var(--accent); outline-offset: 0; }
+.mc-qnum { flex: none; width: 1.3rem; text-align: right; font-size: .78rem; font-weight: 600; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.mc-qthumb { width: 3.6rem; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; flex: none;
+  background: color-mix(in srgb, var(--text) 10%, var(--panel)); }
+.mc-qdur { flex: none; font-size: .74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mc-qrow.is-current { background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent); }
+.mc-qrow.is-current .mc-qnum, .mc-qrow.is-current .mc-otitle { color: var(--accent); }
+.mc-qrow.is-current .mc-otitle { font-weight: 650; }
+.mc-qrow.is-unavailable { opacity: .55; }
+.mc-qrow.is-unavailable .mc-otitle { text-decoration: line-through; text-decoration-thickness: 1px; }
+.mc-qrow.is-unavailable .mc-qthumb { filter: grayscale(1); }
+.mc-qbad { font-style: italic; }
+.mc-qmore { all: unset; box-sizing: border-box; margin: .3rem 0 0 .2rem; padding: .25rem .6rem; border-radius: 99px;
+  font-size: .8rem; font-weight: 600; color: var(--accent); cursor: pointer; }
+.mc-qmore:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.mc-qmore:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+
 /* fallback card (no key, error, quota, rate limit, no results) */
 .mc-fallback { display: flex; align-items: flex-start; gap: .55rem; }
 .mc-ficon { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 50%; display: grid; place-items: center;
@@ -84,6 +112,9 @@
 .now-playing.is-paused .np-title .mi { animation: none; opacity: .6; }
 .np-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 11rem; }
 .np-btn { width: 1.75rem; height: 1.75rem; justify-content: center; flex: none; }
+.now-playing button[hidden] { display: none; }
+.now-playing button:disabled { opacity: .4; cursor: default; }
+.np-btn:disabled:hover { background: none; }
 .np-btn:hover, .np-title:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 @keyframes np-bob { 50% { transform: translateY(-2px) rotate(-6deg); } }
 @media (prefers-reduced-motion: reduce) {
@@ -98,6 +129,8 @@
 }
 @media (max-width: 480px) {
   .np-text { display: none; }             /* icon + buttons only */
+  .np-prev { display: none !important; }  /* song lists: ⏭ only, to stay compact */
+  .mc-icon { padding: .4rem; }
   .np-title { padding: .2rem .3rem; }
   .music-card { width: 100%; }
   .mc-btn { font-size: .84rem; padding: .4rem .7rem; }

@@ -16,14 +16,14 @@
     idle:      { start: "listening", holdStart: "hearing", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
     listening: { speechStart: "hearing", holdStart: "hearing", mute: "muted", timeout: "paused", fail: "error", send: "thinking", musicStart: "music" },
     hearing:   { speechEnd: "thinking", misfire: "listening", holdCancel: "listening", mute: "muted", fail: "error" },
-    thinking:  { firstAudio: "speaking", replyDone: "listening", turnError: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
-    speaking:  { playEnd: "listening", stop: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
+    thinking:  { firstAudio: "speaking", replyDone: "listening", turnError: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music", restIdle: "idle" },
+    speaking:  { playEnd: "listening", stop: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music", restIdle: "idle" },
     muted:     { unmute: "listening", fail: "error", send: "thinking", musicStart: "music" },
     paused:    { unmute: "listening", start: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
     error:     { retry: "listening", unmute: "listening", mute: "muted", send: "thinking", musicStart: "music" },
     // music: the end of the song (or Stop) and the mic button (unmute/start) bring listening back; hold-to-talk too.
     music:     { musicEnd: "listening", unmute: "listening", start: "listening", holdStart: "hearing", mute: "muted",
-                 fail: "error", send: "thinking" },
+                 fail: "error", send: "thinking", restIdle: "idle" },
   };
 
   function next(state, event) {
@@ -34,6 +34,14 @@
 
   // Microphone/VAD should be running only in these states. During "speaking" the VAD is paused so the
   // assistant does not hear itself (barge-in comes later), and during "thinking" nothing new is taken.
+  // Where to return after a typed turn or a song: the microphone stays as it was before ("idle" = never switched on,
+  // "muted" = switched off by the user or auto-pause, "listening" = on).
+  function restOf(state) {
+    if (state === "idle") return "idle";
+    if (state === "muted" || state === "paused" || state === "error") return "muted";
+    return "listening";
+  }
+
   function micShouldListen(state) {
     return state === "listening" || state === "hearing";
   }
@@ -156,7 +164,7 @@
   }
 
   return {
-    STATES, next, micShouldListen, createMachine, STATE_KEYS, stateLabelKey,
+    STATES, next, micShouldListen, restOf, createMachine, STATE_KEYS, stateLabelKey,
     LANG_SETTINGS, LANG_NAMES, speechLangParam, textReplyLang, heardTag,
     SETTINGS_KEY, SCHEMA, defaults, validate, loadSettings, saveSettings, resetSettings,
     encodeWav,

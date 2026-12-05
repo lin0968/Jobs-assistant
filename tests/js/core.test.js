@@ -155,3 +155,11 @@ test("encodeWav writes a valid 16-bit mono header and clamps samples", () => {
   assert.equal(v.getInt16(48, true), -32768);
   assert.equal(v.getInt16(50, true), 32767);
 });
+
+test("typed turns and songs return to the earlier microphone state (restOf / restIdle)", () => {
+  assert.equal(C.restOf("idle"), "idle");
+  for (const s of ["muted", "paused", "error"]) assert.equal(C.restOf(s), "muted", s);
+  for (const s of ["listening", "hearing", "thinking", "speaking", "music"]) assert.equal(C.restOf(s), "listening", s);
+  for (const s of ["thinking", "speaking", "music"]) assert.equal(C.next(s, "restIdle"), "idle", s);
+  assert.equal(C.next("listening", "restIdle"), "listening");   // not a way to switch the mic off
+});

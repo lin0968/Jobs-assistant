@@ -39,7 +39,16 @@
     "music.playerError": { en: "This video can't be played here.", zh: "這部影片無法在這裡播放。" },
     "music.nowPlaying": { en: "Now playing", zh: "正在播放" },
     "music.showPlayer": { en: "Show the player", zh: "顯示播放器" },
+    "music.next": { en: "Next", zh: "下一首" },
+    "music.previous": { en: "Previous", zh: "上一首" },
+    "music.showAll": { en: "Show all ({n})", zh: "顯示全部（{n}）" },
+    "music.showLess": { en: "Show less", zh: "收起" },
+    "music.queue": { en: "Up next", zh: "播放清單" },
+    "music.unavailable": { en: "Unavailable", zh: "無法播放" },
   };
+  const MAX_SINGLE = 3;   // results kept on a single-song card
+  const MAX_LIST = 10;    // results kept on a song-list card
+  const QUEUE_FOLD = 5;   // queue rows shown before "Show all"
   const FALLBACK_KEY = { no_key: "music.noKey", error: "music.error", quota: "music.quota",
     rate_limited: "music.rateLimited", empty: "music.empty" };
 
@@ -123,15 +132,51 @@
     return searchUrl(ev && ev.query);
   }
 
-  // Results with a valid id only (the rest is dropped).
+  function isListMode(ev) { return !!ev && ev.mode === "list"; }
+
+  // Results with a valid id only (the rest is dropped); at most 3 (single mode) or 10 (list mode).
   function cleanResults(ev) {
     const list = ev && Array.isArray(ev.results) ? ev.results : [];
-    return list.filter((r) => r && isValidVideoId(r.id)).slice(0, 3).map((r) => ({
+    return list.filter((r) => r && isValidVideoId(r.id)).slice(0, isListMode(ev) ? MAX_LIST : MAX_SINGLE).map((r) => ({
       id: r.id,
       title: typeof r.title === "string" && r.title.trim() ? r.title.trim() : "YouTube",
       channel: typeof r.channel === "string" ? r.channel.trim() : "",
       duration_s: typeof r.duration_s === "number" ? r.duration_s : null,
     }));
+  }
+
+  // ---------------------------------------------------------------- queue model (song lists)
+  // Index after / before i in a queue of n, skipping the indexes in `skip` (a Set or an array, optional);
+  // -1 when there is none. An i outside 0..n-1 has no neighbours (-1).
+  const skipped = (skip, j) => !!skip && (typeof skip.has === "function" ? skip.has(j) : Array.isArray(skip) && skip.includes(j));
+  function validIndex(i, n) { return Number.isInteger(i) && Number.isInteger(n) && i >= 0 && i < n; }
+  function queueNext(i, n, skip) {
+    if (!validIndex(i, n)) return -1;
+    for (let j = i + 1; j < n; j++) if (!skipped(skip, j)) return j;
+    return -1;
+  }
+  function queuePrev(i, n, skip) {
+    if (!validIndex(i, n)) return -1;
+    for (let j = i - 1; j >= 0; j--) if (!skipped(skip, j)) return j;
+    return -1;
+  }
+  // How many queue rows to show: all when expanded or short; folded = the first `fold` rows, more if the current
+  // song is further down (it stays visible).
+  function queueVisible(n, current, expanded, fold = QUEUE_FOLD) {
+    if (!Number.isInteger(n) || n <= 0) return 0;
+    if (expanded || n <= fold) return n;
+    return Math.min(n, Math.max(fold, Number.isInteger(current) ? current + 1 : 0));
+  }
+  // What to do when the player stops by itself: {action: "next", index} or {action: "end", reason, code}.
+  // kind: "ended" (state 0) or "error" (code = the player's error number). Song lists move on (auto-next for
+  // "ended" only when autoNext is on; every error skips to the next playable song); single cards just end.
+  function afterStop({ kind, code = null, list = false, autoNext = true, index = 0, n = 0, skip = null }) {
+    const reason = kind === "error" ? "error" : "ended";
+    if (list && (reason === "error" || autoNext)) {
+      const j = queueNext(index, n, skip);
+      if (j >= 0) return { action: "next", index: j };
+    }
+    return reason === "error" ? { action: "end", reason, code } : { action: "end", reason };
   }
 
   // ---------------------------------------------------------------- icons (constant strings, our own)
@@ -142,6 +187,8 @@
     stop: svg("M6.5 6.5h11v11h-11z"),
     open: svg("M14 4h6v6h-2V7.4l-7.3 7.3-1.4-1.4L16.6 6H14zM5 6h6v2H6v10h10v-5h2v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"),
     search: svg("M10 4a6 6 0 0 1 4.8 9.6l4.8 4.8-1.4 1.4-4.8-4.8A6 6 0 1 1 10 4zm0 2a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"),
+    next: svg("M6 6.2v11.6a.8.8 0 0 0 1.2.7l8.3-5.8a.8.8 0 0 0 0-1.4L7.2 5.5a.8.8 0 0 0-1.2.7zM16 6h2.2v12H16z"),
+    prev: svg("M18 6.2v11.6a.8.8 0 0 1-1.2.7l-8.3-5.8a.8.8 0 0 1 0-1.4l8.3-5.8a.8.8 0 0 1 1.2.7zM5.8 6H8v12H5.8z"),
     note: svg("M17 3v11.5a3.5 3.5 0 1 1-2-3.16V7H9v9.5a3.5 3.5 0 1 1-2-3.16V5z"),
   };
 
@@ -173,11 +220,13 @@
       if (text != null) e.textContent = text;
       return e;
     }
-    // A label kept up to date by refreshTexts(): data-mkey = text key, data-mq = "{q}" value.
-    function label(e, key, q) {
+    // A label kept up to date by refreshTexts(): data-mkey = text key, data-mvars = JSON placeholder values
+    // ({q}, {n}, ...).
+    function label(e, key, vars) {
       e.setAttribute("data-mkey", key);
-      if (q != null) e.setAttribute("data-mq", q);
-      e.textContent = fill(t(key), q);
+      if (vars) e.setAttribute("data-mvars", JSON.stringify(vars));
+      else e.removeAttribute("data-mvars");
+      e.textContent = fill(t(key), vars);
       return e;
     }
     function ariaLabel(e, key) {
@@ -186,7 +235,16 @@
       e.title = t(key);
       return e;
     }
-    function fill(s, q) { return q == null ? s : s.split("{q}").join(q); }
+    // Placeholders are filled here (opts.t takes a key only). Values are plain text (set with textContent).
+    function fill(s, vars) {
+      if (!vars || typeof vars !== "object") return s;
+      return s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
+    }
+    function varsOf(e) {
+      const v = e.getAttribute("data-mvars");
+      if (!v) return null;
+      try { return JSON.parse(v); } catch { return null; }
+    }
     function iconButton(cls, icon, key, withText) {
       const b = el("button", cls);
       b.type = "button";
@@ -220,7 +278,9 @@
       const status = ev && ev.status === "ok" && results.length ? "ok" : (ev && FALLBACK_KEY[ev.status] ? ev.status : "error");
       c.setAttribute("data-status", status);
       if (status === "ok") {
-        cardState.set(c, { ev, results, current: results[0] });
+        // list: song-list card (queue); unavailable: indexes the player refused; expanded: queue unfolded
+        cardState.set(c, { ev, results, current: results[0], list: isListMode(ev), unavailable: new Set(), expanded: false });
+        c.classList.toggle("is-list", isListMode(ev));
         renderOk(c);
       } else {
         renderFallback(c, ev || {}, status);
@@ -234,7 +294,7 @@
       const head = el("div", "mc-fallback");
       const icon = el("span", "mc-ficon");
       icon.innerHTML = ICON.note; // constant
-      head.append(icon, label(el("p", "mc-ftext"), FALLBACK_KEY[status], status === "empty" ? q : null));
+      head.append(icon, label(el("p", "mc-ftext"), FALLBACK_KEY[status], status === "empty" ? { q } : null));
       const actions = el("div", "mc-actions");
       actions.appendChild(linkButton("mc-btn mc-primary", safeSearchUrl(ev), "search", "music.search"));
       if (typeof opts.searchMore === "function" && q && status !== "no_key" && status !== "empty") {
@@ -285,12 +345,28 @@
       playBtn.addEventListener("click", () => play(r, c));
       const pauseBtn = iconButton("mc-btn mc-toggle", "pause", "music.pause", true);
       pauseBtn.addEventListener("click", () => (active && active.card === c && active.paused ? resume() : pause()));
-      const stopBtn = iconButton("mc-btn mc-stop", "stop", "music.stop", true);
+      // List cards: ⏹ is icon-only like ⏮/⏭, so the ⏮ ⏸ ⏭ ⏹ row stays on one line on phones.
+      const stopBtn = st.list ? iconButton("mc-btn mc-icon mc-stop", "stop", "music.stop", false)
+        : iconButton("mc-btn mc-stop", "stop", "music.stop", true);
       stopBtn.addEventListener("click", () => { if (active && active.card === c) stop(); });
-      actions.append(playBtn, pauseBtn, stopBtn, linkButton("mc-btn mc-open", watchUrl(r.id), "open", "music.open"));
+      if (st.list) {
+        // ⏮ ⏸/▶ ⏭ ⏹ (+ Play before the first start).
+        const prevBtn = iconButton("mc-btn mc-icon mc-prev", "prev", "music.previous", false);
+        prevBtn.addEventListener("click", () => step(c, -1));
+        const nextBtn = iconButton("mc-btn mc-icon mc-next", "next", "music.next", false);
+        nextBtn.addEventListener("click", () => step(c, 1));
+        actions.append(playBtn, prevBtn, pauseBtn, nextBtn, stopBtn, linkButton("mc-btn mc-open", watchUrl(r.id), "open", "music.open"));
+      } else {
+        actions.append(playBtn, pauseBtn, stopBtn, linkButton("mc-btn mc-open", watchUrl(r.id), "open", "music.open"));
+      }
 
       c.append(media, info, msg, actions);
 
+      if (st.list) {
+        renderQueue(c, st);
+        syncCard(c);
+        return;
+      }
       const others = st.results.filter((x) => x.id !== r.id).slice(0, 2);
       if (others.length) {
         const box = el("div", "mc-others");
@@ -316,6 +392,55 @@
       syncCard(c);
     }
 
+    // The numbered queue of a song-list card: every result, the current one highlighted, tap to jump.
+    function renderQueue(c, st) {
+      const cur = indexOf(st, st.current);
+      const box = el("div", "mc-queue");
+      box.appendChild(label(el("div", "mc-others-h"), "music.queue"));
+      const ol = el("ol", "mc-qlist");
+      const shown = queueVisible(st.results.length, cur, st.expanded);
+      st.results.slice(0, shown).forEach((o, i) => {
+        const li = el("li");
+        const b = el("button", "mc-qrow");
+        b.type = "button";
+        if (i === cur) { b.classList.add("is-current"); b.setAttribute("aria-current", "true"); }
+        const bad = st.unavailable.has(i);
+        if (bad) b.classList.add("is-unavailable");
+        b.appendChild(el("span", "mc-qnum", String(i + 1)));
+        b.appendChild(thumbImg(o.id, "", "mc-qthumb"));
+        const txt = el("span", "mc-otext");
+        txt.appendChild(el("span", "mc-otitle", o.title));
+        if (bad) txt.appendChild(label(el("span", "mc-osub mc-qbad"), "music.unavailable"));
+        else if (o.channel) txt.appendChild(el("span", "mc-osub", o.channel));
+        b.appendChild(txt);
+        const d = formatDuration(o.duration_s);
+        if (d) b.appendChild(el("span", "mc-qdur", d));
+        b.addEventListener("click", () => play(o, c));
+        li.appendChild(b);
+        ol.appendChild(li);
+      });
+      box.appendChild(ol);
+      if (shown < st.results.length || (st.expanded && st.results.length > QUEUE_FOLD)) {
+        const more = el("button", "mc-qmore");
+        more.type = "button";
+        more.setAttribute("aria-expanded", st.expanded ? "true" : "false");
+        if (st.expanded) label(more, "music.showLess");
+        else label(more, "music.showAll", { n: st.results.length });
+        more.addEventListener("click", () => {
+          st.expanded = !st.expanded;
+          const old = c.querySelector(".mc-queue");
+          if (old) old.remove();
+          renderQueue(c, st);
+          const btn = c.querySelector(".mc-qmore");
+          if (btn) btn.focus();
+        });
+        box.appendChild(more);
+      }
+      c.appendChild(box);
+    }
+
+    function indexOf(st, r) { return r ? st.results.findIndex((x) => x.id === r.id) : -1; }
+
     // Card buttons and classes after a state change.
     function syncCard(c) {
       const mine = active && active.card === c;
@@ -327,6 +452,33 @@
         tg.innerHTML = paused ? ICON.play : ICON.pause; // constant
         tg.appendChild(label(el("span", "ml"), paused ? "music.resume" : "music.pause"));
       }
+      const st = cardState.get(c);
+      if (st && st.list) {
+        const i = indexOf(st, st.current), n = st.results.length;
+        const pv = c.querySelector(".mc-prev"), nx = c.querySelector(".mc-next");
+        if (pv) pv.disabled = queuePrev(i, n, st.unavailable) < 0;
+        if (nx) nx.disabled = queueNext(i, n, st.unavailable) < 0;
+      }
+    }
+
+    // ⏮ / ⏭ on a card (dir -1 / +1): the previous / next playable song of that card's queue.
+    function step(c, dir) {
+      const st = cardState.get(c);
+      if (!st || !st.list) return false;
+      const i = indexOf(st, st.current), n = st.results.length;
+      const j = dir > 0 ? queueNext(i, n, st.unavailable) : queuePrev(i, n, st.unavailable);
+      if (j < 0) return false;
+      return play(st.results[j], c);
+    }
+    function activeList() {
+      const st = active && cardState.get(active.card);
+      return st && st.list ? st : null;
+    }
+    function hasStep(dir) {
+      const st = activeList();
+      if (!st) return false;
+      const i = indexOf(st, st.current), n = st.results.length;
+      return (dir > 0 ? queueNext(i, n, st.unavailable) : queuePrev(i, n, st.unavailable)) >= 0;
     }
 
     // ------------------------------------------------ player
@@ -397,14 +549,32 @@
         post(a, commandMessage("addEventListener", ["onError"], a.id));
       }
       if (m.kind === "state") {
-        if (m.state === 0) finish("ended");
+        if (m.state === 0) stoppedByPlayer(a, "ended", null);
         else if (m.state === 1 && a.paused) { a.paused = false; syncAll(); call("onResume"); }
         else if (m.state === 2 && !a.paused) { a.paused = true; syncAll(); call("onPause"); }
       } else if (m.kind === "error") {
-        const c = a.card;
-        finish("error", m.code);
+        stoppedByPlayer(a, "error", m.code);
+      }
+    }
+
+    // The song ended or the player refused/failed it. Song lists move on to the next playable song (the app sees
+    // onPlayEnd("replaced") then onPlayStart, as for any play()); otherwise onPlayEnd("ended" | "error", code).
+    function stoppedByPlayer(a, kind, code) {
+      const c = a.card;
+      const st = cardState.get(c);
+      const i = st ? indexOf(st, st.current) : -1;
+      if (st && st.list && kind === "error" && i >= 0) st.unavailable.add(i);   // greyed "Unavailable" row
+      const autoNext = typeof opts.autoNext === "function" ? call("autoNext") !== false : true;
+      const d = afterStop({ kind, code, list: !!(st && st.list), autoNext, index: i, n: st ? st.results.length : 0,
+        skip: st ? st.unavailable : null });
+      if (d.action === "next" && c.isConnected) { play(st.results[d.index], c); return; }
+      if (d.reason === "error") {
+        finish("error", code);
+        if (st && st.list) renderOk(c);   // show the "Unavailable" mark on the last row too
         const msg = c.querySelector(".mc-msg");
         if (msg) { label(msg, "music.playerError"); msg.hidden = false; }
+      } else {
+        finish("ended");
       }
     }
     if (typeof root.addEventListener === "function") root.addEventListener("message", onMessage);
@@ -428,6 +598,11 @@
     }
 
     function stop() { if (active) finish("stopped"); }
+
+    // Song lists: the next / previous playable song of the active card (false when there is none or the active
+    // card is a single-song card).
+    function next() { return hasStep(1) ? step(active.card, 1) : false; }
+    function previous() { return hasStep(-1) ? step(active.card, -1) : false; }
 
     // Remove the player (the card stays) without telling the app.
     function teardown() {
@@ -473,8 +648,13 @@
       toggle.addEventListener("click", () => (active && active.paused ? resume() : pause()));
       const stopBtn = iconButton("np-btn np-stop", "stop", "music.stop", false);
       stopBtn.addEventListener("click", stop);
-      pill.append(titleBtn, toggle, stopBtn);
-      pillParts = { titleBtn, text, toggle };
+      // ⏮ / ⏭: song lists only (hidden otherwise; ⏮ is also hidden on narrow phones, see music.css).
+      const prevBtn = iconButton("np-btn np-prev", "prev", "music.previous", false);
+      prevBtn.addEventListener("click", previous);
+      const nextBtn = iconButton("np-btn np-next", "next", "music.next", false);
+      nextBtn.addEventListener("click", next);
+      pill.append(titleBtn, prevBtn, toggle, nextBtn, stopBtn);
+      pillParts = { titleBtn, text, toggle, prevBtn, nextBtn };
     }
 
     function syncPill() {
@@ -491,13 +671,19 @@
       pillParts.toggle.innerHTML = active.paused ? ICON.play : ICON.pause; // constant
       ariaLabel(pillParts.toggle, active.paused ? "music.resume" : "music.pause");
       pill.classList.toggle("is-paused", active.paused);
+      const list = !!activeList();
+      pill.classList.toggle("is-list", list);
+      pillParts.prevBtn.hidden = !list;
+      pillParts.nextBtn.hidden = !list;
+      pillParts.prevBtn.disabled = !hasStep(-1);
+      pillParts.nextBtn.disabled = !hasStep(1);
       pill.hidden = false;
     }
 
     // ------------------------------------------------ language change
     function refreshTexts() {
       for (const e of doc.querySelectorAll(".music-card [data-mkey], .now-playing [data-mkey]")) {
-        e.textContent = fill(t(e.getAttribute("data-mkey")), e.getAttribute("data-mq"));
+        e.textContent = fill(t(e.getAttribute("data-mkey")), varsOf(e));
       }
       for (const e of doc.querySelectorAll(".music-card [data-mkey-aria], .now-playing[data-mkey-aria], .now-playing [data-mkey-aria]")) {
         const s = t(e.getAttribute("data-mkey-aria"));
@@ -511,7 +697,9 @@
     if (pill) syncPill();
 
     return {
-      card, play, pause, resume, stop, refreshTexts,
+      card, play, pause, resume, stop, next, previous, refreshTexts,
+      hasNext: () => hasStep(1),
+      hasPrevious: () => hasStep(-1),
       isPlaying: () => !!active && !active.paused,
       isActive: () => !!active,
       current: () => (active ? { ...active.result, cardEl: active.card } : null),
@@ -520,7 +708,8 @@
 
   return {
     EMBED_ORIGIN, THUMB_ORIGIN, STRINGS,
-    isValidVideoId, formatDuration, embedUrl, thumbUrl, watchUrl, searchUrl, safeSearchUrl, cleanResults,
+    isValidVideoId, formatDuration, embedUrl, thumbUrl, watchUrl, searchUrl, safeSearchUrl, cleanResults, isListMode,
+    queueNext, queuePrev, queueVisible, afterStop,
     parsePlayerMessage, commandMessage, listeningMessage, create,
   };
 });
