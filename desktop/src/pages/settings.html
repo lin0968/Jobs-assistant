@@ -13,16 +13,19 @@
       <label for="server">Assistant server address</label>
       <input type="text" id="server" spellcheck="false" autocomplete="off" placeholder="https://…">
       <div class="error" id="error" role="alert"></div>
-      <p class="muted">Example: https://abc123xyz-7870.proxy.runpod.net. Only https:// addresses are accepted.
-        Changing the server logs you out of the previous one.</p>
-      <p class="muted">Built-in default: <span id="default"></span></p>
+      <p class="muted">In use: <span id="source"></span></p>
+      <p class="muted">Normally leave this alone: the app finds the current server by itself. An address saved here
+        overrides that (for testing). Only https:// addresses are accepted. Changing the server logs you out of the
+        previous one.</p>
       <div class="row">
         <button class="primary" type="submit" id="save">Save</button>
-        <button type="button" id="reset">Use default</button>
+        <button type="button" id="reset">Use automatic address</button>
         <button type="button" id="cancel">Cancel</button>
       </div>
     </form>
     <p class="muted" id="version"></p>
+    <p class="muted" id="update" hidden><span id="updateText"></span>
+      <button type="button" id="restart">Restart to update</button></p>
   </main>
   <script src="settings.js"></script>
 </body>

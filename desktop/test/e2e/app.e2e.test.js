@@ -224,7 +224,7 @@ test('settings: change the server address (validated), old server cookies cleare
     await sw.click('#save');
     await closed;
     await win.waitForURL(`${S2}/login`, { timeout: 20000 });
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { server: S2 });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { version: 2, server: S2 });
     const left = await app.evaluate(async ({ session }) =>
       (await session.fromPartition('persist:assistant').cookies.get({ name: 'vv_session' })).length);
     assert.equal(left, 0);

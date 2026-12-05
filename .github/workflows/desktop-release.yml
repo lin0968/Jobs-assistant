@@ -1,0 +1,110 @@
+# Build the Windows desktop app and publish it to the PUBLIC releases repo, from which installed apps update
+# themselves (electron-updater reads latest.yml there). See docs/DESKTOP_APP.md "Releases".
+#
+#   tag vX.Y.Z (must equal desktop/package.json "version")  -> unit tests, installer, published release
+#   Actions -> Desktop release -> Run workflow (manual test)  -> unit tests, installer as a workflow artifact;
+#                                                               with "publish_draft": also a DRAFT release
+#                                                               (drafts are invisible to installed apps)
+#
+# The upload token is the Actions secret RELEASES_TOKEN: a fine-grained token for lin0968/Jobs-assistant-releases
+# only, permission Contents: read and write. It is used only in the publish step; the app contains no token.
+# No pull_request trigger: workflows from forks never see the secret.
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      publish_draft:
+        description: 'Also upload as a DRAFT release to lin0968/Jobs-assistant-releases'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      # The unit tests need no Electron binary; electron-builder fetches the Windows Electron itself.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.1'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Check tag and version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "app version: $version"
+          if [[ "$IS_TAG" == "true" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match desktop/package.json version $version"
+            exit 1
+          fi
+
+      - name: Check the built-in server address
+        run: |
+          if grep -q 'SERVING-POD-ID' app.config.json; then
+            if [[ "$IS_TAG" == "true" ]]; then
+              echo "::error::app.config.json defaultServer is still the placeholder; set the serving pod address first"
+              exit 1
+            fi
+            echo "::warning::app.config.json defaultServer is still the placeholder (allowed for test builds)"
+          fi
+
+      - name: Install packages
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build installer (no upload)
+        if: env.IS_TAG != 'true' && !inputs.publish_draft
+        run: npm run dist
+
+      - name: Build installer and publish
+        if: env.IS_TAG == 'true' || inputs.publish_draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          VV_RELEASE_TYPE: ${{ env.IS_TAG == 'true' && 'release' || 'draft' }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then echo "::error::Actions secret RELEASES_TOKEN is missing"; exit 1; fi
+          npm run release
+
+      - name: Check latest.yml and the update feed, checksums
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          exe="dist/$(node -p "require('./app.config.json').executableName")-Setup-$version.exe"
+          node scripts/check_latest_yml.js dist/latest.yml "$exe" "$version"
+          node scripts/check_feed.js dist/win-unpacked/resources/app-update.yml
+          ls -l dist/*.exe dist/latest.yml dist/*.blockmap
+          (cd dist && sha256sum *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt latest.yml)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ github.ref_name }}-${{ github.run_number }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap
+            desktop/dist/latest.yml
+            desktop/dist/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

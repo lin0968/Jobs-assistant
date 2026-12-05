@@ -1,24 +1,85 @@
 # Desktop app for Windows
 
 A small Windows app that shows the vision-voice assistant from our server in its own window: no browser,
-no models on the PC. It is an Electron shell around the server's page, installed per user from a normal
-setup `.exe` (Start menu and desktop icons, uninstaller in "Apps & features").
+no models on the PC. It is an Electron shell around the server's page. It is installed **once** per Windows user
+and then looks after itself: it **updates itself** from GitHub and **finds the current server address by
+itself**, so a non-technical user never needs to do anything after the first install.
 
-- Source: `desktop/` · Installer: `dist/VisionVoice-Setup-<version>.exe` (+ `.sha256`; not in git)
+- Source: `desktop/` · Releases (public): **https://github.com/lin0968/Jobs-assistant-releases/releases**
+- Installer: `VisionVoice-Setup-<version>.exe`, built and published by GitHub Actions
+  (`.github/workflows/desktop-release.yml`) when a tag `vX.Y.Z` is pushed.
 - Placeholder name **Vision Voice** and a placeholder icon (see "Name and icon").
-- **Unsigned.** Windows SmartScreen warns on first start: click **More info → Run anyway**.
+- **Unsigned.** Windows SmartScreen warns at the first install: **More info → Run anyway** (see "Unsigned
+  installer and SmartScreen").
 
-## Install
+## Install (once)
 
-1. Copy `VisionVoice-Setup-0.1.0.exe` to the PC. Optional: check the file with PowerShell:
-   `Get-FileHash .\VisionVoice-Setup-0.1.0.exe -Algorithm SHA256` must equal the `.sha256` file.
+1. Open https://github.com/lin0968/Jobs-assistant-releases/releases/latest and download
+   `VisionVoice-Setup-<version>.exe`. Optional check in PowerShell: `Get-FileHash .\VisionVoice-Setup-<version>.exe`
+   must equal the SHA-256 printed in the release's workflow run (step "Check latest.yml and the update feed,
+   checksums"; also in the run's artifact `SHA256SUMS.txt`).
 2. Double-click it. SmartScreen: **More info → Run anyway**.
-3. The installer needs **no admin rights**: it installs for the current Windows user into
-   `%LOCALAPPDATA%\Programs\Vision Voice` (you may pick another empty folder) and adds
-   **Start menu** and **desktop** shortcuts. Tick "Start Vision Voice" on the last page.
+3. That is all: **no questions, no admin rights**. It installs for the current Windows user into
+   `%LOCALAPPDATA%\Programs\vision-voice-desktop`, adds **Start menu** and **desktop** shortcuts and an entry in
+   "Apps & features", and starts the app.
 
-Requirements: Windows 10 or 11, 64-bit. An update is installed the same way, over the old version; the
-server address and the login are kept.
+Requirements: Windows 10 or 11, 64-bit.
+
+## Updates (automatic)
+
+- The app checks for a new version **10 s after it starts and every 6 hours** while it runs, at
+  `github.com/lin0968/Jobs-assistant-releases` (public: no token, no account).
+- A new version is **downloaded in the background**. Before it is used, electron-updater checks it against
+  the **sha512** in the release's `latest.yml`; both come over **HTTPS** only (the app also refuses to enable
+  updates if its built-in feed is not GitHub/HTTPS).
+- It is **installed when the user quits the app** (silently, per user, no admin prompt, no questions). The next
+  start is the new version. Settings and the login are kept.
+- A small **notification "Vision Voice x.y.z is ready"** appears once; clicking it (or **App → Restart to
+  update**, or the button in Settings) restarts into the new version at once.
+- Only published releases count: drafts and pre-releases are ignored; there are no downgrades.
+- Offline or GitHub unreachable: nothing happens; the next check tries again.
+- Downloads are cached in `%LOCALAPPDATA%\vision-voice-desktop-updater` (removed after installing).
+
+## Server address (automatic)
+
+Every app reads a small file with the current server address:
+**`server.json` in the releases repo**, fetched from
+`https://raw.githubusercontent.com/lin0968/Jobs-assistant-releases/main/server.json`:
+
+```json
+{ "server": "https://<SERVING_POD_ID>-7870.proxy.runpod.net" }
+```
+
+- Read at every start (up to 5 s; the window shows "Connecting…" meanwhile), every 6 hours, and when the
+  offline screen retries (at most once a minute: so if the server moved, the offline screen finds the new one).
+- Only **`https://<name>.proxy.runpod.net`** addresses are accepted from the file (default port, no path, no user
+  name/password; a custom domain would need a new app release); the file must be valid JSON with
+  `server`, at most 4 KB. Anything else is ignored and logged.
+- The address in use, in this order: (1) an address the user saved in **Settings** (an override, for testing),
+  (2) `server.json` read now, (3) the **last address read** from it (`%APPDATA%\Vision Voice\server-cache.json`)
+  when GitHub cannot be reached, (4) the **built-in default** (`defaultServer` in `desktop/app.config.json`).
+- Switching to another address logs out of the old one (its cookies are deleted).
+
+**Change the address for all installed apps** (e.g. after creating a new serving pod):
+
+1. Make sure the new server works (`https://<NEW_POD_ID>-7870.proxy.runpod.net/login` in a browser).
+2. GitHub → `lin0968/Jobs-assistant-releases` → `server.json` → ✏️ Edit → put the new address → **Commit changes**.
+3. Done. Running apps switch within 6 hours, or at once when they show the offline screen (old server gone)
+   or are restarted. GitHub's raw file cache can delay it by up to ~5 minutes.
+4. Keep the old server running until the users have switched, if you can (a few minutes is enough for apps
+   that are restarted or offline; apps that stay open on a working old server switch at the next 6-hour check).
+
+Also update `defaultServer` in `desktop/app.config.json` with the next release (it is only used when an app
+has never been able to read `server.json`).
+
+**Settings (for testing).** **App → Settings…** shows the address in use and where it comes from. Saving an
+address there overrides the automatic address (any `https://` address, not only RunPod; `http://` only for
+`localhost`); **Use
+automatic address** removes the override. The setting is stored in `%APPDATA%\Vision Voice\settings.json`
+(`{"version": 2, "server": ...}`; nothing else, never passwords).
+
+The server needs no change for a new pod address: it accepts requests from its own RunPod proxy origin
+automatically (built from `RUNPOD_POD_ID`). For a custom domain set `VV_PUBLIC_ORIGIN` on the server.
 
 ## Use
 
@@ -37,30 +98,94 @@ server address and the login are kept.
   the pod is stopped, or the app on the pod is still starting, which takes a few minutes). It retries every
   15 s by itself and has a **Retry** button and a **Server settings…** button.
 - Menu (press **Alt** if the menu bar is hidden): **App → Settings… (Ctrl+,)**, Reload (Ctrl+R), zoom,
-  full screen, Quit; **Help → About** (version, server, Electron version).
-
-## Change the server address
-
-The pod address changes when a new pod is made. **App → Settings…** (or **Server settings…** on the offline
-screen), enter the new address, **Save**.
-
-- Format: `https://<POD_ID>-7870.proxy.runpod.net` (a bare host name is completed with `https://`). Only
-  `https://` is accepted (`http://` only for `localhost`, for development); no path, no user name/password.
-- Changing the server logs you out of the previous one (its cookies are deleted).
-- **Use default** restores the built-in address. The setting is stored in
-  `%APPDATA%\Vision Voice\settings.json` (only the address, nothing else).
-- To change the **built-in default** for new installations: edit `defaultServer` in
-  `desktop/app.config.json` and rebuild.
-
-The server needs no change for a new pod address: it accepts requests from its own RunPod proxy origin
-automatically (built from `RUNPOD_POD_ID`). For a custom domain set `VV_PUBLIC_ORIGIN` on the server.
-
+  full screen, Quit; **Help → About** (version, server and where the address comes from, update status,
+  Electron version). When an update is ready, **App → Restart to update (x.y.z)** appears at the top.
 ## Uninstall
 
-**Settings → Apps → Installed apps → Vision Voice → Uninstall** (or Start menu → right-click → Uninstall). It
-removes the program folder, both shortcuts and the "Apps & features" entry, and then asks whether to also
-remove your settings and login data (`%APPDATA%\Vision Voice`; default: keep). A silent uninstall
-(`"Uninstall Vision Voice.exe" /S`) keeps them.
+**Settings → Apps → Installed apps → Vision Voice → Uninstall** (or Start menu → right-click → Uninstall).
+It removes the program folder, both shortcuts and the "Apps & features" entry, without questions. Settings and
+the login cookie in `%APPDATA%\Vision Voice` are **kept** (so a reinstall continues where it left off); delete
+that folder by hand to remove them too.
+
+## One-time migration from 0.1.0
+
+Version 0.1.0 (installed from a copied `.exe`, December 2026) cannot update itself. On each PC that has it:
+
+1. Download and run `VisionVoice-Setup-0.2.0.exe` (or newer) once, as in "Install" (SmartScreen: More info → Run
+   anyway). Close the old app first, or the installer asks to.
+2. The new installer finds 0.1.0 (it uses the same registry key, `com.example.visionvoice`), removes it silently
+   **keeping settings and login**, and installs the new version into `%LOCALAPPDATA%\Programs\vision-voice-desktop`
+   (0.1.0 was in `...\Programs\Vision Voice`, which is removed). One "Apps & features" entry remains.
+3. The server address that was typed into 0.1.0's Settings is **not** kept as an override: it becomes the "last
+   known" address and the app follows `server.json` from then on. Still logged in if that is the same server.
+
+From then on every update is automatic.
+
+## Releases (how a new version gets to the PCs)
+
+```
+git tag vX.Y.Z  ──push──▶  GitHub Actions (Windows runner, lin0968/Jobs-assistant)
+                            npm ci → unit tests → electron-builder NSIS → upload with RELEASES_TOKEN
+                                                        │
+                                                        ▼
+                     lin0968/Jobs-assistant-releases: release vX.Y.Z
+                     VisionVoice-Setup-X.Y.Z.exe, .exe.blockmap, latest.yml
+                                                        │  (HTTPS, public, no token)
+                                                        ▼
+                     installed apps: check every 6 h → download → verify sha512 → install on quit
+```
+
+- Workflow: `.github/workflows/desktop-release.yml` in the code repo. Triggers: a pushed tag `v*.*.*`, or
+  **Actions → Desktop release → Run workflow** (manual test: builds the installer as a downloadable workflow
+  artifact; with **publish_draft** also as a *draft* release, which installed apps ignore).
+- Checks before publishing: the tag must equal `desktop/package.json` `version`; for a tag, `defaultServer`
+  must not be the placeholder; unit tests; after the build, `latest.yml` must match the installer (size,
+  sha512) and the app's update feed must point at the releases repo over HTTPS.
+- The upload token is the Actions secret **`RELEASES_TOKEN`** in `lin0968/Jobs-assistant`: a fine-grained personal
+  access token with access to **only** `lin0968/Jobs-assistant-releases`, permission **Contents: read and write**
+  (nothing else). It is passed only to the publish step; there is no `pull_request` trigger, so forks never see
+  it. The app itself contains no token.
+- Everyone with write access to the releases repo controls what all apps install and which server they use:
+  keep that repo to yourself, with two-factor authentication on the GitHub account.
+
+### Publish a new version (one tag)
+
+On the development pod, after the change is merged into `master`:
+
+```bash
+cd /workspace/vision-voice
+# 1. raise the version (x.y.z) in desktop/package.json, commit:
+sed -i 's/"version": "0.2.0"/"version": "0.2.1"/' desktop/package.json
+git commit -am "Desktop 0.2.1" && git push origin master
+# 2. tag and push the tag: this starts the release
+git tag v0.2.1 && git push origin v0.2.1
+```
+
+Then watch **Actions → Desktop release** (about 10 minutes). When it is green, the release is live; apps pick it
+up within 6 hours and install it at their next quit. If the workflow fails before publishing nothing is
+released: fix, then move the tag (`git tag -f v0.2.1 && git push -f origin v0.2.1`) or use the next version.
+A broken release cannot be "un-installed" from PCs: publish a fixed **higher** version (apps never downgrade).
+To stop a bad release from spreading, delete it (or mark it draft) in the releases repo at once.
+
+### Token renewal (yearly)
+
+`RELEASES_TOKEN` expires after 1 year (GitHub e-mails a reminder). Create a new fine-grained token with the same
+settings (only `lin0968/Jobs-assistant-releases`, Contents: read and write) and replace the secret value under
+`lin0968/Jobs-assistant` → Settings → Secrets and variables → Actions. The installed apps are not affected (they
+never use the token); only publishing stops while it is expired (the workflow says "Bad credentials").
+
+## Unsigned installer and SmartScreen
+
+The installer and the app are **not code-signed** (no certificate).
+
+- First install: SmartScreen shows "Windows protected your PC" → **More info → Run anyway**. Some browsers also
+  warn when downloading an uncommon `.exe` ("Keep" / "Keep anyway").
+- **Updates do not show SmartScreen**: the app downloads and starts the installer itself, without the browser's
+  "downloaded from the internet" mark. The integrity check is the sha512 from `latest.yml` (over HTTPS from
+  GitHub), not a signature.
+- Company PCs with strict policies (AppLocker, Smart App Control "on") may block unsigned apps entirely.
+- To remove the warnings: buy a code-signing certificate (or use Azure Trusted Signing), configure it in
+  `desktop/electron-builder.config.js` and the workflow; electron-updater then also verifies the publisher.
 
 ## How it works with the server (security)
 
@@ -80,49 +205,52 @@ remove your settings and login data (`%APPDATA%\Vision Voice`; default: keep). A
 - Navigation is limited to the configured origin (same scheme, host and port); `file:`, `javascript:` and
   custom schemes are blocked; pop-ups are never opened as app windows.
 - Electron fuses in the shipped exe: RunAsNode off, NODE_OPTIONS and inspector arguments off, app only from
-  `app.asar`, cookie encryption on. No auto-update, no telemetry, DevTools off.
-
+  `app.asar`, cookie encryption on. No telemetry, DevTools off.
+- Self-update and the published server address: only HTTPS from GitHub (see "Updates" and "Server address");
+  the app contains no token or account and sends nothing except normal HTTPS requests for those files.
 ## Versions and licences
 
 | Component | Version | Licence | Where |
 |---|---|---|---|
 | **Electron** (pinned, exact) | **45.3.3** (released 2026-11-16; Chromium and Node.js inside) | **MIT**; Chromium and its parts under BSD-3-Clause and other open-source licences, listed in `LICENSES.chromium.html` | shipped (`LICENSE.electron.txt` and `LICENSES.chromium.html` are installed next to the exe) |
-| electron-builder | 26.18.0 | MIT | build only |
-| NSIS (makensis, from electron-builder's cache) | 3.0.4.1 | zlib/libpng licence (+ bzip2 / CPL parts) | build only; its installer stub is in the setup exe |
+| **electron-updater** | **6.8.11** | MIT | shipped (inside `app.asar`, with its small dependencies) |
+| electron-builder | 26.18.0 | MIT | build only (CI) |
+| NSIS (from electron-builder) | 3.0.4.1 | zlib/libpng licence (+ bzip2 / CPL parts) | build only; its installer stub is in the setup exe |
 | resedit | 3.1.0 | MIT | build only (exe icon and version info) |
 | Node.js | 26.13.1 LTS | MIT | build only |
 | playwright-core | 1.65.1 | Apache-2.0 | tests only |
 
 All npm packages are pinned exactly in `desktop/package.json` and `desktop/package-lock.json`. Electron is
-updated by changing the version there, running the build (which updates the lock file) and the tests.
+updated by changing the version there, running `npm install` in the build folder (updates the lock file) and
+the tests.
 
 ## Name and icon (placeholders)
 
-- Name, app ID, exe name, publisher, default server: **`desktop/app.config.json`** (one place).
+- Name, app ID, exe name, publisher, default server, server config URL, releases repo:
+  **`desktop/app.config.json`** (one place).
 - Icon: replace **`desktop/build/icon.ico`** (multi-size 16–256 px; used for the exe, shortcuts, installer
   and uninstaller) and **`desktop/build/icon.png`** (512 px). `desktop/scripts/make_placeholder_icon.py` only
   draws the placeholder.
-- Changing `productName` changes the install folder and the profile folder (`%APPDATA%\<productName>`):
-  users of the old name then start with the default server and must log in again.
-
-## Build (route A: on the RunPod pod, Linux, no Wine)
+- Changing `productName` changes the profile folder (`%APPDATA%\<productName>`): users must log in again.
+  **Never change `appId`**: it is also the installer's registry key; a new one would install a second app
+  instead of updating the old one.
+## Build and test on the pod (Linux)
 
 ```bash
 cd /workspace/vision-voice
-bash desktop/scripts/build.sh          # unit tests + installer -> dist/ (+ installer checks)
+bash desktop/scripts/build.sh          # unit tests + Windows app folder + checks
 bash desktop/scripts/build.sh e2e      # end-to-end tests (needs xvfb + Electron's libraries, see below)
 bash desktop/scripts/build.sh all      # everything
 ```
 
+- **The installer is built by CI** (Windows runner): electron-builder's NSIS target needs Wine on Linux to make
+  the uninstaller. On the pod `build.sh` builds the Windows app folder (`win-unpacked`, Electron 45.3.3 for
+  Windows) and checks it with `desktop/scripts/verify_build.sh` (exe icon and version info, fuses, `app.asar`
+  contents incl. electron-updater). If Wine is installed, `build.sh` also builds the installer and checks
+  `latest.yml` (not published).
 - The script downloads Node.js 26.13.1 (sha256-checked) and the npm packages, builds in
   `/root/.vv-desktop-build` on the container disk (the network volume is slow with many small files) and
   keeps the downloads in `.cache/desktop` on the volume (~0.5 GB). After a pod restart a rebuild takes ~2 min.
-- Steps: electron-builder packs the Windows app folder (`win-unpacked`, Electron 45.3.3 for Windows), sets the
-  fuses, `desktop/scripts/after-pack.js` sets the exe's icon and version info (resedit), then **makensis**
-  builds the installer from `desktop/installer/installer.nsi`; `desktop/scripts/verify_installer.sh` checks
-  the result. electron-builder's own NSIS target was not used because on Linux it needs Wine (it runs the
-  installer to extract the uninstaller); our script lets the installer write its uninstaller on the PC.
-- The output: `dist/VisionVoice-Setup-<version>.exe` and `.sha256`. Size ~105 MB.
 - E2E prerequisites (installed once per pod start, container disk):
   `apt-get install -y --no-install-recommends xvfb xauth libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64
   libcups2t64 libdrm2 libgtk-3-0t64 libgbm1 libasound2t64 libxkbcommon0 libxcomposite1 libxdamage1
@@ -133,34 +261,35 @@ bash desktop/scripts/build.sh all      # everything
   `.cache/desktop/electron/`):
   `mkdir -p /root/.cache/electron && cp -r <repo>/.cache/desktop/electron/. /root/.cache/electron/`,
   or let `node node_modules/electron/install.js` (run in the build folder's `app/`) download it again.
-- A second checkout (e.g. a worktree) must use its own build folder (`VV_DESKTOP_BUILD_DIR=/root/.vv-desktop-build-v3`)
-  so it does not overwrite another session's build.
+- A second checkout (e.g. a worktree) must use its own build folder (`VV_DESKTOP_BUILD_DIR=/root/.vv-desktop-build-<name>`)
+  so it does not overwrite another session's build. The fake server of the e2e tests starts much faster from the
+  container-disk copy of the venv: in a worktree, point the git-ignored `.venv` symlink at `/root/.vv-local/venv`.
 
-### Route B: on a Windows PC (alternative)
+### On a Windows PC (alternative, e.g. to test a build before tagging)
 
-Install Node.js 26 LTS and NSIS 3 (nsis.sourceforge.io), then in PowerShell, in a copy of `desktop\`:
+Install Node.js 26 LTS, then in PowerShell, in a copy of `desktop\`:
 
 ```powershell
 npm ci
 npm test
-npm run pack                                     # -> dist\win-unpacked
-& "C:\Program Files (x86)\NSIS\makensis.exe" -INPUTCHARSET UTF8 `
-  "-DPRODUCT_NAME=Vision Voice" "-DAPP_ID=com.example.visionvoice" "-DEXE_NAME=VisionVoice" `
-  "-DVERSION=0.1.0" "-DPUBLISHER=Vision Voice (placeholder)" "-DSRC_DIR=$PWD\dist\win-unpacked" `
-  "-DICON=$PWD\build\icon.ico" "-DOUT_FILE=$PWD\dist\VisionVoice-Setup-0.1.0.exe" installer\installer.nsi
+npm run dist                                     # -> dist\VisionVoice-Setup-<version>.exe + latest.yml (not uploaded)
 npm start                                        # run the app unpackaged (development)
 ```
-
-(The values must match `app.config.json` and `package.json`.)
 
 ## Tests
 
 | Test | What | Command |
 |---|---|---|
-| Unit (9) | address validation, navigation/permission decisions, offline detection, settings file | `bash desktop/scripts/build.sh test` |
-| End-to-end (5) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`, ports 7871–7874, temp users files; never the live service): login, cookie flags and 12 h lifetime, still logged in after an app restart, logout, Origin sent and accepted; offline screen, retry, 502 page; external links → browser; camera/mic granted only to the server (fake devices), refused for another origin, notifications/geolocation denied; settings validation, server change clears the old cookies; server page has no app/Node API | `bash desktop/scripts/build.sh e2e` |
-| Installer (19) | PE file, `asInvoker` manifest (no admin), contents and licences, per-user folder, uninstaller, shortcuts, HKCU entry, exe icon and version info, fuses, `app.asar` contents | runs after every build |
+| Unit (42) | address validation, navigation/permission decisions, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token) | `bash desktop/scripts/build.sh test` (also in CI) |
+| End-to-end (13 + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
+| Build checks (11) | exe icon and version info, fuses, `app.asar` contents incl. electron-updater, update feed (NSIS builds) | after every `build.sh` build |
+| CI checks | tag = version, no placeholder server in a tagged release, unit tests, `latest.yml` size/sha512 = installer, update feed = releases repo over https | every workflow run |
 | Server | cookie attributes incl. `Max-Age=43200`; Origin rules for RunPod | `.venv/bin/python -m pytest -q tests/test_auth.py tests/test_proxy.py` |
+
+Self-update and the published address are switched off in the unpackaged app (tests, `npm start`); the e2e
+tests point the app at their own config file with `VV_DESKTOP_SERVER_CONFIG_URL` (accepted, with
+`http://localhost`, only in the unpackaged app). `VV_DESKTOP_NO_UPDATE=1` switches self-update off in an
+installed app too.
 
 The end-to-end tests run Chromium with `--no-sandbox` because the pod runs everything as root; the app's own
 web-content sandbox is still on. The tests run the unpackaged app (Playwright needs the inspector, which the
@@ -168,25 +297,21 @@ fuses switch off in the shipped exe).
 
 ### Tested on real Windows
 
-**2026-12-01, installer 0.1.0** (sha256 `4f93a029…6440d2`), against the live server on the RunPod pod
-(`https://mwfah3s79bjfuo-7870.proxy.runpod.net`), tested by the user: **install, login, voice with camera,
-logout: all work.**
+**2026-12-01, installer 0.1.0** (sha256 `4f93a029…6440d2`), against the live server on the RunPod pod,
+tested by the user: **install, login, voice with camera, logout: all work.**
 
-Not yet checked on Windows (from the list below): still logged in after closing and reopening the app, the
-warning when Windows blocks the microphone, external links, the settings screen, uninstall.
+**0.2.0 (self-update): not yet tested on Windows.** Checklist for the first real releases:
 
-### Manual check on Windows (not possible on the pod)
-
-1. Install: no admin prompt; Start menu + desktop icon with the app icon; app starts.
-2. Log in; close and reopen the app: still logged in. 登出 → login page.
-3. Talk / camera: works; switch off "Let desktop apps access your microphone" → the app's warning with the
-   button to Windows settings appears; switch it on again.
-4. A link to another site opens in the default browser.
-5. Settings: wrong address (`http://example.org`) refused; a dead address → offline screen with retry.
-6. Uninstall from "Apps & features": program folder and shortcuts gone; answer the data question.
+1. Install 0.2.0 over 0.1.0: no questions, no admin prompt; one "Apps & features" entry; still logged in.
+2. Help → About: server "(published)", "Automatic updates: on".
+3. Publish 0.2.1 (tag). Within ~10 s of the next app start: About shows the download; the notification
+   "Vision Voice 0.2.1 is ready" appears; App → Restart to update → the app comes back as 0.2.1.
+4. Publish 0.2.2; this time just quit the app (Alt → App → Quit) and start it again a minute later: 0.2.2.
+5. Change `server.json` to a dead address and back: the offline screen, then the real server again after Retry.
+6. Uninstall: program folder and shortcuts gone, no questions; `%APPDATA%\Vision Voice` kept.
 
 ## Limitations
 
-- Unsigned (SmartScreen warning; a code-signing certificate would remove it).
-- No auto-update: install a new version over the old one.
+- Unsigned (SmartScreen warning at the first install; see above).
 - Windows 64-bit only (the same code runs on macOS/Linux with `npm start`, but no installers are built).
+- The e2e tests run on the pod, not in CI (they need the Python server with fake models).

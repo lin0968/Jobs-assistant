@@ -1,6 +1,6 @@
 {
   "name": "vision-voice-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Desktop app for the vision-voice assistant (shows the assistant from the server; no models on this computer)",
   "author": "Vision Voice (placeholder)",
@@ -10,7 +10,12 @@
     "start": "electron .",
     "test": "node --test test/unit/",
     "e2e": "node --test --test-concurrency=1 test/e2e/",
-    "pack": "electron-builder --win dir --x64 --config electron-builder.config.js --publish never"
+    "pack": "electron-builder --win dir --x64 --config electron-builder.config.js --publish never",
+    "dist": "electron-builder --win nsis --x64 --config electron-builder.config.js --publish never",
+    "release": "electron-builder --win nsis --x64 --config electron-builder.config.js --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
     "electron": "45.3.3",
