@@ -1,6 +1,7 @@
 """Configuration. Non-secret values only; every value can be overridden by an environment variable.
 
-This app needs no secrets: the login is done by Caddy (basic_auth) in front of 127.0.0.1.
+The only secret the app may use is the optional YouTube Data API key: it is never in this file or in git.
+It is read at start from $VV_YOUTUBE_API_KEY or from the file named by $VV_YOUTUBE_API_KEY_FILE (see vv/music.py).
 """
 from __future__ import annotations
 
@@ -60,6 +61,22 @@ class Config:
     image_source: str = _env("VV_IMAGE_SOURCE", "browser")
     ipcam_mode: str = _env("VV_IPCAM_MODE", "http_snapshot")  # rtsp | http_snapshot | relay_push
     ipcam_url: str = _env("VV_IPCAM_URL", "")  # credentials must NOT go here in git; use the env
+
+    # --- language ---
+    # Automatic speech language: Mandarin only when the Chinese score (zh + yue) reaches this and beats English;
+    # anything less clear is treated as English.
+    lang_zh_min: float = float(_env("VV_LANG_ZH_MIN", "0.5"))
+
+    # --- music (YouTube Data API v3, server-side search; the page embeds the official player) ---
+    # Key file: one line with the key, created by the user outside the repo (0600). Path only here, never the key.
+    youtube_api_key_file: Path = Path(_env("VV_YOUTUBE_API_KEY_FILE", "/workspace/vv-secrets/youtube_api_key"))
+    music_enabled: bool = _env("VV_MUSIC", "1") == "1"
+    music_region: str = _env("VV_MUSIC_REGION", "TW")
+    music_cache_s: int = int(_env("VV_MUSIC_CACHE_S", str(6 * 3600)))       # same query within 6 h: no API call
+    music_cache_max: int = int(_env("VV_MUSIC_CACHE_MAX", "500"))
+    music_rate_per_hour: int = int(_env("VV_MUSIC_RATE_PER_HOUR", "30"))      # searches per login session
+    music_quota_backoff_s: int = int(_env("VV_MUSIC_QUOTA_BACKOFF_S", "600"))  # after a quota/API error
+    music_timeout_s: float = float(_env("VV_MUSIC_TIMEOUT_S", "6"))
 
     # --- web ---
     # Bind address: 127.0.0.1 behind Caddy (default); 0.0.0.0 on RunPod (its HTTPS proxy reaches the pod).

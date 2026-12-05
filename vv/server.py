@@ -40,8 +40,10 @@ MAX_AUDIO_SECONDS = 60
 MAX_TEXT_CHARS = 1000
 COOKIE = "vv_session"
 # Static files: the login page may load only these without a session.
-PUBLIC_STATIC = {"style.css", "login.js"}
-PRIVATE_STATIC = {"app.js", "core.js"}
+PUBLIC_STATIC = {"style.css", "login.js", "i18n.js"}
+PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "sections.css"}
+# Section modules (static/sections/): one file per section; integrations are added here later.
+SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
 # (application/wasm is needed for streaming WebAssembly compilation).
 VENDOR_STATIC = {
@@ -94,8 +96,15 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 
 # 'wasm-unsafe-eval' allows compiling WebAssembly only (the in-browser voice-activity detector); JS eval stays
 # blocked.
-CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; "
-       "media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+# Music (UI v3): frame-src allows only the official embedded YouTube player from the cookie-less domain; img-src
+# adds YouTube's thumbnail host. No YouTube script runs in this page (the player is driven by postMessage) and the
+# search API is called by the server, so script-src and connect-src are unchanged. No Referrer-Policy header: the
+# embedded player refuses to play without a referrer (the browser default sends only the origin cross-site).
+YT_EMBED_ORIGIN = "https://www.youtube-nocookie.com"
+YT_THUMB_ORIGIN = "https://i.ytimg.com"
+CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; "
+       f"img-src 'self' blob: data: {YT_THUMB_ORIGIN}; media-src 'self' blob:; connect-src 'self'; "
+       f"frame-src {YT_EMBED_ORIGIN}; object-src 'none'; base-uri 'none'; "
        "frame-ancestors 'none'; form-action 'self'")
 
 
@@ -249,6 +258,14 @@ async def static_file(name: str, request: Request):
     elif name not in PUBLIC_STATIC:
         raise HTTPException(status_code=404, detail="Not found.")
     return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/static/sections/{name}")
+async def section_file(name: str, request: Request):
+    require_session(request)
+    if name not in SECTION_STATIC:
+        raise HTTPException(status_code=404, detail="Not found.")
+    return FileResponse(STATIC / "sections" / name, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/static/vendor/{name}")

@@ -8,18 +8,22 @@
 })(typeof self !== "undefined" ? self : this, function () {
   // ---------------------------------------------------------------- state machine
   // States shown by the orb. "paused" = listening stopped automatically after no speech (a kind of muted).
-  const STATES = ["idle", "listening", "hearing", "thinking", "speaking", "muted", "paused", "error"];
+  // "music" = a YouTube song plays in the chat: voice detection is paused so the music does not trigger it.
+  const STATES = ["idle", "listening", "hearing", "thinking", "speaking", "muted", "paused", "error", "music"];
 
   // transitions[state][event] = next state. Events not listed leave the state unchanged.
   const T = {
-    idle:      { start: "listening", holdStart: "hearing", mute: "muted", fail: "error", send: "thinking" },
-    listening: { speechStart: "hearing", holdStart: "hearing", mute: "muted", timeout: "paused", fail: "error", send: "thinking" },
+    idle:      { start: "listening", holdStart: "hearing", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
+    listening: { speechStart: "hearing", holdStart: "hearing", mute: "muted", timeout: "paused", fail: "error", send: "thinking", musicStart: "music" },
     hearing:   { speechEnd: "thinking", misfire: "listening", holdCancel: "listening", mute: "muted", fail: "error" },
-    thinking:  { firstAudio: "speaking", replyDone: "listening", turnError: "listening", mute: "muted", fail: "error", send: "thinking" },
-    speaking:  { playEnd: "listening", stop: "listening", mute: "muted", fail: "error", send: "thinking" },
-    muted:     { unmute: "listening", fail: "error", send: "thinking" },
-    paused:    { unmute: "listening", start: "listening", mute: "muted", fail: "error", send: "thinking" },
-    error:     { retry: "listening", unmute: "listening", mute: "muted", send: "thinking" },
+    thinking:  { firstAudio: "speaking", replyDone: "listening", turnError: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
+    speaking:  { playEnd: "listening", stop: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
+    muted:     { unmute: "listening", fail: "error", send: "thinking", musicStart: "music" },
+    paused:    { unmute: "listening", start: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
+    error:     { retry: "listening", unmute: "listening", mute: "muted", send: "thinking", musicStart: "music" },
+    // music: the end of the song (or Stop) and the mic button (unmute/start) bring listening back; hold-to-talk too.
+    music:     { musicEnd: "listening", unmute: "listening", start: "listening", holdStart: "hearing", mute: "muted",
+                 fail: "error", send: "thinking" },
   };
 
   function next(state, event) {
@@ -58,6 +62,7 @@
     muted: "已靜音 Muted",
     paused: "已暫停，點一下繼續 Paused – tap to resume",
     error: "發生錯誤 Error",
+    music: "播放音樂中 Playing music",
     hold: "按住圓球說話 Hold the orb to talk",   // listening/idle in hold-to-talk mode
   };
 
@@ -95,6 +100,7 @@
     cameraId:   { def: "", ok: (v) => typeof v === "string" && v.length <= 200 },  // "" | "user" | "environment" | deviceId
     transcript: { def: true, ok: (v) => typeof v === "boolean" },
     autoPauseMin: { def: 2, ok: (v) => [0, 1, 2, 5].includes(v) },              // 0 = never
+    uiLang:     { def: "en", ok: (v) => v === "en" || v === "zh" },             // interface: English first / 中文 first
   };
 
   function defaults() {

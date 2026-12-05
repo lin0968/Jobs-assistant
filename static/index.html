@@ -7,9 +7,18 @@
   <title>Vision Voice</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/sections.css">
+  <link rel="stylesheet" href="/static/music.css">
   <script src="/static/vendor/ort.wasm.min.js" defer></script>
   <script src="/static/vendor/vad.bundle.min.js" defer></script>
+  <script src="/static/i18n.js" defer></script>
   <script src="/static/core.js" defer></script>
+  <script src="/static/music.js" defer></script>
+  <script src="/static/sections.js" defer></script>
+  <script src="/static/sections/cloud_camera.js" defer></script>
+  <script src="/static/sections/cloud_drive.js" defer></script>
+  <script src="/static/sections/documents.js" defer></script>
+  <script src="/static/sections/smart_butler.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -18,14 +27,18 @@
     <span id="micLive" class="mic-live" data-mic="on" hidden role="status"><span class="dot" aria-hidden="true"></span><span class="ml-zh" id="micZh">麥克風開啟 </span><span id="micEn">Mic on</span></span>
     <span id="status" class="conn" data-state="loading">Starting…</span>
     <span class="spacer"></span>
+    <div id="nowPlaying" class="now-playing" hidden></div><!-- music.js: now-playing pill (pause / stop) -->
     <span id="who" class="who"></span>
+    <button id="sectionsBtn" class="icon-btn" type="button" aria-label="Sections 功能" title="Sections 功能">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+    </button>
     <button id="settingsBtn" class="icon-btn" type="button" aria-label="設定 Settings" title="設定 Settings" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
     </button>
     <button id="logout" class="ghost logout" type="button" title="Log out">登出</button>
   </header>
 
-  <main class="stage">
+  <main class="stage" id="home" data-section="home">
     <div class="viewer" id="viewer" hidden>
       <video id="video" playsinline muted autoplay hidden></video>
       <img id="photo" alt="Uploaded photo" hidden>
@@ -59,6 +72,8 @@
       </form>
     </section>
   </main>
+  <!-- sections.js: launcher (#/sections) and section pages (#/camera, #/drive, #/documents, #/butler) -->
+  <div id="sectionsRoot" class="sections-root" hidden></div>
 
   <dialog id="settings" class="settings" aria-labelledby="settingsTitle">
     <form method="dialog" id="settingsForm">
