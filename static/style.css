@@ -186,3 +186,13 @@ body.no-transcript .chat-panel details { display: none; }
 .login-card .primary { margin-top: 1rem; justify-content: center; }
 .login-error { color: var(--rec); font-size: .9rem; margin: .5rem 0 0; }
 .login-notice { background: var(--user); border-radius: 10px; padding: .5rem .75rem; font-size: .9rem; margin: 0 0 .5rem; }
+
+/* ---------- narrow phones (UI v3): header with sections button, music pill and mic badge must fit ---------- */
+@media (max-width: 480px) {
+  .top { gap: .3rem; }
+  .top h1 { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .top .icon-btn { padding: .3rem; }
+  .top .logout { font-size: .85rem; padding: .35rem .45rem; }
+  .mic-live { padding: .3rem; }
+  .mic-live > span:not(.dot) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
