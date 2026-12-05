@@ -41,11 +41,11 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
           cache: npm
@@ -80,14 +80,21 @@ jobs:
         if: env.IS_TAG != 'true' && !inputs.publish_draft
         run: npm run dist
 
-      - name: Build installer and publish
+      # Releases repo: a DRAFT release for v<version> first (drafts need no tag), electron-builder uploads into it,
+      # then (tags only, after the checks) the tag is created on the releases repo's main branch and the draft is
+      # published. electron-builder alone would create a published release with a tag that only exists in this
+      # repo, which GitHub refuses ("Published releases must have a valid tag").
+      - name: Create or reuse the draft release
         if: env.IS_TAG == 'true' || inputs.publish_draft
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          VV_RELEASE_TYPE: ${{ env.IS_TAG == 'true' && 'release' || 'draft' }}
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then echo "::error::Actions secret RELEASES_TOKEN is missing"; exit 1; fi
-          npm run release
+        run: node scripts/github_release.js ensure-draft
+
+      - name: Build installer and upload to the draft
+        if: env.IS_TAG == 'true' || inputs.publish_draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: npm run release
 
       - name: Check latest.yml and the update feed, checksums
         run: |
@@ -98,7 +105,19 @@ jobs:
           ls -l dist/*.exe dist/latest.yml dist/*.blockmap
           (cd dist && sha256sum *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt latest.yml)
 
-      - uses: actions/upload-artifact@v4
+      - name: Publish the release (tag on the releases repo's main)
+        if: env.IS_TAG == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: node scripts/github_release.js publish
+
+      - name: Verify the published release and the public latest.yml
+        if: env.IS_TAG == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: node scripts/github_release.js verify
+
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ github.ref_name }}-${{ github.run_number }}
           path: |

@@ -125,7 +125,8 @@ From then on every update is automatic.
 
 ```
 git tag vX.Y.Z  ──push──▶  GitHub Actions (Windows runner, lin0968/Jobs-assistant)
-                            npm ci → unit tests → electron-builder NSIS → upload with RELEASES_TOKEN
+                            npm ci → unit tests → draft release → electron-builder NSIS, upload into the
+                            draft → checks → tag on the releases repo's main → publish → verify (RELEASES_TOKEN)
                                                         │
                                                         ▼
                      lin0968/Jobs-assistant-releases: release vX.Y.Z
@@ -135,12 +136,22 @@ git tag vX.Y.Z  ──push──▶  GitHub Actions (Windows runner, lin0968/Job
                      installed apps: check every 6 h → download → verify sha512 → install on quit
 ```
 
-- Workflow: `.github/workflows/desktop-release.yml` in the code repo. Triggers: a pushed tag `v*.*.*`, or
+- Workflow: `.github/workflows/desktop-release.yml` in the code repo (actions on Node 24: checkout, setup-node,
+  upload-artifact v7). Triggers: a pushed tag `v*.*.*`, or
   **Actions → Desktop release → Run workflow** (manual test: builds the installer as a downloadable workflow
   artifact; with **publish_draft** also as a *draft* release, which installed apps ignore).
 - Checks before publishing: the tag must equal `desktop/package.json` `version`; for a tag, `defaultServer`
   must not be the placeholder; unit tests; after the build, `latest.yml` must match the installer (size,
   sha512) and the app's update feed must point at the releases repo over HTTPS.
+- Release handling (`desktop/scripts/github_release.js`): the tag `vX.Y.Z` exists only in the code repo, so the
+  workflow first creates a **draft** release in the releases repo (drafts need no tag), electron-builder uploads
+  the installer, `.blockmap` and `latest.yml` into it, and only after the checks the script creates the tag
+  `vX.Y.Z` on the releases repo's `main` and publishes the draft as the latest release; a last step downloads
+  `latest.yml` from the public URL the apps use and compares it with the built one. (Letting electron-builder
+  create a published release fails with 422 "Published releases must have a valid tag".)
+- Re-running the same version is safe: an existing draft is reused and its files replaced; a published release
+  **without** `latest.yml` (a broken partial publish) is turned back into a draft and completed; a complete
+  published release is never overwritten (raise the version instead).
 - The upload token is the Actions secret **`RELEASES_TOKEN`** in `lin0968/Jobs-assistant`: a fine-grained personal
   access token with access to **only** `lin0968/Jobs-assistant-releases`, permission **Contents: read and write**
   (nothing else). It is passed only to the publish step; there is no `pull_request` trigger, so forks never see
@@ -280,10 +291,10 @@ npm start                                        # run the app unpackaged (devel
 
 | Test | What | Command |
 |---|---|---|
-| Unit (42) | address validation, navigation/permission decisions, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token) | `bash desktop/scripts/build.sh test` (also in CI) |
+| Unit (51) | address validation, navigation/permission decisions, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token); **release handling** against a fake GitHub API (draft first, tag before publishing, partial publish recovered, complete release never overwritten, public `latest.yml` verified) | `bash desktop/scripts/build.sh test` (also in CI) |
 | End-to-end (13 + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
 | Build checks (11) | exe icon and version info, fuses, `app.asar` contents incl. electron-updater, update feed (NSIS builds) | after every `build.sh` build |
-| CI checks | tag = version, no placeholder server in a tagged release, unit tests, `latest.yml` size/sha512 = installer, update feed = releases repo over https | every workflow run |
+| CI checks | tag = version, no placeholder server in a tagged release, unit tests, `latest.yml` size/sha512 = installer, update feed = releases repo over https; after publishing: release has all files, public `latest.yml` = built one | every workflow run |
 | Server | cookie attributes incl. `Max-Age=43200`; Origin rules for RunPod | `.venv/bin/python -m pytest -q tests/test_auth.py tests/test_proxy.py` |
 
 Self-update and the published address are switched off in the unpackaged app (tests, `npm start`); the e2e

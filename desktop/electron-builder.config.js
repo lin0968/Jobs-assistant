@@ -50,12 +50,13 @@ module.exports = {
     artifactName: `${cfg.executableName}-Setup-\${version}.\${ext}`,
   },
   // Writes resources/app-update.yml (the updater's feed: GitHub releases over HTTPS, public repo, no token in
-  // the app). Uploading needs GH_TOKEN, given only to the CI job. VV_RELEASE_TYPE=draft for test runs.
+  // the app). Uploading ("--publish always", CI only, GH_TOKEN) always goes into a DRAFT release, which
+  // scripts/github_release.js creates before and publishes after the checks (with the tag in the releases repo).
   publish: [{
     provider: 'github',
     owner: cfg.releases.owner,
     repo: cfg.releases.repo,
-    releaseType: process.env.VV_RELEASE_TYPE || 'release',
+    releaseType: 'draft',
   }],
   afterPack: 'scripts/after-pack.js',
 };

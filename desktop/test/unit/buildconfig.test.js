@@ -28,7 +28,7 @@ test('publish: GitHub releases of the public releases repo; no token in the conf
   assert.equal(p.provider, 'github');
   assert.equal(`${p.owner}/${p.repo}`, 'lin0968/Jobs-assistant-releases');
   assert.ok(!('token' in p));
-  assert.ok(['release', 'draft'].includes(p.releaseType));
+  assert.equal(p.releaseType, 'draft'); // published only by scripts/github_release.js after the checks
   assert.doesNotMatch(JSON.stringify(builder) + JSON.stringify(cfg), /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_/);
 });
 
