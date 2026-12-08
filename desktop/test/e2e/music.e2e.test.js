@@ -196,11 +196,11 @@ test('music: card, embedded player (play / pause / stop), orb and now-playing pi
     const frame = await waitEmbedFrame(win, 15000);
     assert.ok(hits.embed.length >= 1, 'the embed request was not intercepted');
     // The postMessage handshake works across the app's frames: the fake player got "listening" and autoplays.
-    await frame.waitForFunction(() => document.getElementById('state').textContent === 'playing', null, { timeout: 10000 });
+    await frame.waitForFunction(() => document.getElementById('state').textContent === 'playing', null, { polling: 250, timeout: 10000 });
 
     // Pause -> the fake player receives pauseVideo and reports "paused" -> the UI offers resume.
     await win.click(SEL.pause);
-    await frame.waitForFunction(() => document.getElementById('state').textContent === 'paused', null, { timeout: 10000 });
+    await frame.waitForFunction(() => document.getElementById('state').textContent === 'paused', null, { polling: 250, timeout: 10000 });
     assert.ok(await frame.evaluate(() => window.fakeLog.some((m) => m.event === 'command' && m.func === 'pauseVideo')));
     await win.waitForSelector(SEL.resume, { timeout: 10000 });
     await win.waitForSelector(`${SEL.nowPlaying}.is-paused`, { state: 'attached', timeout: 10000 });
@@ -274,7 +274,10 @@ test('music: song list: queue of 10, auto-advance after "ended", skip a refused 
     const id1 = await playerId(win);
     assert.match(id1, /^[A-Za-z0-9_-]{11}$/);
     const frame1 = await waitEmbedFrame(win, 15000);
-    await frame1.waitForFunction(() => document.getElementById('state').textContent === 'playing', null, { timeout: 10000 });
+    // Polling on an interval (not requestAnimationFrame) in the player frames: Chromium pauses rAF in an
+    // off-screen cross-origin iframe, e.g. when system messages (no microphone on the test machine) push the
+    // card out of view.
+    await frame1.waitForFunction(() => document.getElementById('state').textContent === 'playing', null, { polling: 250, timeout: 10000 });
 
     // Song 1 "ends" -> song 2 is tried, refuses the embed -> song 3 plays; the orb stays in "music".
     const id3 = await waitPlayerIdNot(win, id1, 15000);

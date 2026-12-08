@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
@@ -32,6 +32,7 @@ from .llm import Turn
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
+from .wake import MAX_FRAME_BYTES as WAKE_MAX_FRAME, WakeSpotter, parse_control
 
 log = logging.getLogger("vision-voice")
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -42,7 +43,8 @@ MAX_TEXT_CHARS = 1000
 COOKIE = "vv_session"
 # Static files: the login page may load only these without a session.
 PUBLIC_STATIC = {"style.css", "login.js", "i18n.js"}
-PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "sections.css"}
+PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "sections.css", "wake.js",
+                  "wake-worklet.js"}
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
@@ -64,6 +66,9 @@ class State:
     limiter = RateLimiter(CONFIG.login_fail_limit, CONFIG.login_fail_window_s)
     music = MusicService(None)  # replaced at start: the YouTube provider when an API key is configured
     music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
+    wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
+    wake_conns = 0
+    wake_users: dict[str, int] = {}
     cookie_secure = True  # always Secure (browsers accept Secure cookies on http://127.0.0.1 for local tests)
 
 
@@ -289,7 +294,7 @@ async def health(request: Request):
     taigi = bool(S.ready and S.assistant and S.assistant.asr.taigi_available)
     return {"ready": S.ready, "error": S.error, "image_source": S.image_source.name,
             "browser_image": S.image_source.uses_browser_image, "taigi": taigi, "user": s.user,
-            "music": S.music.enabled}
+            "music": S.music.enabled, "wake": S.wake.available}
 
 
 @app.post("/api/reset")
@@ -446,6 +451,86 @@ async def turn(request: Request,
                 _remember(sess, user_text, reply)
 
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
+
+
+# ---------------------------------------------------------------- wake word (UI v4)
+# While the assistant is busy (music plays or it speaks), the page streams the microphone as 16 kHz int16 frames
+# here; the keyword spotter looks for the wake word and every frame is dropped right after (never stored, never
+# logged). Same login session and Origin check as the other API calls (a WebSocket gets no CORS protection).
+WAKE_MAX_CONNS = 16          # all users together (each connection costs one small CPU stream)
+WAKE_MAX_PER_USER = 3        # a few tabs / devices per user
+WAKE_MAX_SECONDS = 30 * 60   # audio per connection; then it is closed and the page reconnects
+WAKE_IDLE_S = 60             # no message for this long: closed (the page streams ~10 frames/s while busy)
+
+
+@app.websocket("/api/wake")
+async def wake_ws(ws: WebSocket):
+    s = S.sessions.get(ws.cookies.get(COOKIE))
+    if s is not None and s.user not in S.users.names():
+        s = None
+    if s is None or not ws.headers.get("origin") or not _same_origin(ws):
+        await ws.close(code=1008)   # policy violation: no session or another site
+        return
+    if (not S.wake.available or S.wake_conns >= WAKE_MAX_CONNS
+            or S.wake_users.get(s.user, 0) >= WAKE_MAX_PER_USER):
+        await ws.accept()
+        await ws.send_json({"type": "error", "message": "wake word unavailable"})
+        await ws.close(code=1013)
+        return
+    S.wake_conns += 1  # counted before the first await, so concurrent connects cannot pass the limits
+    S.wake_users[s.user] = S.wake_users.get(s.user, 0) + 1
+    session = None
+    budget = WAKE_MAX_SECONDS * 16000 * 2
+    try:
+        await ws.accept()
+        while True:
+            try:
+                msg = await asyncio.wait_for(ws.receive(), WAKE_IDLE_S)
+            except asyncio.TimeoutError:
+                await ws.close(code=1000)
+                break
+            if msg["type"] == "websocket.disconnect":
+                break
+            data, text = msg.get("bytes"), msg.get("text")
+            if data is not None:
+                if session is None or len(data) > WAKE_MAX_FRAME or len(data) % 2:
+                    await ws.close(code=1003)
+                    break
+                budget -= len(data)
+                if budget < 0:
+                    await ws.close(code=1000)
+                    break
+                found = await asyncio.to_thread(session.accept, data)
+                del data
+                for phrase in found:
+                    await ws.send_json({"type": "wake", "phrase": phrase})
+                continue
+            try:
+                ctl = await asyncio.to_thread(parse_control, text)  # the first call loads the lexicons
+            except ValueError as e:
+                await ws.send_json({"type": "error", "message": str(e)})
+                continue
+            if ctl["type"] == "start":
+                try:
+                    session = await asyncio.to_thread(S.wake.make_session, ctl["phrases"], ctl["busy"])
+                except (ValueError, RuntimeError) as e:
+                    await ws.send_json({"type": "error", "message": str(e)})
+                    continue
+                await ws.send_json({"type": "ready", "phrases": session.phrases})
+            elif ctl["type"] == "busy" and session is not None:
+                session.set_busy(ctl["busy"])
+            elif ctl["type"] == "stop":
+                await ws.close(code=1000)
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        S.wake_conns -= 1
+        S.wake_users[s.user] -= 1
+        if not S.wake_users[s.user]:
+            del S.wake_users[s.user]
+        if session is not None:
+            session.close()
 
 
 def _line(obj: dict) -> bytes:

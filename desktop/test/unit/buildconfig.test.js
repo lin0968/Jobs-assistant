@@ -44,3 +44,9 @@ test('server config URL is https and the default server is a valid https address
   assert.equal(d.ok, true);
   assert.ok(d.origin.startsWith('https://'));
 });
+
+test('app version: package-lock.json top-level fields match package.json (release: sed both files)', () => {
+  const lock = require('../../package-lock.json');
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
+});

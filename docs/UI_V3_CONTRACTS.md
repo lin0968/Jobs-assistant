@@ -85,4 +85,16 @@ highlighted, tap to jump, folded after 5 with "Show all"), ⏮ ⏸ ⏭ ⏹ contr
 When a song ends: list mode + autoNext -> next song (onPlayEnd("replaced") then onPlayStart); end of list or autoNext
 off -> onPlayEnd("ended"). In list mode a refused video (player error 101/150/153) is skipped to the next one the same
 way; only the last one reports onPlayEnd("error"). Pure helpers for Node: `queueNext(i, n)`, `queuePrev(i, n)`.
+
+**Ducking (UI v4, hands-free wake word)**: the controller gains `duck(level = 20) -> bool`, `unduck() -> bool`,
+`isDucked() -> bool`. `duck` sends the IFrame API command `setVolume([level])` to the player and remembers the volume to
+restore (the last `volume` the player reported in infoDelivery / initialDelivery, default 100; reports are ignored while
+ducked). Ducking again keeps the first remembered volume (only the level changes). No player -> `duck` returns false and
+does nothing; not ducked -> `unduck` returns false. The duck belongs to the controller, not to one player: next /
+previous / auto-next / tapping another song keep it (the new player gets `setVolume(level)` at once and again when it
+first answers) until `unduck()` restores the remembered volume. pause / resume leave it alone. stop, the end of the
+last song, a player error and a removed card clear it (the player is sent the normal volume first). Pure helper:
+`cleanVolume(v)`; `parsePlayerMessage` adds `volume` to infoDelivery / initialDelivery results (`{kind: "volume"}`
+when it comes alone). The fake player (tests/fake_yt_player.html) handles `setVolume`: `window.fakeVolume`,
+`window.fakeVolumeLog`, `<body data-volume>`.
 Setting `autoNext` (core.js SCHEMA, default true): "Autoplay next song 自動播放下一首".

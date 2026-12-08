@@ -140,3 +140,51 @@ test('app.config.json: placeholders present and default server valid', () => {
   assert.equal(p.normalizeServer(cfg.defaultServer).ok, true);
   assert.match(cfg.executableName, /^[A-Za-z0-9_-]+$/);
 });
+
+test('allowPermissionCheck: microphone/camera checks answer true only for the configured server', () => {
+  // navigator.permissions.query({ name: 'microphone' }) -> check 'media' with mediaType 'audio' -> 'granted'
+  assert.equal(p.allowPermissionCheck('media', `${S}/`, S, 'audio'), true);
+  assert.equal(p.allowPermissionCheck('media', S, S, 'audio'), true); // requestingOrigin form (no path)
+  assert.equal(p.allowPermissionCheck('media', `${S}/`, S, 'video'), true);
+  assert.equal(p.allowPermissionCheck('media', `${S}/`, S, 'unknown'), true);
+  assert.equal(p.allowPermissionCheck('media', `${S}/`, S, undefined), true);
+  assert.equal(p.allowPermissionCheck('media', `${S}/`, S, 'screen'), false);
+  assert.equal(p.allowPermissionCheck('media', 'https://other-7870.proxy.runpod.net', S, 'audio'), false);
+  assert.equal(p.allowPermissionCheck('media', 'https://www.youtube-nocookie.com', S, 'audio'), false);
+  assert.equal(p.allowPermissionCheck('media', `${LOCAL}offline.html`, S, 'audio'), false);
+  assert.equal(p.allowPermissionCheck('media', '', S, 'audio'), false);
+  for (const perm of ['speaker-selection', 'audio-capture', 'notifications', 'clipboard-read', 'geolocation',
+    'fullscreen', 'display-capture', 'midi', 'hid', 'serial', 'usb', 'openExternal']) {
+    assert.equal(p.allowPermissionCheck(perm, `${S}/`, S, 'audio'), false, perm);
+  }
+});
+
+test('micStartupAdvice: only Windows denied/restricted microphone gives a message', () => {
+  assert.equal(p.micStartupAdvice('denied', 'win32'), 'blocked');
+  assert.equal(p.micStartupAdvice('restricted', 'win32'), 'restricted');
+  for (const st of ['granted', 'not-determined', 'unknown', undefined]) {
+    assert.equal(p.micStartupAdvice(st, 'win32'), null, String(st));
+  }
+  for (const plat of ['linux', 'darwin']) {
+    assert.equal(p.micStartupAdvice('denied', plat), null, plat);
+  }
+});
+
+test('mediaAdvice: explains the Windows privacy switch and the Settings page to open', () => {
+  const a = p.mediaAdvice(['microphone']);
+  assert.match(a.message, /Windows is blocking the microphone/);
+  assert.match(a.detail, /Settings → Privacy & security → Microphone/);
+  assert.match(a.detail, /"Let desktop apps access your microphone"/);
+  assert.equal(a.settingsUrl, 'ms-settings:privacy-microphone');
+  const both = p.mediaAdvice(['microphone', 'camera']);
+  assert.match(both.message, /microphone and camera/);
+  assert.match(both.detail, /Microphone \/ Camera/);
+  assert.match(both.detail, /"Let desktop apps access your camera"/);
+  assert.equal(p.mediaAdvice(['camera']).settingsUrl, 'ms-settings:privacy-webcam');
+  const r = p.mediaAdvice(['microphone'], 'restricted');
+  assert.match(r.message, /does not allow/);
+  assert.match(r.detail, /administrator/);
+  assert.equal(p.mediaAdvice([]), null);
+  assert.equal(p.mediaAdvice(undefined), null);
+  assert.equal(p.mediaAdvice(['speaker']), null);
+});

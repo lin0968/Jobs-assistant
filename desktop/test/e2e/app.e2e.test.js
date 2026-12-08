@@ -203,6 +203,21 @@ test('camera/microphone only for the configured server; other permissions denied
   }
 });
 
+test('hands-free (UI v4): listening starts by itself, without any click or "Tap to start"', async () => {
+  const { app, win } = await launch(profile('handsfree', S1));
+  try {
+    await login(win, S1);
+    // No click anywhere: the app allows sound and the microphone for its server without a user gesture.
+    await win.waitForSelector('#orb[data-state="listening"]', { timeout: 20000 });
+    await win.waitForSelector('#micDot[data-mic="listening"]', { timeout: 5000 });
+    assert.equal(await win.isVisible('#gate'), false);
+    assert.equal(await win.evaluate(() => navigator.permissions.query({ name: 'microphone' }).then((p) => p.state)), 'granted');
+    assert.equal(await win.evaluate(() => new AudioContext().state), 'running');
+  } finally {
+    await app.close().catch(() => {});
+  }
+});
+
 test('settings: change the server address (validated), old server cookies cleared', async () => {
   const dir = profile('settings', S1);
   const fake2 = await startFake(7872);

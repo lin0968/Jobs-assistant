@@ -1,5 +1,7 @@
-// Vision Voice page logic (UI v2, interface language from UI v3): hands-free voice with in-browser voice-activity detection (Silero VAD,
-// static/vendor/), hold-to-talk as an option, a settings dialog. Pure logic lives in core.js (unit-tested).
+// Vision Voice page logic. UI v4: fully hands-free like a smart speaker: listening starts by itself and comes back
+// after every reply (in-browser voice-activity detection, Silero VAD, static/vendor/). While music plays or the
+// assistant speaks only the wake word acts (wake.js streams to the server's keyword spotter; audio is discarded there).
+// Hold-to-talk is an accessibility option. Pure logic lives in core.js (unit-tested).
 // Nothing but the settings is stored in the browser: the current photo / frame / utterance live only in memory.
 "use strict";
 
@@ -7,8 +9,9 @@ const C = window.VVCore;
 const I = window.VVI18n;   // interface strings: I.t(key) bilingual label, I.one(key) one language (see i18n.js)
 const $ = (id) => document.getElementById(id);
 const els = {
-  status: $("status"), micLive: $("micLive"), who: $("who"), logout: $("logout"), settingsBtn: $("settingsBtn"),
-  orb: $("orb"), stateLabel: $("stateLabel"), heard: $("heard"), muteBtn: $("muteBtn"), holdBtn: $("orb"),  // hold mode: the orb is the button
+  status: $("status"), micDot: $("micDot"), who: $("who"), logout: $("logout"), settingsBtn: $("settingsBtn"),
+  orb: $("orb"), stateLabel: $("stateLabel"), heard: $("heard"), holdBtn: $("orb"),  // hold mode: the orb is the button
+  gate: $("gate"), gateBtn: $("gateBtn"),
   camToggle: $("camToggle"), upload: $("upload"), reset: $("reset"), viewer: $("viewer"), video: $("video"),
   photo: $("photo"), liveBadge: $("liveBadge"), viewerClose: $("viewerClose"), log: $("log"), chatDetails: $("chatDetails"),
   textForm: $("textForm"), textInput: $("textInput"), sendBtn: $("sendBtn"),
@@ -20,6 +23,10 @@ const MAX_SIDE = 1024;          // frames/photos are downscaled before sending (
 const MIN_RECORD_MS = 400;
 const MAX_RECORD_MS = 60000;
 const MIC_CONSTRAINTS = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
+const COMMAND_WAIT_MS = 7000;   // after the wake word: how long to wait for the command before going back
+const DUCK_LEVEL = 15;          // music volume while the command is heard
+const IS_DESKTOP = /\bElectron\//.test(navigator.userAgent);
+const PLATFORM = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
 
 // Inline SVG icons (our own constants); the text label next to each stays for accessibility.
 const ICON = {
@@ -28,10 +35,9 @@ const ICON = {
   cam: '<svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>',
 };
 ICON.camOff = ICON.cam.replace("</svg>", '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>');
-function setBtn(btn, icon, label) {
-  btn.innerHTML = `<span class="circle">${icon}</span>`;
-  const s = document.createElement("span"); s.className = "lbl"; s.textContent = label;
-  btn.appendChild(s);
+function setIconBtn(btn, icon, label) {   // top-bar icon button: the label is the tooltip and accessible name
+  btn.innerHTML = icon.replace('class="bi"', "");
+  btn.setAttribute("aria-label", label); btn.title = label;
 }
 
 let settings = C.loadSettings(window.localStorage);
@@ -42,6 +48,7 @@ const st = {
   audioCtx: null, gain: null, playing: [], nextTime: 0, abort: null, endTimer: null, idleTimer: null,
   recorder: null, chunks: [], recStart: 0, recTimer: null, recording: false, pendingFrame: null,
   heardLang: "", connKey: "conn.starting", stateKey: null,   // remembered so a language change can re-render them
+  micStarting: null, micMsgShown: "", ducked: false, cmdTimer: null, wakeErrShown: false, started: false,
 };
 
 // ---------------------------------------------------------------- session
@@ -55,6 +62,12 @@ function onState(state, prev, event) {
   els.orb.dataset.state = state;
   st.stateKey = null;   // a state change replaces a temporary label such as "Release to send"
   renderState(state);
+  if (state !== "command") clearTimeout(st.cmdTimer);
+  if (prev === "command" && state === "hearing") st.fromCommand = true;
+  else if (state !== "hearing") st.fromCommand = false;
+  // Listening while a song plays is never right (the VAD would hear the song and the wake word would be off):
+  // the turn / mute / retry is over, so restore the volume and go back to "music".
+  if (state === "listening") queueMicrotask(() => { if (machine.state === "listening") finishTurn(); });
   syncMic(state);
   updateMicIndicator();
   armIdleTimer(state);
@@ -64,11 +77,14 @@ function onState(state, prev, event) {
 
 // Text of the status line, mute button and orb for a state, in the interface language.
 function renderState(state) {
-  setStateLabel(st.stateKey || C.stateLabelKey(state, settings.inputMode));
-  const muted = state === "muted" || state === "paused";
-  els.muteBtn.setAttribute("aria-pressed", String(muted));
-  setBtn(els.muteBtn, muted ? ICON.micOff : ICON.mic, I.t(muted ? "btn.muted" : "btn.mic"));
-  els.muteBtn.setAttribute("aria-label", I.t(muted ? "btn.unmute" : "btn.mute"));
+  const words = settings.wakeEnabled ? C.parseWakeWords(settings.wakeWords) : [];
+  if (!st.stateKey && words.length && (state === "music" || state === "speaking")) {
+    // Each language names its own wake word: the first CJK one for 中文, the first other one for English.
+    const cjk = words.find((w) => /[\u3400-\u9fff]/.test(w)), latin = words.find((w) => !/[\u3400-\u9fff]/.test(w));
+    const key = state === "music" ? "state.musicWake" : "state.speakingWake", lang = I.getLang();
+    const part = (l) => I.one(key, l, { wake: (l === "zh" ? cjk || latin : latin || cjk) });
+    els.stateLabel.textContent = `${part(lang)} ${part(lang === "zh" ? "en" : "zh")}`;
+  } else setStateLabel(st.stateKey || C.stateLabelKey(state, settings.inputMode));
   els.orb.setAttribute("aria-label", `${I.t("aria.assistant")}: ${I.t(C.STATE_KEYS[state])}`);
 }
 function setStateLabel(key) { els.stateLabel.textContent = I.t(key); }
@@ -93,10 +109,13 @@ function meterLoop() {
 // stops the microphone tracks (the browser's own indicator goes off too).
 async function syncMic(state) {
   const handsfree = settings.inputMode === "handsfree";
-  if (state === "muted" || state === "paused" || state === "error" || state === "idle") {
+  syncWake(state);
+  if (["muted", "paused", "error", "idle", "blocked"].includes(state)) {
     if (st.vad) { try { await st.vad.pause(); } catch { /* not started */ } }
     if (!st.recording) stopMicTracks();
   } else if (handsfree && C.micShouldListen(state)) {
+    if (!(await acquireMic())) return;            // blocked / no device: acquireMic has moved the machine on
+    if (!C.micShouldListen(machine.state)) return;
     const vad = await ensureVad();
     if (vad && C.micShouldListen(machine.state)) await vad.start();
   } else if (st.vad) {
@@ -105,19 +124,112 @@ async function syncMic(state) {
   updateMicIndicator();
 }
 
-// Badge: "Mic on" only while the microphone is really being listened to (hands-free listening/hearing, or a
-// hold-to-talk recording); "Mic paused" while the stream is open but detection is paused (thinking, speaking,
-// hold-to-talk waiting for a press); hidden when the tracks are stopped (muted, paused, logged out).
+// ---------------------------------------------------------------- robust microphone start (UI v4)
+// Permission check first (a denied permission is reported at once instead of failing silently), then getUserMedia
+// with retries and backoff for transient errors (device busy or still starting: seen on the first launch of the
+// desktop app on Windows). Blocked -> "blocked" state with a clear message; it recovers by itself when the
+// permission changes or a device appears, or with one tap on the orb.
+async function acquireMic() {
+  if (micLive()) return true;
+  if (st.micStarting) return st.micStarting;
+  st.micStarting = (async () => {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { micBlocked("sys.micUnavailable"); return false; }
+      if (await micPermission() === "denied") { micBlocked(C.micBlockedKey(IS_DESKTOP, PLATFORM)); return false; }
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await getMicStream();
+          st.micMsgShown = ""; st.retryShown = false;
+          return true;
+        } catch (e) {
+          const act = C.micErrorAction(e.name, attempt);
+          if (act === "blocked") { micBlocked(C.micBlockedKey(IS_DESKTOP, PLATFORM)); return false; }
+          if (act === "nodevice") { micBlocked("sys.micNoDevice"); return false; }
+          if (act === "fail") { micBlocked("sys.micUnavailable", e); return false; }
+          if (attempt === 1 && !st.retryShown) { st.retryShown = true; sys(I.t("sys.micRetrying")); }
+          await new Promise((r) => setTimeout(r, C.micRetryDelay(attempt)));
+          if (!C.micShouldListen(machine.state) && !C.isBusy(machine.state)) return false;
+        }
+      }
+    } finally { st.micStarting = null; }
+  })();
+  return st.micStarting;
+}
+async function micPermission() {
+  try {
+    const p = await navigator.permissions.query({ name: "microphone" });
+    if (!st.permWatch) {
+      st.permWatch = true;
+      p.onchange = () => { if (p.state !== "denied" && machine.state === "blocked") machine.send("retry"); };
+    }
+    return p.state;
+  } catch { return "unknown"; }   // Firefox / older Safari: no microphone permission query
+}
+function micBlocked(key, err) {
+  if (st.micMsgShown !== key) { sys(I.t(key) + (err ? ` (${err.name || err.message || err})` : ""), true); st.micMsgShown = key; }
+  // Only where the VAD needs the microphone: a turn, a reply or a song is not interrupted (the wake word then just
+  // stays off; the next listening state tries the microphone again).
+  if (C.micShouldListen(machine.state) || machine.state === "idle") machine.send("blocked");
+}
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener("devicechange", () => {
+    if (machine.state === "blocked" && st.micMsgShown === "sys.micNoDevice") machine.send("retry");
+  });
+}
+function micLive() { return !!st.micStream && st.micStream.getAudioTracks().some((t) => t.readyState === "live"); }
+
+// ---------------------------------------------------------------- wake word while busy (wake.js)
+const wake = VVWake.create({
+  getStream: async () => { if (!(await acquireMic())) throw new Error("microphone unavailable"); return st.micStream; },
+  onWake: (phrase) => onWake(phrase),
+  onError: (msg) => {
+    if (msg === "microphone unavailable") return;   // acquireMic has already said why
+    if (!st.wakeErrShown) { st.wakeErrShown = true; sys(`${I.t("sys.wakeUnavailable")} (${msg})`, true); }
+  },
+  onReady: () => { st.wakeErrShown = false; },
+});
+function syncWake(state) {
+  const home = !window.VVSections || VVSections.current() === "home";   // Sections pages: the microphone is off
+  const on = home && C.wakeShouldListen(state, settings.wakeEnabled && settings.inputMode === "handsfree");
+  if (on) wake.start(C.parseWakeWords(settings.wakeWords));
+  else if (wake.active) wake.stop();
+}
+// The wake word (or a tap on the orb) while busy: duck the music or stop our own speech, then listen for the command.
+function onWake() {
+  const act = C.wakeAction(machine.state);
+  if (!act) return;
+  if (act === "duck") { st.musicTry = null; if (music.duck(DUCK_LEVEL)) st.ducked = true; }
+  else {   // barge-in: stop speaking and drop the rest of the reply
+    stopPlayback(); st.pendingMusic = null; st.pendingControl = null; st.turnRest = null;
+    const ab = st.abort; st.abort = null;
+    machine.send("wake");
+    if (ab) ab.abort();
+    armCommandTimer();
+    return;
+  }
+  machine.send("wake");
+  armCommandTimer();
+}
+function armCommandTimer() {
+  clearTimeout(st.cmdTimer);
+  st.cmdTimer = setTimeout(() => {
+    if (machine.state !== "command") return;
+    if (music.isPlaying()) { unduck(); machine.send("musicBack"); } else { unduck(); machine.send("timeout"); }
+  }, COMMAND_WAIT_MS);
+}
+function unduck() { if (st.ducked) { st.ducked = false; music.unduck(); } }
+// After a turn (or a failed one): restore the music volume; if the song still plays, go back to "music".
+function finishTurn() {
+  unduck();
+  if (machine.state === "listening" && music.isPlaying()) musicStarted();
+}
+
+// Microphone status dot in the header (C.micDot): listening / paused (only the wake word) / blocked / off.
 function updateMicIndicator() {
-  const live = !!st.micStream && st.micStream.getAudioTracks().some((t) => t.readyState === "live");
-  const s = machine.state;
-  const on = live && (s === "hearing" || (s === "listening" && settings.inputMode === "handsfree"));
-  els.micLive.hidden = !live;
-  els.micLive.dataset.mic = on ? "on" : "paused";
-  // First span: the interface language; second span (.ml-zh, hidden on narrow screens): the other language.
-  const key = on ? "mic.on" : "mic.paused", lang = I.getLang(), other = lang === "zh" ? "en" : "zh";
-  $("micZh").textContent = `${I.one(key, lang)} `; $("micZh").lang = I.HTML_LANG[lang];
-  $("micEn").textContent = I.one(key, other); $("micEn").lang = I.HTML_LANG[other];
+  const dot = C.micDot(machine.state, micLive());
+  els.micDot.dataset.mic = dot;
+  const key = { listening: "mic.listening", paused: "mic.pausedDot", blocked: "mic.blocked", off: "mic.off" }[dot];
+  els.micDot.title = I.t(key); $("micDotText").textContent = I.t(key);
 }
 
 function stopMicTracks() {
@@ -157,13 +269,14 @@ async function ensureVad() {
         getStream: getMicStream,
         pauseStream: async () => { /* keep the stream; muting stops it explicitly */ },
         resumeStream: async () => getMicStream(),
-        onSpeechStart: () => { if (machine.state === "listening") machine.send("speechStart"); },
-        onVADMisfire: () => machine.send("misfire"),
+        onSpeechStart: () => { if (machine.state === "listening" || machine.state === "command") machine.send("speechStart"); },
+        onVADMisfire: () => machine.send("misfire"),   // after a wake word: -> listening -> finishTurn (onState)
         onSpeechEnd: (audio) => onUtterance(audio),
         onFrameProcessed: (p) => { if (machine.state === "hearing") els.orb.style.setProperty("--lvl", p.isSpeech.toFixed(2)); },
       });
       return st.vad;
     } catch (e) {
+      if (e && e.name === "NotAllowedError") { micBlocked(C.micBlockedKey(IS_DESKTOP, PLATFORM)); return null; }
       st.vadFailed = true;
       sys(`${I.t("sys.vadUnavailable")} (${e.message || e})`, true);
       machine.send("fail");
@@ -202,7 +315,7 @@ async function pollHealth() {
     if (h.user) els.who.textContent = h.user;
     st.browserImage = h.browser_image; st.taigi = h.taigi;
     els.langTaigi.hidden = !h.taigi;
-    if (h.ready) { st.ready = true; setConn("conn.ready", "ready"); updateButtons(); return; }
+    if (h.ready) { st.ready = true; setConn("conn.ready", "ready"); updateButtons(); autoStart(); return; }
     setConn(h.error ? "conn.error" : "conn.starting", h.error ? "error" : "loading");
   } catch { setConn("conn.offline", "error"); }
   setTimeout(pollHealth, 3000);
@@ -244,11 +357,11 @@ function stopPlayback() {
   for (const s of st.playing) { try { s.stop(); } catch { /* already stopped */ } }
   st.playing = []; st.nextTime = 0; clearTimeout(st.endTimer);
 }
-async function enqueueAudio(b64) {
+async function enqueueAudio(b64, signal) {
   const ctx = audioCtx();
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const buf = await ctx.decodeAudioData(bytes.buffer);
-  playBuffer(buf);
+  if (!signal || !signal.aborted) playBuffer(buf);   // aborted during the decode (barge-in, Esc): don't play it
   return buf;
 }
 function playBuffer(buf) {
@@ -275,6 +388,7 @@ function afterPlayback() {
     if (pm && pm.card.isConnected) { st.musicTry = pm; music.play(pm.result, pm.card); }   // after "Playing …" is said
     const pc = st.pendingControl; st.pendingControl = null;
     if (pc) musicControl(pc);
+    finishTurn();
   }, left * 1000 + 300);
 }
 
@@ -299,8 +413,7 @@ function showViewer() {
   els.photo.hidden = !photo; els.video.hidden = photo || !cam;
   els.liveBadge.hidden = !cam || photo;
   els.camToggle.setAttribute("aria-pressed", String(cam));
-  setBtn(els.camToggle, cam ? ICON.cam : ICON.camOff, I.t("btn.camera"));
-  els.camToggle.setAttribute("aria-label", I.t(cam ? "btn.cameraOff" : "btn.cameraOn"));
+  setIconBtn(els.camToggle, cam ? ICON.cam : ICON.camOff, I.t(cam ? "btn.cameraOff" : "btn.cameraOn"));
   els.viewerClose.setAttribute("aria-label", I.t(photo ? "btn.removePhoto" : "btn.cameraOff"));
 }
 function videoConstraints() {
@@ -345,7 +458,7 @@ async function fillCameraList() {
 }
 els.camToggle.addEventListener("click", () => { settings.camera = !st.camStream; persist(); applyCamera(); });
 function applyCamera() { if (settings.camera) startCamera(); else stopCamera(); }
-document.querySelector('label[for="upload"]').addEventListener("keydown", (e) => {
+$("photoBtn").addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); els.upload.click(); }
 });
 els.upload.addEventListener("change", async () => {
@@ -374,24 +487,25 @@ async function startListening() {
   audioCtx();                       // unlock audio playback on this user gesture (iOS/Safari autoplay rules)
   if (!st.ready) return;
   const s = machine.state;
-  if (s === "idle") machine.send("start");
-  else if (s === "muted" || s === "paused" || s === "error") { if (s === "error") st.vadFailed = false; machine.send("unmute"); }
+  if (s === "error") st.vadFailed = false;
+  if (["idle", "muted", "paused", "error", "blocked"].includes(s)) { st.micMsgShown = ""; machine.send("start"); }
 }
-function toggleMute() {
+function toggleMute() {   // keyboard M (there is no mic button in UI v4)
   audioCtx();
   const s = machine.state;
-  if (s === "music") { listenOverMusic(); return; }
-  if (s === "muted" || s === "paused" || s === "idle") startListening();
-  else { stopPlayback(); if (st.abort) st.abort.abort(); machine.send("mute"); }
+  if (["muted", "paused", "idle", "blocked", "error"].includes(s)) startListening();
+  else { stopPlayback(); if (st.abort) st.abort.abort(); unduck(); machine.send("mute"); }
 }
 els.orb.addEventListener("click", () => {
   const s = machine.state;
-  if (s === "speaking") { stopPlayback(); machine.send("stop"); return; }   // click while speaking: stop talking
-  if (s === "music" && settings.inputMode !== "hold") { listenOverMusic(); return; }
+  audioCtx();
+  if (s === "speaking" || s === "music") {           // a tap works like the wake word
+    if (settings.inputMode === "hold" && s === "music") return;
+    onWake("tap"); return;
+  }
   if (settings.inputMode === "hold") return;   // hold mode: the orb records via pointerdown/up below
-  if (["idle", "muted", "paused", "error"].includes(s)) startListening();
+  if (["idle", "muted", "paused", "error", "blocked"].includes(s)) startListening();
 });
-els.muteBtn.addEventListener("click", toggleMute);
 const inFormControl = () => ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || els.dlg.open;
 document.addEventListener("keydown", (e) => {
   if (inFormControl() || (window.VVSections && VVSections.current() !== "home")) return;
@@ -418,7 +532,7 @@ async function pressStart() {
   if (st.abort) st.abort.abort();
   if (music.isPlaying()) music.pause();
   const hadMic = !!st.micStream;
-  try { await getMicStream(); } catch (e) { sys(`${I.t("sys.micUnavailable")}: ${e.message || e.name}`, true); machine.send("fail"); return; }
+  if (!(await acquireMic())) return;
   if (!hadMic && (my !== pressId || !holding)) { sys(I.t("sys.micReady")); return; }
   st.pendingFrame = currentImage();
   st.chunks = [];
@@ -429,7 +543,8 @@ async function pressStart() {
   st.recorder.start();
   st.recording = true; st.recStart = performance.now();
   if (machine.state === "speaking") machine.send("stop");
-  if (machine.state === "muted" || machine.state === "paused" || machine.state === "error") machine.send("unmute");
+  if (["muted", "paused", "error", "blocked"].includes(machine.state)) machine.send("unmute");
+  if (machine.state === "music" || machine.state === "command") { unduck(); music.pause(); }
   machine.send("holdStart");
   st.stateKey = "state.release"; setStateLabel(st.stateKey);
   st.recTimer = setInterval(() => { if (performance.now() - st.recStart > MAX_RECORD_MS) pressEnd(); }, 200);
@@ -526,7 +641,8 @@ async function send({ audio, audioName, text, image, rest = null }) {
           replyText += ev.text; setBody(botLi, replyText);
         } else if (ev.type === "audio") {
           if (ctrl.signal.aborted) continue;
-          buffers.push(await enqueueAudio(ev.wav));
+          buffers.push(await enqueueAudio(ev.wav, ctrl.signal));
+          if (ctrl.signal.aborted) continue;
           if (machine.state === "thinking") machine.send("firstAudio");
         } else if (ev.type === "done") {
           if (!botLi) botLi = addMsg("bot", "");
@@ -546,6 +662,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
       else if (st.turnRest && st.turnRest !== "listening" && ["thinking", "speaking"].includes(machine.state)) {
         restTo(st.turnRest); st.turnRest = null;
       } else if (machine.state === "thinking" || machine.state === "speaking") machine.send(machine.state === "thinking" ? "turnError" : "stop");
+      if (!ok) finishTurn();
     }
   }
 }
@@ -585,6 +702,7 @@ function fillForm() {
   f.uiLang.value = settings.uiLang;
   f.language.value = settings.language; f.inputMode.value = settings.inputMode;
   f.silenceMs.value = settings.silenceMs; f.autoPauseMin.value = String(settings.autoPauseMin);
+  f.wakeEnabled.checked = settings.wakeEnabled; f.wakeWords.value = settings.wakeWords;
   f.speak.checked = settings.speak; f.transcript.checked = settings.transcript; f.autoNext.checked = settings.autoNext; f.camera.checked = settings.camera;
   els.cameraSelect.value = settings.cameraId;
   els.silenceOut.textContent = `${(settings.silenceMs / 1000).toFixed(1)} s`;
@@ -595,6 +713,7 @@ function readForm() {
     uiLang: f.uiLang.value, language: f.language.value, inputMode: f.inputMode.value, silenceMs: Number(f.silenceMs.value),
     autoPauseMin: Number(f.autoPauseMin.value), speak: f.speak.checked, transcript: f.transcript.checked, autoNext: f.autoNext.checked,
     camera: f.camera.checked, cameraId: els.cameraSelect.value,
+    wakeEnabled: f.wakeEnabled.checked, wakeWords: f.wakeWords.value,
   });
 }
 function applySettings(prev) {
@@ -609,10 +728,19 @@ function applySettings(prev) {
     syncMic(machine.state);
   }
   if (prev.silenceMs !== settings.silenceMs) rebuildVad();
+  if (prev.wakeEnabled !== settings.wakeEnabled || prev.wakeWords !== settings.wakeWords) {
+    st.wakeErrShown = false; wake.stop(); syncWake(machine.state);
+  }
   if (prev.camera !== settings.camera || (settings.camera && prev.cameraId !== settings.cameraId)) applyCamera();
   armIdleTimer(machine.state);
 }
-els.form.addEventListener("input", () => {
+els.form.addEventListener("input", (e) => {
+  if (e.target && e.target.name === "wakeWords") return;   // applied on "change" (not on every keystroke)
+  const prev = settings;
+  settings = readForm(); persist(); fillForm(); applySettings(prev);
+});
+els.form.addEventListener("change", (e) => {
+  if (!e.target || e.target.name !== "wakeWords") return;
   const prev = settings;
   settings = readForm(); persist(); fillForm(); applySettings(prev);
 });
@@ -625,6 +753,7 @@ els.settingsBtn.addEventListener("click", () => { fillForm(); els.dlg.showModal(
 // Interface language changed (settings dialog): re-render every label that JavaScript writes. Static text with
 // data-i18n attributes is already updated by I.setLang. Messages already in the conversation stay as they are.
 function onLangChange() {
+  if (st.stateKey) setStateLabel(st.stateKey);
   renderState(machine.state);
   updateMicIndicator();
   showViewer();
@@ -642,8 +771,10 @@ const music = VVMusic.create({
   t: (k) => I.t(k),
   nowPlayingEl: $("nowPlaying"),
   autoNext: () => settings.autoNext,
-  onPlayStart: () => { stopPlayback(); musicStarted(); },
-  onResume: () => musicStarted(),
+  onPlayStart: () => { if (machine.state === "speaking") stopPlayback(); musicStarted(); },
+  // A "playing" report during a turn (often a late message from a player that was just paused) must not take
+  // over: finishTurn() goes back to "music" after the turn if the song really plays.
+  onResume: () => { if (!["hearing", "thinking", "speaking", "command"].includes(machine.state)) musicStarted(); },
   onPause: () => musicStopped(),
   onPlayEnd: (reason, code) => {
     if (reason === "replaced") return;
@@ -667,8 +798,9 @@ const music = VVMusic.create({
 });
 function musicStarted() {
   if (machine.state === "music") return;
-  if (machine.state === "hearing" || machine.state === "thinking") return;   // the user is talking: don't take over
+  if (["hearing", "thinking", "command"].includes(machine.state)) return;   // the user is talking: don't take over
   st.beforeMusic = C.restOf(machine.state);
+  if (machine.state === "speaking") stopPlayback();
   machine.send("musicStart");
 }
 function musicStopped() {
@@ -691,28 +823,59 @@ function musicControl(action) {
   else if (action === "pause") music.pause();
   else if (action === "resume") music.resume();
 }
-function listenOverMusic() {   // mic button / orb during music: pause the song and listen
-  st.musicTry = null;
-  st.beforeMusic = "listening";
-  music.pause();
-  if (machine.state === "music") machine.send("unmute");
-}
-
 // ---------------------------------------------------------------- sections (launcher and section pages, sections.js)
 // Leaving Home switches the microphone off (the assistant lives on Home); coming back restores listening.
 VVSections.init({
   homeEl: $("home"), rootEl: $("sectionsRoot"), sectionsBtn: $("sectionsBtn"), t: I, getLang: () => settings.uiLang,
   onLeaveHome: () => {
-    st.listenOnHome = ["listening", "hearing"].includes(machine.state);
+    unduck();
+    st.listenOnHome = ["listening", "hearing", "command"].includes(machine.state);
     if (st.listenOnHome) machine.send("mute");
+    syncWake(machine.state);   // no wake word on Sections pages either
   },
   onEnterHome: () => {
     if (st.listenOnHome && machine.state === "muted") machine.send("unmute");
     st.listenOnHome = false;
+    syncWake(machine.state);
   },
 });
 
 // ---------------------------------------------------------------- start
+// ---------------------------------------------------------------- start by itself (UI v4)
+// Listening starts as soon as the server is ready, without a click. Only if the browser refuses to start audio
+// without a user gesture (autoplay policy) is the one "Tap to start" screen shown, at most once per tab session;
+// after that a tap anywhere unlocks it. The desktop app allows audio without a gesture for its server.
+async function audioAllowed() {
+  try {
+    if (navigator.getAutoplayPolicy) {
+      const p = navigator.getAutoplayPolicy("audiocontext");
+      if (p === "allowed") return true;
+      if (p === "disallowed") return false;
+    }
+  } catch { /* not supported */ }
+  const ctx = audioCtx();
+  if (ctx.state === "running") return true;
+  await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+  return ctx.state === "running";
+}
+async function autoStart() {
+  if (st.started) return;
+  st.started = true;
+  if (await audioAllowed()) { startListening(); return; }
+  const unlock = () => {
+    els.gate.hidden = true;
+    try { sessionStorage.setItem("vv.gate", "1"); } catch { /* blocked */ }
+    document.removeEventListener("pointerdown", unlock, true); document.removeEventListener("keydown", unlock, true);
+    startListening();
+  };
+  let shown = false;
+  try { shown = sessionStorage.getItem("vv.gate") === "1"; } catch { /* blocked */ }
+  if (!shown) { els.gate.hidden = false; els.gateBtn.focus(); }
+  else { st.stateKey = "gate.tap"; setStateLabel("gate.tap"); }
+  document.addEventListener("pointerdown", unlock, true); document.addEventListener("keydown", unlock, true);
+}
+els.gateBtn.addEventListener("click", () => { /* the capture listener above does the work */ });
+
 if (!window.isSecureContext) sys(I.t("sys.needHttps"), true);
 fillForm();
 applySettings(null);

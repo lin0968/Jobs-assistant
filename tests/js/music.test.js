@@ -1,5 +1,5 @@
 "use strict";
-// Unit tests for the pure helpers in static/music.js. Run: $NODE --test tests/js/
+// Unit tests for static/music.js: the pure helpers, and the controller's ducking with a tiny fake DOM. Run: $NODE --test tests/js/
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const M = require("../../static/music.js");
@@ -205,4 +205,192 @@ test("strings: every key has en and zh; fallback statuses covered", () => {
 
 test("create() needs a document (Node has none)", () => {
   assert.throws(() => M.create({}), /document/);
+});
+
+// ---------------------------------------------------------------- the controller with a tiny fake DOM
+// Just enough of a document for create() / card() / play(): elements with classes, attributes, children and
+// single-class querySelector. Every <iframe> gets a contentWindow that records what the page posts to it.
+function fakeWindow() {
+  class El {
+    constructor(tag, doc) {
+      this.tagName = tag.toUpperCase(); this.doc = doc; this.children = []; this.parent = null;
+      this.attrs = {}; this.listeners = {}; this._cls = new Set(); this._text = "";
+      const self = this;
+      this.classList = {
+        add: (...c) => c.forEach((x) => self._cls.add(x)),
+        remove: (...c) => c.forEach((x) => self._cls.delete(x)),
+        contains: (c) => self._cls.has(c),
+        toggle: (c, force) => { const on = force === undefined ? !self._cls.has(c) : !!force; if (on) self._cls.add(c); else self._cls.delete(c); return on; },
+      };
+      if (this.tagName === "IFRAME") {
+        const posted = [];
+        this.contentWindow = { posted, postMessage: (msg, origin) => posted.push({ msg: JSON.parse(msg), origin }) };
+      }
+    }
+    get className() { return [...this._cls].join(" "); }
+    set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)); }
+    set textContent(v) { this.children.forEach((c) => { c.parent = null; }); this.children = []; this._text = String(v); }
+    get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+    set innerHTML(v) { this.textContent = ""; this._html = v; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    removeAttribute(k) { delete this.attrs[k]; }
+    appendChild(c) { if (c.parent) c.remove(); c.parent = this; this.children.push(c); return c; }
+    append(...cs) { cs.forEach((c) => this.appendChild(c)); }
+    remove() { if (this.parent) { this.parent.children = this.parent.children.filter((x) => x !== this); this.parent = null; } }
+    replaceWith(n) { const p = this.parent; if (!p) return; const i = p.children.indexOf(this); this.remove(); n.parent = p; p.children.splice(i, 0, n); }
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    get isConnected() { let e = this; while (e.parent) e = e.parent; return e === this.doc.body; }
+    *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+    querySelectorAll(sel) { const want = sel.split(".").filter(Boolean); return [...this.walk()].filter((e) => want.every((c) => e._cls.has(c))); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    focus() {}
+    scrollIntoView() {}
+  }
+  const doc = { createElement: (tag) => new El(tag, doc), querySelectorAll: () => [] };
+  doc.body = new El("body", doc);
+  const handlers = [];
+  const win = { document: doc, location: { origin: "http://127.0.0.1:7871" }, addEventListener: (t, fn) => { if (t === "message") handlers.push(fn); } };
+  win.deliver = (iframe, obj) => handlers.forEach((fn) => fn({ origin: M.EMBED_ORIGIN, source: iframe.contentWindow, data: JSON.stringify(obj) }));
+  return win;
+}
+
+// A fresh copy of music.js bound to a fake window (the UMD wrapper picks `self` as its root).
+function loadWithWindow() {
+  const win = fakeWindow();
+  const path = require.resolve("../../static/music.js");
+  const had = Object.prototype.hasOwnProperty.call(globalThis, "self");
+  const old = globalThis.self;
+  globalThis.self = win;
+  delete require.cache[path];
+  try { return { win, VM: require(path) }; } finally {
+    delete require.cache[path];
+    if (had) globalThis.self = old; else delete globalThis.self;
+  }
+}
+
+const SONGS = [
+  { id: "abcdefghi01", title: "One" }, { id: "abcdefghi02", title: "Two" }, { id: "abcdefghi03", title: "Three" },
+];
+
+function setup(opts = {}) {
+  const { win, VM } = loadWithWindow();
+  const events = [];
+  const music = VM.create({ ...opts, onPlayEnd: (r) => events.push(["end", r]), onPlayStart: (x) => events.push(["start", x.id]) });
+  const c = music.card({ type: "music", status: "ok", mode: "list", results: SONGS });
+  win.document.body.appendChild(c);
+  const iframe = () => c.querySelector(".mc-frame");
+  const volumes = (f = iframe()) => f.contentWindow.posted.filter((p) => p.msg.func === "setVolume").map((p) => p.msg.args[0]);
+  return { win, music, c, events, iframe, volumes };
+}
+
+test("duck / unduck: setVolume to the player, previous volume restored, isDucked", () => {
+  const { music, c, iframe, volumes } = setup();
+  assert.equal(music.duck(), false, "no player -> no-op");
+  assert.equal(music.isDucked(), false);
+  assert.equal(music.unduck(), false, "not ducked -> no-op");
+  music.play(SONGS[0], c);
+  const f = iframe();
+  assert.equal(music.duck(), true);
+  assert.equal(music.isDucked(), true);
+  assert.deepEqual(volumes(f), [20]);
+  const last = f.contentWindow.posted.at(-1);
+  assert.equal(last.origin, M.EMBED_ORIGIN);
+  assert.deepEqual({ event: last.msg.event, func: last.msg.func, args: last.msg.args }, { event: "command", func: "setVolume", args: [20] });
+  assert.equal(music.unduck(), true);
+  assert.equal(music.isDucked(), false);
+  assert.deepEqual(volumes(f), [20, 100], "default volume 100 restored");
+  assert.equal(music.unduck(), false);
+  assert.deepEqual(volumes(f), [20, 100]);
+  music.duck(35);
+  assert.deepEqual(volumes(f), [20, 100, 35], "custom level");
+  music.stop();
+});
+
+test("duck is idempotent: ducking twice keeps the original volume to restore", () => {
+  const { win, music, c, iframe, volumes } = setup();
+  music.play(SONGS[0], c);
+  const f = iframe();
+  // the player reports the user's volume (60); later reports while ducked do not replace it
+  win.deliver(f, { event: "initialDelivery", info: { playerState: -1, volume: 60 } });
+  music.duck();
+  win.deliver(f, { event: "infoDelivery", info: { volume: 20 } });
+  music.duck(10);
+  assert.equal(music.isDucked(), true);
+  music.unduck();
+  assert.deepEqual(volumes(f), [20, 10, 60]);
+  music.stop();
+});
+
+test("stop / end while ducked clears the duck (normal volume sent first)", () => {
+  const { win, music, c, iframe, volumes, events } = setup();
+  music.play(SONGS[0], c);
+  const f = iframe();
+  music.duck();
+  music.stop();
+  assert.equal(music.isDucked(), false);
+  assert.deepEqual(volumes(f), [20, 100]);
+  assert.deepEqual(events.at(-1), ["end", "stopped"]);
+  assert.equal(music.unduck(), false);
+  // a song started later plays at the normal volume (no setVolume)
+  music.play(SONGS[1], c);
+  assert.deepEqual(volumes(), []);
+  // the last song of the list ends by itself while ducked -> duck cleared too
+  music.play(SONGS[2], c);
+  const f3 = iframe();
+  music.duck();
+  win.deliver(f3, { event: "onStateChange", info: 0 });
+  assert.equal(music.isActive(), false);
+  assert.equal(music.isDucked(), false);
+  assert.deepEqual(events.at(-1), ["end", "ended"]);
+});
+
+test("next / previous / a new song while ducked keep the duck until unduck", () => {
+  const { win, music, c, iframe, volumes } = setup();
+  music.play(SONGS[0], c);
+  win.deliver(iframe(), { event: "infoDelivery", info: { playerState: 1, volume: 80 } });
+  music.duck();
+  assert.equal(music.next(), true);
+  const f2 = iframe();
+  assert.equal(music.isDucked(), true);
+  assert.deepEqual(volumes(f2), [20], "the new player starts ducked");
+  // the new player answers: the ducked volume is sent again (it may have missed the first one)
+  win.deliver(f2, { event: "onReady" });
+  assert.deepEqual(volumes(f2), [20, 20]);
+  music.pause();
+  music.resume();
+  assert.equal(music.isDucked(), true, "pause / resume do not touch the duck");
+  assert.equal(music.previous(), true);
+  const f1 = iframe();
+  assert.deepEqual(volumes(f1), [20]);
+  music.unduck();
+  assert.deepEqual(volumes(f1), [20, 80], "the volume from before the duck");
+  music.stop();
+});
+
+test("auto-next while ducked keeps the duck; the new player is ducked when it becomes ready", () => {
+  const { win, music, c, iframe, volumes, events } = setup();
+  music.play(SONGS[0], c);
+  music.duck(15);
+  win.deliver(iframe(), { event: "onStateChange", info: 0 });   // song 1 ended -> song 2
+  assert.deepEqual(events.slice(-2), [["end", "replaced"], ["start", SONGS[1].id]]);
+  assert.equal(music.isDucked(), true);
+  const f2 = iframe();
+  win.deliver(f2, { event: "initialDelivery", info: { playerState: -1, volume: 100 } });
+  assert.deepEqual(volumes(f2), [15, 15]);
+  music.unduck();
+  assert.deepEqual(volumes(f2), [15, 15, 100]);
+  music.stop();
+});
+
+test("parsePlayerMessage: volume in infoDelivery / initialDelivery", () => {
+  assert.deepEqual(M.parsePlayerMessage('{"event":"infoDelivery","info":{"volume":40,"muted":false}}'), { kind: "volume", volume: 40 });
+  assert.deepEqual(M.parsePlayerMessage('{"event":"infoDelivery","info":{"playerState":1,"volume":55.4}}'), { kind: "state", state: 1, volume: 55 });
+  assert.deepEqual(M.parsePlayerMessage('{"event":"initialDelivery","info":{"volume":70}}'), { kind: "ready", volume: 70 });
+  for (const bad of [-1, 101, "50", null, NaN]) {
+    assert.equal(M.parsePlayerMessage({ event: "infoDelivery", info: { volume: bad } }), null, String(bad));
+  }
+  assert.equal(M.cleanVolume(100), 100);
+  assert.equal(M.cleanVolume(0), 0);
+  assert.equal(M.cleanVolume(Infinity), null);
 });

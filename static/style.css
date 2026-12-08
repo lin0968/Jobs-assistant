@@ -34,12 +34,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .conn { font-size: .78rem; color: var(--muted); padding: .1rem .5rem; border-radius: 99px; border: 1px solid var(--line); }
 .conn[data-state="ready"] { display: none; }
 .conn[data-state="error"] { color: var(--rec); border-color: var(--rec); }
-.mic-live { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; font-weight: 600; color: var(--rec);
-  border: 1px solid var(--rec); border-radius: 99px; padding: .1rem .55rem; white-space: nowrap; }
-.mic-live[data-mic="paused"] { color: var(--muted); border-color: var(--line); }
-.mic-live[data-mic="paused"] .dot { background: var(--muted); animation: none; }
 .bi { width: 1.15em; height: 1.15em; fill: currentColor; flex: none; }
-.mic-live .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--rec); animation: blink 1.4s ease-in-out infinite; }
 
 /* ---------- stage ---------- */
 .stage { flex: 1; display: grid; grid-template-columns: 1fr minmax(300px, 380px); gap: 1rem; padding: 1rem; min-height: 0; }
@@ -48,20 +43,20 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   font-size: 1.15rem; font-weight: 600; margin: .6rem 0 0; text-align: center; min-height: 1.8em; }
 .chip { font-size: .78rem; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: .05rem .5rem; }
 
-/* ---------- round control bar ---------- */
-.controls { display: flex; gap: 1.1rem; justify-content: center; margin-top: .8rem; }
-.rb { display: flex; flex-direction: column; align-items: center; gap: .3rem; background: none; border: none; padding: 0;
-  color: var(--text); cursor: pointer; width: 4.6rem; font: inherit; }
-.rb .circle { width: 3.4rem; height: 3.4rem; border-radius: 50%; display: grid; place-items: center; background: var(--panel);
-  border: 1px solid var(--line); color: var(--accent); transition: background .2s, border-color .2s; }
-.rb .bi { width: 1.5rem; height: 1.5rem; }
-.rb .lbl { font-size: .75rem; color: var(--muted); white-space: nowrap; }
-.rb:hover .circle { border-color: var(--accent); }
-.rb:focus-visible { outline: none; }
-.rb:focus-visible .circle { outline: 3px solid var(--accent); outline-offset: 2px; }
-#muteBtn[aria-pressed="true"] .circle { background: var(--rec); border-color: var(--rec); color: #fff; }
-#muteBtn[aria-pressed="true"] .lbl { color: var(--rec); font-weight: 600; }
-#camToggle[aria-pressed="true"] .circle { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+/* ---------- top-bar icons (UI v4): camera, photo; mic status dot ---------- */
+label.icon-btn { display: inline-flex; align-items: center; cursor: pointer; border-radius: 10px; color: var(--text); }
+label.icon-btn:hover, .icon-btn:hover { color: var(--accent); }
+#camToggle[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.mic-dot { display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; }
+.mic-dot .dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--mute); }
+.mic-dot[data-mic="listening"] .dot { background: var(--ok); animation: blink 2.4s ease-in-out infinite; }
+.mic-dot[data-mic="paused"] .dot { background: var(--think); }
+.mic-dot[data-mic="blocked"] .dot { background: var(--rec); box-shadow: 0 0 0 3px color-mix(in srgb, var(--rec) 25%, transparent); }
+
+/* ---------- "Tap to start": only when the browser needs a gesture before audio ---------- */
+.gate { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .8rem; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px); padding: 1.5rem; text-align: center; }
+.gate-btn { font-size: 1.25rem; padding: .9rem 1.6rem; border-radius: 99px; }
 
 /* ---------- orb: the assistant (abstract floating gradient sphere, our own design) ---------- */
 .orb { --a: #5b8cff; --b: #9b6bff; --c2: #3fd0c9; --lvl: 0; position: relative; width: min(52vw, 250px); aspect-ratio: 1;
@@ -91,6 +86,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .orb[data-state="muted"], .orb[data-state="paused"] { --a: #8a929e; --b: #5f6670; --c2: #c9ced6; animation: none; }
 .orb[data-state="muted"] .sphere, .orb[data-state="paused"] .sphere { filter: grayscale(1); animation: none; }
 .orb[data-state="muted"] .halo, .orb[data-state="paused"] .halo { opacity: .15; }
+.orb[data-state="command"] { --a: #ff9f43; --b: #ff5e8a; --c2: #ffe08a; }
+.orb[data-state="command"] .halo { opacity: .9; }
+.orb[data-state="command"] .sphere { animation: breathe 1.2s ease-in-out infinite; }
+.orb[data-state="music"] { --a: #e0569b; --b: #7b5cff; --c2: #ffb0d9; animation: float 6s ease-in-out infinite; }
+.orb[data-state="blocked"] { --a: #8a929e; --b: #a3262c; --c2: #ffb199; animation: none; }
+.orb[data-state="blocked"] .sphere { filter: grayscale(.6); }
 .orb[data-state="error"] { --a: #e0565b; --b: #a3262c; --c2: #ffb199; animation: none; }
 
 @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
@@ -98,7 +99,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) {
-  .orb, .orb .sphere, .orb .swirl, .mic-live .dot { animation: none !important; }
+  .orb, .orb .sphere, .orb .swirl, .mic-dot .dot { animation: none !important; }
   .orb .sphere, .orb .halo { transition: none; }
 }
 
@@ -115,7 +116,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .chat-panel { display: flex; flex-direction: column; gap: .5rem; background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); padding: .6rem; min-height: 0; max-height: calc(100dvh - 9rem); }
 .chat-panel details { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.chat-panel summary { cursor: pointer; font-weight: 600; padding: .2rem .3rem; }
+.chat-panel summary { cursor: pointer; font-weight: 600; padding: .2rem .3rem; display: flex; align-items: center; gap: .4rem; }
+.chat-panel summary::before { content: "▸"; transition: transform .15s; }
+.chat-panel details[open] > summary::before { transform: rotate(90deg); }
+.chat-panel summary::-webkit-details-marker { display: none; }
+.new-chat { margin-left: auto; font-weight: 500; font-size: .8rem; color: var(--muted); gap: .3rem; padding: .25rem .5rem; }
+.new-chat svg { width: 18px; height: 18px; }
 .log { list-style: none; margin: .4rem 0 0; padding: .25rem; overflow-y: auto; display: flex; flex-direction: column; gap: .55rem;
   max-height: calc(100dvh - 14rem); }
 .msg { max-width: 88%; padding: .5rem .75rem; border-radius: 12px; line-height: 1.5; white-space: pre-wrap; border: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -150,6 +156,8 @@ body.no-transcript .chat-panel details { display: none; }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-size: .92rem; }
 .row input[type="range"] { flex: 1; min-width: 8rem; }
 .row input[type="checkbox"] { width: 1.15rem; height: 1.15rem; }
+.row.col { flex-direction: column; align-items: stretch; }
+.row input[type="text"] { font: inherit; padding: .45rem .6rem; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
 .note { font-size: .8rem; color: var(--muted); margin: 0; }
 
 .privacy { font-size: .78rem; color: var(--muted); text-align: center; padding: .5rem 1rem .8rem; }
@@ -160,14 +168,11 @@ body.no-transcript .chat-panel details { display: none; }
   .stage { grid-template-columns: 1fr; padding: .6rem; gap: .6rem; }
   .top { gap: .4rem; padding: .45rem .6rem; }
   .top h1 { font-size: 1rem; }
-  .who, .mic-live .ml-zh { display: none; }
+  .who, .new-chat .nc-lbl { display: none; }
   .top .logout { padding: .4rem .55rem; }
   .orb { width: min(60vw, 230px); }
   .viewer { left: auto; right: .6rem; top: .6rem; width: 96px; border-radius: 10px; }
   .viewer .badge { display: none; }
-  .controls { gap: .6rem; }
-  .rb { width: 4.6rem; }
-  .rb .lbl { white-space: normal; text-align: center; line-height: 1.2; font-size: .7rem; }
   .chat-panel { max-height: none; }
   .log { max-height: 40dvh; }
   .settings { width: 100vw; border-radius: 0; }
@@ -189,10 +194,12 @@ body.no-transcript .chat-panel details { display: none; }
 
 /* ---------- narrow phones (UI v3): header with sections button, music pill and mic badge must fit ---------- */
 @media (max-width: 480px) {
-  .top { gap: .3rem; }
-  .top h1 { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  /* one row of icons; only the now-playing pill wraps onto its own row below (flex-basis 100%) */
+  .top { gap: .3rem; flex-wrap: wrap; }
+  .top .spacer { display: none; }
+  .top .now-playing { order: 10; flex: 1 0 100%; max-width: none; justify-content: center; }
+  .top .now-playing .np-text { display: inline; max-width: 60vw; }   /* own row: room for the title again */
+  .top h1 { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; }
   .top .icon-btn { padding: .3rem; }
   .top .logout { font-size: .85rem; padding: .35rem .45rem; }
-  .mic-live { padding: .3rem; }
-  .mic-live > span:not(.dot) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

@@ -72,10 +72,10 @@ test("every state has an i18n label key (en and zh) and a transition row", () =>
   assert.equal(C.micShouldListen("music"), false);
 });
 
-test("state label key: hold-to-talk replaces idle/listening only", () => {
+test("state label key: hold-to-talk replaces listening only", () => {
   assert.equal(C.stateLabelKey("idle", "handsfree"), "state.idle");
   assert.equal(C.stateLabelKey("listening", "hold"), "state.hold");
-  assert.equal(C.stateLabelKey("idle", "hold"), "state.hold");
+  assert.equal(C.stateLabelKey("idle", "hold"), "state.idle");
   assert.equal(C.stateLabelKey("thinking", "hold"), "state.thinking");
   assert.equal(C.stateLabelKey("nope", "handsfree"), "state.error");
 });
@@ -162,4 +162,111 @@ test("typed turns and songs return to the earlier microphone state (restOf / res
   for (const s of ["listening", "hearing", "thinking", "speaking", "music"]) assert.equal(C.restOf(s), "listening", s);
   for (const s of ["thinking", "speaking", "music"]) assert.equal(C.next(s, "restIdle"), "idle", s);
   assert.equal(C.next("listening", "restIdle"), "listening");   // not a way to switch the mic off
+});
+
+// ---------------------------------------------------------------- UI v4: always listening, wake word while busy
+test("v4: listening comes back after every reply, never pauses by itself by default", () => {
+  assert.equal(C.defaults().autoPauseMin, 0);
+  assert.equal(C.next("speaking", "playEnd"), "listening");
+  assert.equal(C.next("thinking", "replyDone"), "listening");
+  assert.equal(C.next("thinking", "turnError"), "listening");
+});
+
+test("v4: settings saved before v4 lose their auto-pause value; v4 settings keep it", () => {
+  const old = memStorage({ [C.SETTINGS_KEY]: JSON.stringify({ autoPauseMin: 2, speak: false }) });
+  const s1 = C.loadSettings(old);
+  assert.equal(s1.autoPauseMin, 0); assert.equal(s1.speak, false);
+  const st = memStorage();
+  C.saveSettings(st, { ...C.defaults(), autoPauseMin: 5 });
+  assert.equal(JSON.parse(st.m.get(C.SETTINGS_KEY)).ver, C.SETTINGS_VERSION);
+  assert.equal(C.loadSettings(st).autoPauseMin, 5);
+});
+
+test("v4: busy = speaking or music; only then the wake word spotter runs, the VAD does not", () => {
+  for (const s of C.STATES) {
+    assert.equal(C.isBusy(s), s === "speaking" || s === "music", s);
+    assert.equal(C.wakeShouldListen(s, true), C.isBusy(s), s);
+    assert.equal(C.wakeShouldListen(s, false), false, s);
+    if (C.isBusy(s)) assert.equal(C.micShouldListen(s), false, `VAD gated off while ${s}`);
+  }
+  assert.equal(C.micShouldListen("command"), true);
+});
+
+test("v4: normal speech while busy is ignored; only the wake word acts", () => {
+  for (const s of ["speaking", "music"]) {
+    for (const ev of ["speechStart", "speechEnd", "misfire", "timeout"]) assert.equal(C.next(s, ev), s, `${s}/${ev}`);
+    assert.equal(C.next(s, "wake"), "command");
+  }
+  assert.equal(C.wakeAction("music"), "duck");
+  assert.equal(C.wakeAction("speaking"), "stopSpeech");
+  assert.equal(C.wakeAction("listening"), null);
+  assert.equal(C.next("listening", "wake"), "listening", "the wake word does nothing when not busy");
+});
+
+test("v4: wake -> command -> hearing -> thinking -> speaking -> listening (then music again)", () => {
+  let s = "music";
+  for (const [ev, want] of [["wake", "command"], ["speechStart", "hearing"], ["speechEnd", "thinking"],
+    ["firstAudio", "speaking"], ["playEnd", "listening"], ["musicStart", "music"]]) {
+    s = C.next(s, ev); assert.equal(s, want, ev);
+  }
+});
+
+test("v4: command without speech times out back to music or listening; a misfire keeps waiting", () => {
+  assert.equal(C.next("command", "musicBack"), "music");
+  assert.equal(C.next("command", "timeout"), "listening");
+  assert.equal(C.next("command", "misfire"), "command");
+  assert.equal(C.next("command", "send"), "thinking");
+});
+
+test("v4: barge-in: the wake word while speaking -> command (VAD on for the new question)", () => {
+  assert.equal(C.next("speaking", "wake"), "command");
+  assert.equal(C.micShouldListen(C.next("speaking", "wake")), true);
+});
+
+test("v4: blocked microphone: from any state, retry/tap brings listening back", () => {
+  for (const s of C.STATES) if (s !== "blocked") assert.equal(C.next(s, "blocked"), "blocked", s);
+  assert.equal(C.next("blocked", "retry"), "listening");
+  assert.equal(C.next("blocked", "start"), "listening");
+  assert.equal(C.restOf("blocked"), "muted");
+});
+
+test("v4: idle starts by itself (no tap needed unless the browser asks)", () => {
+  assert.equal(C.next("idle", "start"), "listening");
+  assert.equal(C.next("muted", "start"), "listening");
+  assert.equal(C.next("error", "start"), "listening");
+});
+
+test("v4: mic dot", () => {
+  assert.equal(C.micDot("listening", true), "listening");
+  assert.equal(C.micDot("command", true), "listening");
+  assert.equal(C.micDot("music", true), "paused");
+  assert.equal(C.micDot("speaking", true), "paused");
+  assert.equal(C.micDot("blocked", false), "blocked");
+  assert.equal(C.micDot("error", true), "blocked");
+  assert.equal(C.micDot("muted", false), "off");
+});
+
+test("v4: microphone start errors: retry transient ones with backoff, blocked on permission", () => {
+  assert.equal(C.micErrorAction("NotAllowedError", 1), "blocked");
+  assert.equal(C.micErrorAction("SecurityError", 1), "blocked");
+  assert.equal(C.micErrorAction("NotReadableError", 1), "retry");
+  assert.equal(C.micErrorAction("AbortError", 3), "retry");
+  assert.equal(C.micErrorAction("NotReadableError", C.MIC_RETRY_DELAYS_MS.length + 1), "fail");
+  assert.equal(C.micErrorAction("NotFoundError", 1), "retry");
+  assert.equal(C.micErrorAction("NotFoundError", 2), "nodevice");
+  assert.deepEqual([1, 2, 3, 9].map(C.micRetryDelay), [500, 1500, 4000, 4000]);
+  assert.equal(C.micBlockedKey(true, "Win32"), "sys.micBlockedWindows");
+  assert.equal(C.micBlockedKey(false, "Win32"), "sys.micBlocked");
+  assert.equal(C.micBlockedKey(true, "Linux x86_64"), "sys.micBlocked");
+  for (const k of ["sys.micBlocked", "sys.micBlockedWindows", "sys.micNoDevice", "gate.tap"]) assert.ok(I.entry(k), k);
+});
+
+test("v4: wake words from the settings text", () => {
+  assert.deepEqual(C.parseWakeWords(C.DEFAULT_WAKE_WORDS), ["Hey Jarvis", "嘿 賈維斯", "賈維斯"]);
+  assert.deepEqual(C.parseWakeWords(" hey  computer ，電腦、電腦\n"), ["hey computer", "電腦"]);
+  assert.equal(C.parseWakeWords("a,b,c,d,e,f,g").length, 5);
+  assert.deepEqual(C.parseWakeWords("x".repeat(31)), []);
+  assert.equal(C.validate({ wakeWords: " , " }).wakeWords, C.DEFAULT_WAKE_WORDS);
+  assert.equal(C.validate({ wakeWords: "Hey Robot" }).wakeWords, "Hey Robot");
+  assert.equal(C.defaults().wakeEnabled, true);
 });

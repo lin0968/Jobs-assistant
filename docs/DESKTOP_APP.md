@@ -92,7 +92,12 @@ automatically (built from `RUNPOD_POD_ID`). For a custom domain set `VV_PUBLIC_O
   (notifications, location, screen capture, USB, …) is refused. Windows has no per-app "Allow?" pop-up for
   desktop apps: access is controlled in **Settings → Privacy & security → Microphone / Camera** with
   **"Let desktop apps access your microphone/camera"**. If that switch is off, the app says so and offers a
-  button that opens the right Settings page. Windows shows its microphone/camera indicator while in use.
+  button that opens the right Settings page; the microphone is checked **at start-up** too (the assistant
+  listens hands-free from the start), and the message never blocks the window. Windows shows its
+  microphone/camera indicator while in use.
+- **Hands-free sound**: the server page may start listening and speaking without a click (autoplay without a
+  user gesture, set explicitly for the assistant window; the settings window does not get it), and it keeps
+  listening while the window is behind other windows or minimised.
 - **Links to other sites** open in the normal browser, never inside the app.
 - **"The assistant is offline"** appears when the server does not answer or answers with an error page (e.g.
   the pod is stopped, or the app on the pod is still starting, which takes a few minutes). It retries every
@@ -165,16 +170,18 @@ On the development pod, after the change is merged into `master`:
 
 ```bash
 cd /workspace/vision-voice
-# 1. raise the version (x.y.z) in desktop/package.json, commit:
-sed -i 's/"version": "0.2.0"/"version": "0.2.1"/' desktop/package.json
-git commit -am "Desktop 0.2.1" && git push origin master
+# 1. raise the version (x.y.z) in desktop/package.json and the two top-level "version" fields of
+#    desktop/package-lock.json (lines 3 and 9; a unit test checks they match), commit:
+sed -i '3s/"version": "0.2.1"/"version": "0.2.2"/' desktop/package.json desktop/package-lock.json
+sed -i '9s/"version": "0.2.1"/"version": "0.2.2"/' desktop/package-lock.json
+git commit -am "Desktop 0.2.2" && git push origin master
 # 2. tag and push the tag: this starts the release
-git tag v0.2.1 && git push origin v0.2.1
+git tag v0.2.2 && git push origin v0.2.2
 ```
 
 Then watch **Actions → Desktop release** (about 10 minutes). When it is green, the release is live; apps pick it
 up within 6 hours and install it at their next quit. If the workflow fails before publishing nothing is
-released: fix, then move the tag (`git tag -f v0.2.1 && git push -f origin v0.2.1`) or use the next version.
+released: fix, then move the tag (`git tag -f v0.2.2 && git push -f origin v0.2.2`) or use the next version.
 A broken release cannot be "un-installed" from PCs: publish a fixed **higher** version (apps never downgrade).
 To stop a bad release from spreading, delete it (or mark it draft) in the releases repo at once.
 
@@ -291,8 +298,8 @@ npm start                                        # run the app unpackaged (devel
 
 | Test | What | Command |
 |---|---|---|
-| Unit (51) | address validation, navigation/permission decisions, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token); **release handling** against a fake GitHub API (draft first, tag before publishing, partial publish recovered, complete release never overwritten, public `latest.yml` verified) | `bash desktop/scripts/build.sh test` (also in CI) |
-| End-to-end (13 + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
+| Unit (55) | address validation, navigation/permission decisions (requests and checks), Windows microphone start-up advice, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token); **release handling** against a fake GitHub API (draft first, tag before publishing, partial publish recovered, complete release never overwritten, public `latest.yml` verified) | `bash desktop/scripts/build.sh test` (also in CI) |
+| End-to-end (14 + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): hands-free start without a click (UI v4); login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
 | Build checks (11) | exe icon and version info, fuses, `app.asar` contents incl. electron-updater, update feed (NSIS builds) | after every `build.sh` build |
 | CI checks | tag = version, no placeholder server in a tagged release, unit tests, `latest.yml` size/sha512 = installer, update feed = releases repo over https; after publishing: release has all files, public `latest.yml` = built one | every workflow run |
 | Server | cookie attributes incl. `Max-Age=43200`; Origin rules for RunPod | `.venv/bin/python -m pytest -q tests/test_auth.py tests/test_proxy.py` |
@@ -320,6 +327,17 @@ tested by the user: **install, login, voice with camera, logout: all work.**
 4. Publish 0.2.2; this time just quit the app (Alt → App → Quit) and start it again a minute later: 0.2.2.
 5. Change `server.json` to a dead address and back: the offline screen, then the real server again after Retry.
 6. Uninstall: program folder and shortcuts gone, no questions; `%APPDATA%\Vision Voice` kept.
+
+## Changelog
+
+- **0.2.1** (2026-12): hands-free start. Permission checks answer `granted` for the microphone/camera on the
+  server origin (so `navigator.permissions.query({name: 'microphone'})` is `granted` and the page starts
+  listening without a click); autoplay without a user gesture set explicitly, background throttling off for the
+  assistant window; Windows microphone privacy switch checked at start-up with a non-blocking message
+  (Settings → Privacy & security → Microphone → "Let desktop apps access your microphone"); the default session
+  (settings window) denies every permission.
+- **0.2.0** (2026-12-05): self-update, NSIS one-click installer, CI releases, automatic server address.
+- **0.1.0** (2026-12-01): first version.
 
 ## Limitations
 

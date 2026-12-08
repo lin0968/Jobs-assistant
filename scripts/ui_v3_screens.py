@@ -524,10 +524,24 @@ STEPS_MAIN = (("home", step_home), ("settings", step_settings), ("sections", ste
 
 # ---------------------------------------------------------------- runs
 
+def silent_wav() -> str:
+    """A 2 s silent 16-bit WAV in a temp folder (the fake microphone, see browse)."""
+    import wave
+    path = Path(tempfile.gettempdir()) / "vv-ui-silent.wav"
+    if not path.exists():
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+            w.writeframes(b"\0\0" * 96000)
+    return str(path)
+
+
 def browse(pw, steps, real_embed=False, keep_going=False) -> tuple[list[str], list[str]]:
     """Runs the steps at both viewports against the running server. Returns (shots, failures)."""
     shots, failures = [], []
+    # UI v4 listens by itself: Chromium's default fake microphone (a periodic beep) would start voice turns in the
+    # middle of the steps, so the fake microphone plays a silent WAV instead.
     browser = pw.chromium.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+                                       f"--use-file-for-fake-audio-capture={silent_wav()}",
                                        "--autoplay-policy=no-user-gesture-required"])
     try:
         for tag, vp, scale in VIEWPORTS:

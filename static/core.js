@@ -7,24 +7,43 @@
   else root.VVCore = factory(root.VVI18n);
 })(typeof self !== "undefined" ? self : this, function (I18N) {
   // ---------------------------------------------------------------- state machine
-  // States shown by the orb. "paused" = listening stopped automatically after no speech (a kind of muted).
-  // "music" = a YouTube song plays in the chat: voice detection is paused so the music does not trigger it.
-  const STATES = ["idle", "listening", "hearing", "thinking", "speaking", "muted", "paused", "error", "music"];
+  // UI v4 (hands-free, like a smart speaker). Listening starts by itself and comes back after every reply.
+  //  idle      not started yet (page loading, or the browser wants one tap before audio may start)
+  //  listening VAD on, waiting for speech             hearing   the user is speaking (VAD or hold-to-talk)
+  //  thinking  the turn is being answered             speaking  the reply is being spoken
+  //  music     a song plays                           command   the wake word was heard while busy: music ducked /
+  //                                                             own speech stopped, VAD on for the command
+  //  muted     microphone off (Sections page, M key)  paused    auto-pause after silence (option, off by default)
+  //  blocked   the browser / OS refuses the microphone          error     something else failed
+  // While busy (speaking, music) the VAD is off; only the wake-word spotter listens (isBusy, wakeShouldListen).
+  const STATES = ["idle", "listening", "hearing", "thinking", "speaking", "muted", "paused", "error", "music",
+    "command", "blocked"];
 
+  // Events every state accepts unless its row overrides them.
+  const COMMON = { mute: "muted", fail: "error", blocked: "blocked", send: "thinking", musicStart: "music" };
   // transitions[state][event] = next state. Events not listed leave the state unchanged.
-  const T = {
-    idle:      { start: "listening", holdStart: "hearing", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
-    listening: { speechStart: "hearing", holdStart: "hearing", mute: "muted", timeout: "paused", fail: "error", send: "thinking", musicStart: "music" },
-    hearing:   { speechEnd: "thinking", misfire: "listening", holdCancel: "listening", mute: "muted", fail: "error" },
-    thinking:  { firstAudio: "speaking", replyDone: "listening", turnError: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music", restIdle: "idle" },
-    speaking:  { playEnd: "listening", stop: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music", restIdle: "idle" },
-    muted:     { unmute: "listening", fail: "error", send: "thinking", musicStart: "music" },
-    paused:    { unmute: "listening", start: "listening", mute: "muted", fail: "error", send: "thinking", musicStart: "music" },
-    error:     { retry: "listening", unmute: "listening", mute: "muted", send: "thinking", musicStart: "music" },
-    // music: the end of the song (or Stop) and the mic button (unmute/start) bring listening back; hold-to-talk too.
-    music:     { musicEnd: "listening", unmute: "listening", start: "listening", holdStart: "hearing", mute: "muted",
-                 fail: "error", send: "thinking", restIdle: "idle" },
+  const ROWS = {
+    idle:      { start: "listening", holdStart: "hearing" },
+    listening: { speechStart: "hearing", holdStart: "hearing", timeout: "paused" },
+    hearing:   { speechEnd: "thinking", misfire: "listening", holdCancel: "listening", send: null, musicStart: null },
+    thinking:  { firstAudio: "speaking", replyDone: "listening", turnError: "listening", restIdle: "idle" },
+    speaking:  { playEnd: "listening", stop: "listening", wake: "command", restIdle: "idle" },
+    muted:     { unmute: "listening", start: "listening", mute: null },
+    paused:    { unmute: "listening", start: "listening" },
+    error:     { retry: "listening", unmute: "listening", start: "listening" },
+    // music: the end of the song (or Stop) brings listening back; the wake word (or a tap on the orb) -> command.
+    music:     { musicEnd: "listening", wake: "command", unmute: "command", start: "listening", holdStart: "hearing",
+                 restIdle: "idle", musicStart: null },
+    // command: speech -> hearing (the turn then runs as usual); no speech in time -> back to music or listening.
+    command:   { speechStart: "hearing", holdStart: "hearing", timeout: "listening", musicBack: "music",
+                 misfire: "command" },
+    blocked:   { retry: "listening", unmute: "listening", start: "listening", blocked: null },
   };
+  const T = {};
+  for (const [s, row] of Object.entries(ROWS)) {
+    T[s] = { ...COMMON, ...row };
+    for (const k of Object.keys(T[s])) if (T[s][k] === null) delete T[s][k];
+  }
 
   function next(state, event) {
     const row = T[state];
@@ -32,18 +51,72 @@
     return row[event] || state;
   }
 
-  // Microphone/VAD should be running only in these states. During "speaking" the VAD is paused so the
-  // assistant does not hear itself (barge-in comes later), and during "thinking" nothing new is taken.
-  // Where to return after a typed turn or a song: the microphone stays as it was before ("idle" = never switched on,
-  // "muted" = switched off by the user or auto-pause, "listening" = on).
+  // Where to return after a typed turn or a song: the microphone stays as it was before ("idle" = never started,
+  // "muted" = switched off by the user, auto-pause or a failure, "listening" = on).
   function restOf(state) {
     if (state === "idle") return "idle";
-    if (state === "muted" || state === "paused" || state === "error") return "muted";
+    if (state === "muted" || state === "paused" || state === "error" || state === "blocked") return "muted";
     return "listening";
   }
 
+  // The VAD (start/end of speech) runs only in these states.
   function micShouldListen(state) {
-    return state === "listening" || state === "hearing";
+    return state === "listening" || state === "hearing" || state === "command";
+  }
+
+  // Busy: music plays or the assistant speaks. Normal speech must not trigger anything then; only the wake word.
+  function isBusy(state) {
+    return state === "speaking" || state === "music";
+  }
+
+  // The wake-word spotter runs while busy (if enabled). Audio goes to the server only in these states.
+  function wakeShouldListen(state, wakeEnabled = true) {
+    return !!wakeEnabled && isBusy(state);
+  }
+
+  // Microphone status dot in the header: "listening" | "paused" | "blocked" | "off".
+  function micDot(state, streamLive) {
+    if (state === "blocked" || state === "error") return "blocked";
+    if (!streamLive) return "off";
+    return micShouldListen(state) ? "listening" : "paused";
+  }
+
+  // What to do on a wake word, by state: "duck" the music, "stopSpeech" (barge-in), or nothing.
+  function wakeAction(state) {
+    if (state === "music") return "duck";
+    if (state === "speaking") return "stopSpeech";
+    return null;
+  }
+
+  // The microphone start: decide what to do after a getUserMedia error (name), attempt number (1-based).
+  // "retry" after a delay (transient: device busy, aborted), "blocked" (permission / OS privacy setting),
+  // "nodevice", or "fail".
+  const MIC_RETRY_DELAYS_MS = [500, 1500, 4000];
+  function micErrorAction(name, attempt) {
+    if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") return "blocked";
+    if (name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError") {
+      return attempt <= 1 ? "retry" : "nodevice";
+    }
+    return attempt <= MIC_RETRY_DELAYS_MS.length ? "retry" : "fail";
+  }
+  function micRetryDelay(attempt) {
+    return MIC_RETRY_DELAYS_MS[Math.min(attempt, MIC_RETRY_DELAYS_MS.length) - 1];
+  }
+
+  // The message key for a blocked microphone: in the desktop app (Windows) point to the Windows privacy setting.
+  function micBlockedKey(isDesktop, platform) {
+    return isDesktop && /win/i.test(platform || "") ? "sys.micBlockedWindows" : "sys.micBlocked";
+  }
+
+  // Wake words from the settings text: split on commas / 、 / ， / newlines, trimmed, unique, at most 5 of <= 30 chars.
+  function parseWakeWords(text) {
+    const out = [];
+    for (const w of String(text || "").split(/[,，、;\n]+/)) {
+      const t = w.trim().replace(/\s+/g, " ");
+      if (t && t.length <= 30 && !out.includes(t)) out.push(t);
+      if (out.length >= 5) break;
+    }
+    return out;
   }
 
   // A small observable machine around next(). onChange(state, prev, event) is called on every change.
@@ -63,9 +136,9 @@
   // Status line text: the i18n key for each state ("state.<name>"; strings live in i18n.js).
   const STATE_KEYS = Object.fromEntries(STATES.map((s) => [s, `state.${s}`]));
 
-  // The key shown for a state: in hold-to-talk mode idle/listening say "Hold the orb to talk".
+  // The key shown for a state: in hold-to-talk mode listening says "Hold the orb to talk".
   function stateLabelKey(state, inputMode) {
-    if (inputMode === "hold" && (state === "listening" || state === "idle")) return "state.hold";
+    if (inputMode === "hold" && state === "listening") return "state.hold";
     return STATE_KEYS[state] || "state.error";
   }
 
@@ -94,6 +167,7 @@
 
   // ---------------------------------------------------------------- settings
   const SETTINGS_KEY = "vv.settings.v1";
+  const DEFAULT_WAKE_WORDS = "Hey Jarvis, 嘿 賈維斯, 賈維斯";
   // Every setting: default and validator. Only settings are stored, never content.
   const SCHEMA = {
     language:   { def: "auto", ok: (v) => LANG_SETTINGS.includes(v) },
@@ -103,10 +177,13 @@
     camera:     { def: false, ok: (v) => typeof v === "boolean" },
     cameraId:   { def: "", ok: (v) => typeof v === "string" && v.length <= 200 },  // "" | "user" | "environment" | deviceId
     transcript: { def: true, ok: (v) => typeof v === "boolean" },
-    autoPauseMin: { def: 2, ok: (v) => [0, 1, 2, 5].includes(v) },              // 0 = never
+    autoPauseMin: { def: 0, ok: (v) => [0, 1, 2, 5].includes(v) },              // 0 = never (UI v4 default)
     uiLang:     { def: "en", ok: (v) => v === "en" || v === "zh" },             // interface: English first / 中文 first
     autoNext:   { def: true, ok: (v) => typeof v === "boolean" },              // song lists: play the next song by itself
+    wakeEnabled: { def: true, ok: (v) => typeof v === "boolean" },             // wake word while music / speaking
+    wakeWords:  { def: DEFAULT_WAKE_WORDS, ok: (v) => typeof v === "string" && v.length <= 200 && parseWakeWords(v).length > 0 },
   };
+  const SETTINGS_VERSION = 2;   // v2 (UI v4): auto-pause is off by default, also for settings saved before
 
   function defaults() {
     const out = {};
@@ -128,7 +205,10 @@
   function loadSettings(storage) {
     try {
       const raw = storage && storage.getItem(SETTINGS_KEY);
-      return validate(raw ? JSON.parse(raw) : null);
+      const obj = raw ? JSON.parse(raw) : null;
+      // Settings from before UI v4 always carried autoPauseMin (default 2 then): drop it, so it becomes "never".
+      if (obj && typeof obj === "object" && obj.ver !== SETTINGS_VERSION) delete obj.autoPauseMin;
+      return validate(obj);
     } catch {
       return defaults();
     }
@@ -136,7 +216,7 @@
 
   function saveSettings(storage, settings) {
     const clean = validate(settings);
-    try { storage.setItem(SETTINGS_KEY, JSON.stringify(clean)); } catch { /* storage full or blocked */ }
+    try { storage.setItem(SETTINGS_KEY, JSON.stringify({ ...clean, ver: SETTINGS_VERSION })); } catch { /* storage full or blocked */ }
     return clean;
   }
 
@@ -164,7 +244,9 @@
   }
 
   return {
-    STATES, next, micShouldListen, restOf, createMachine, STATE_KEYS, stateLabelKey,
+    STATES, next, micShouldListen, isBusy, wakeShouldListen, micDot, wakeAction, restOf, createMachine, STATE_KEYS,
+    stateLabelKey, micErrorAction, micRetryDelay, MIC_RETRY_DELAYS_MS, micBlockedKey, parseWakeWords,
+    DEFAULT_WAKE_WORDS, SETTINGS_VERSION,
     LANG_SETTINGS, LANG_NAMES, speechLangParam, textReplyLang, heardTag,
     SETTINGS_KEY, SCHEMA, defaults, validate, loadSettings, saveSettings, resetSettings,
     encodeWav,
