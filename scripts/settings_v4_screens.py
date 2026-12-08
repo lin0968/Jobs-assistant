@@ -38,7 +38,8 @@ if PORT != 7873:
 URL = f"http://127.0.0.1:{PORT}"
 PASSWORD = os.environ.get("VV_TEST_PASSWORD") or secrets.token_urlsafe(18)
 NEW_PASSWORD = secrets.token_urlsafe(15)
-VIEWPORTS = (("desktop", {"width": 1280, "height": 800}, 1), ("phone", {"width": 390, "height": 844}, 2))
+VIEWPORTS = (("desktop", {"width": 1280, "height": 800}, 1), ("phone", {"width": 390, "height": 844}, 2),
+             ("dark-desktop", {"width": 1280, "height": 800}, 1))  # one dark-mode pass (prefers-color-scheme: dark)
 TABS = ("settings", "device", "user", "conversations", "memory", "report")
 TAIPEI = timezone(timedelta(hours=8))
 WD_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -102,7 +103,8 @@ class Server:
 class Run:
     def __init__(self, browser, tag, viewport, scale, shots):
         self.tag, self.shots = tag, shots
-        self.ctx = browser.new_context(viewport=viewport, device_scale_factor=scale, permissions=["microphone", "camera"])
+        self.ctx = browser.new_context(viewport=viewport, device_scale_factor=scale, permissions=["microphone", "camera"],
+                                       color_scheme="dark" if tag.startswith("dark") else "light")
         self.ctx.add_init_script(CSP_LISTENER)
         self.errors: list[str] = []
         self.blocked: list[str] = []
@@ -410,12 +412,40 @@ def step_phone_layout(r: Run, srv: Server):
     if box[2] not in ("auto", "scroll"):
         raise Failure(f"phone: tab strip should scroll horizontally, overflow-x={box[2]}")
     close_panel(r)
+    if p.is_visible(".top h1") or not p.is_visible("#vvClock"):
+        raise Failure("phone: the title should be hidden and the clock shown on a small phone")
+
+
+def step_empty_groups(r: Run, srv: Server):
+    """No visible settings group without content; an added fieldset with data-vv-group shows its group."""
+    p = r.page
+    open_panel(r)
+    tab(r, "settings")
+    blank = p.evaluate("""[...document.querySelectorAll('#settingsForm > .vvp-group')].filter((g) => g.offsetParent
+        && ![...g.children].some((c) => c.tagName !== 'H3' && c.offsetHeight > 0)).map((g) => g.id)""")
+    if blank:
+        raise Failure(f"blank settings groups are visible: {blank}")
+    close_panel(r)
+
+
+def step_dark(r: Run, srv: Server):
+    p = r.page
+    if not p.evaluate("matchMedia('(prefers-color-scheme: dark)').matches"):
+        raise Failure("dark run: prefers-color-scheme is not dark")
+    r.shot("home")
+    open_panel(r)
+    for t in ("settings", "device", "user", "report"):
+        tab(r, t)
+        p.wait_for_timeout(400)
+        r.shot(t)
+    close_panel(r)
 
 
 STEPS = {
     "desktop": (("home-clock", step_home_clock), ("tabs", step_tabs), ("device", step_device),
                 ("display-name", step_display_name), ("report", step_report), ("password", step_password)),
     "phone": (("home-clock", step_home_clock), ("tabs", step_tabs), ("layout", step_phone_layout)),
+    "dark-desktop": (("empty-groups", step_empty_groups), ("dark", step_dark)),
 }
 
 

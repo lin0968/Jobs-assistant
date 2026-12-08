@@ -83,4 +83,5 @@
 }
 @media (max-width: 480px) {
   .vv-clock { font-size: .75rem; }
+  .top h1 { display: none; }  /* small phones: the clock stays, the title goes */
 }

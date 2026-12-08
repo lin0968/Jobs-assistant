@@ -356,6 +356,22 @@
       const slot = $(slots[el.dataset.vvGroup]);
       if (slot && !slot.contains(el)) slot.append(el);
     }
+    syncGroups(form);
+    // Fieldsets added later (other modules) may fill an empty group: re-check on any change of the form's children.
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(() => syncGroups(form)).observe(form, { childList: true, subtree: true });
+    }
+  }
+
+  // A group whose only content is empty slots is hidden, so users never see a blank section.
+  function groupIsEmpty(g) {
+    return [...g.children].every((c) => c.tagName === "H3" || (c.classList.contains("vvp-slot") && !c.children.length));
+  }
+  function syncGroups(form) {
+    for (const g of form.querySelectorAll(":scope > .vvp-group")) {
+      const empty = groupIsEmpty(g);
+      if (g.hidden !== empty) g.hidden = empty;
+    }
   }
 
   // Slot for later settings groups (wake words, voices, speed, reply length). after: id of a group to follow.
@@ -366,6 +382,7 @@
     if (ref && ref.parentNode === S.form) ref.after(el);
     else S.form.insertBefore(el, S.form.querySelector(":scope > footer"));
     if (I) I.apply(el, lang());
+    syncGroups(S.form);
     return el;
   }
 

@@ -26,6 +26,9 @@ CSP: **no change needed** (all same-origin scripts/styles; no inline styles; get
 setSinkId need no CSP entry). Permissions-Policy already allows camera and microphone for self. If ui-v4-handsfree
 adds a `speaker-selection` policy, it must allow `self` for the speaker choice.
 
+## static/panel.css
+On small phones (<= 480 px) `.top h1` is hidden; the clock stays.
+
 ## static/index.html (4 lines)
 ```html
 <link rel="stylesheet" href="/static/panel.css"><!-- settings-v4 -->      after music.css
@@ -37,7 +40,8 @@ panel.js transforms `<dialog id="settings">` at load: `#settingsForm` keeps its 
 becomes the Settings tab, regrouped into Language / Listening / Replies & voice / Music / Camera. If ui-v4-handsfree
 adds fieldsets (wake words, voices, speed, reply length) to `#settingsForm`, they appear in the Settings tab; to
 place them in a group, give the fieldset `data-vv-group="listening"` or `"voice"` (empty slots `#vvSlotWake`,
-`#vvSlotVoice`), or call `VVPanel.addSettingsGroup(fieldset, afterEl)`. New fields stay inside `#settingsForm`, so
+`#vvSlotVoice`), or call `VVPanel.addSettingsGroup(fieldset, afterEl)`. A group with only empty slots is hidden
+and reappears when a fieldset lands in it. New fields stay inside `#settingsForm`, so
 app.js's `input` listener sees them.
 
 ## static/app.js (2 lines)
