@@ -83,6 +83,19 @@ class Config:
     # and contour to the single MeloTTS female voice, so both sound like one assistant.
     tts_english_voice: int = int(_env("VV_TTS_EN_VOICE", "1"))
 
+    # --- wake word (server-side keyword spotting while the assistant is busy; see vv/wake.py, docs/WAKE_WORD.md) ---
+    # sherpa-onnx KWS zipformer zh-en 3M (Apache-2.0), CPU only. Audio is never stored or logged.
+    wake_enabled: bool = _env("VV_WAKE", "1") == "1"
+    kws_model_name: str = _env("VV_KWS_MODEL", "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20")
+    kws_threads: int = int(_env("VV_KWS_THREADS", "1"))
+    kws_int8: bool = _env("VV_KWS_INT8", "1") == "1"          # int8 encoder + joiner (smaller, faster)
+    kws_chunk: int = int(_env("VV_KWS_CHUNK", "16"))           # 16 or 8 (model chunk size, 8 = lower latency)
+    # Detection thresholds (0..1, higher = stricter). "busy" applies while music plays or the reply is spoken.
+    # Chosen from scripts/wake_measure.py (docs/WAKE_WORD.md "Measurements", 2026-12-08).
+    wake_threshold: float = float(_env("VV_WAKE_THRESHOLD", "0.2"))
+    wake_threshold_busy: float = float(_env("VV_WAKE_THRESHOLD_BUSY", "0.3"))
+    wake_keywords_score: float = float(_env("VV_WAKE_SCORE", "1.0"))  # boost of the keyword path
+
     # --- image source: "browser" (camera frame / upload from the page) or "ipcam" (stub, later) ---
     image_source: str = _env("VV_IMAGE_SOURCE", "browser")
     ipcam_mode: str = _env("VV_IPCAM_MODE", "http_snapshot")  # rtsp | http_snapshot | relay_push
@@ -154,6 +167,10 @@ class Config:
     @property
     def tts_kokoro_path(self) -> Path:  # English reply voice (and test clips)
         return self.models_dir / "tts" / "kokoro-multi-lang-v1_1"
+
+    @property
+    def kws_path(self) -> Path:  # wake-word keyword spotter
+        return self.models_dir / "kws" / self.kws_model_name
 
 
 CONFIG = Config()

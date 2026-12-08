@@ -20,6 +20,8 @@
   const STATES = new Set([-1, 0, 1, 2, 3, 5]); // unstarted, ended, playing, paused, buffering, cued
   const LISTEN_EVERY_MS = 250;
   const LISTEN_FOR_MS = 5000;
+  const DUCK_LEVEL = 20;          // duck(): default volume while the wake word's command is heard
+  const VOLUME_SETTLE_MS = 1500;  // after a setVolume, ignore the player's volume reports for this long (stale)
 
   // ---------------------------------------------------------------- strings (registered with VVI18n)
   const STRINGS = {
@@ -100,20 +102,32 @@
     if (!m || typeof m !== "object" || Array.isArray(m) || typeof m.event !== "string") return null;
     const info = m.info;
     const state = (v) => (typeof v === "number" && STATES.has(v) ? { kind: "state", state: v } : null);
+    // infoDelivery / initialDelivery may also report the player's volume (0-100): added as `volume` to the state,
+    // or {kind: "volume", volume} when it comes alone.
+    const withVolume = (r, o) => {
+      const v = o && typeof o === "object" ? cleanVolume(o.volume) : null;
+      if (v === null) return r;
+      return r ? { ...r, volume: v } : { kind: "volume", volume: v };
+    };
     switch (m.event) {
       case "onReady":
         return { kind: "ready" };
       case "onStateChange":
         return state(info);
       case "infoDelivery":
-        return info && typeof info === "object" ? state(info.playerState) : null;
+        return info && typeof info === "object" ? withVolume(state(info.playerState), info) : null;
       case "initialDelivery":
-        return (info && typeof info === "object" && state(info.playerState)) || { kind: "ready" };
+        return withVolume((info && typeof info === "object" && state(info.playerState)) || { kind: "ready" }, info);
       case "onError":
         return { kind: "error", code: typeof info === "number" ? info : null };
       default:
         return null;
     }
+  }
+
+  // A player volume 0-100 (rounded), or null.
+  function cleanVolume(v) {
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v) : null;
   }
 
   // Page -> player messages (the IFrame API's wire format).
@@ -212,6 +226,11 @@
     let seq = 0;
     let active = null; // { card, result, iframe, win, id, paused, heard, listenTimer, watchTimer }
     const cardState = new WeakMap(); // card element -> { ev, results, current }
+    // Ducking (hands-free wake word): the music is turned down while a command is heard, then restored.
+    // volume = the user's volume as last reported by the player (default 100), not updated while ducked.
+    // The duck belongs to the controller, not to one player: next / previous / auto-next keep it (the new player
+    // gets the ducked volume as soon as it answers) until unduck(); stop / end / error clear it.
+    const duckState = { ducked: false, level: DUCK_LEVEL, restore: 100, volume: 100, settleUntil: 0 };
 
     // ------------------------------------------------ small DOM helpers
     function el(tag, cls, text) {
@@ -506,8 +525,10 @@
       media.querySelector(".mc-thumb").hidden = true;
       media.appendChild(iframe);
 
-      active = { card: c, result: r, iframe, id, paused: false, heard: false, listenTimer: null, watchTimer: null };
+      active = { card: c, result: r, iframe, id, paused: false, heard: false, listenTimer: null, watchTimer: null,
+        wantVolume: null };
       const a = active;
+      if (duckState.ducked) setVolume(a, duckState.level);
       iframe.addEventListener("load", () => startListening(a));
       // The card can be removed from the page (e.g. "New chat" clears the log): then the player is gone too.
       a.watchTimer = setInterval(() => { if (active === a && !c.isConnected) finish("stopped"); }, 1000);
@@ -547,6 +568,11 @@
         clearInterval(a.listenTimer);
         post(a, commandMessage("addEventListener", ["onStateChange"], a.id));
         post(a, commandMessage("addEventListener", ["onError"], a.id));
+        // A volume asked before the player answered (duck / unduck around a song change) is sent again now.
+        if (a.wantVolume !== null) post(a, commandMessage("setVolume", [a.wantVolume], a.id));
+      }
+      if (typeof m.volume === "number" && !duckState.ducked && Date.now() >= duckState.settleUntil) {
+        duckState.volume = m.volume;
       }
       if (m.kind === "state") {
         if (m.state === 0) stoppedByPlayer(a, "ended", null);
@@ -599,6 +625,36 @@
 
     function stop() { if (active) finish("stopped"); }
 
+    // ------------------------------------------------ ducking
+    function setVolume(a, v) {
+      a.wantVolume = v;
+      duckState.settleUntil = Date.now() + VOLUME_SETTLE_MS;
+      post(a, commandMessage("setVolume", [v], a.id));
+    }
+
+    // Turn the music down to `level` (0-100, default 20). Remembers the volume to restore; ducking again (even at
+    // another level) keeps the first one. Returns false (no-op) when there is no player.
+    function duck(level = DUCK_LEVEL) {
+      if (!active) return false;
+      const v = cleanVolume(Number(level));
+      const lvl = v === null ? DUCK_LEVEL : v;
+      if (!duckState.ducked) {
+        duckState.ducked = true;
+        duckState.restore = duckState.volume;
+      }
+      duckState.level = lvl;
+      setVolume(active, lvl);
+      return true;
+    }
+
+    // Restore the volume remembered by duck(). Returns false (no-op) when not ducked.
+    function unduck() {
+      if (!duckState.ducked) return false;
+      duckState.ducked = false;
+      if (active) setVolume(active, duckState.restore);
+      return true;
+    }
+
     // Song lists: the next / previous playable song of the active card (false when there is none or the active
     // card is a single-song card).
     function next() { return hasStep(1) ? step(active.card, 1) : false; }
@@ -619,7 +675,11 @@
     }
 
     function finish(reason, code) {   // code: the player's error number (101/150/153 = embedding refused)
-      if (!teardown()) return;
+      if (!active) return;
+      // The song is over (stopped / ended / error / card gone): the duck ends with it. The player is told the
+      // normal volume first (YouTube may remember the volume for the next embed).
+      if (duckState.ducked) unduck();
+      teardown();
       syncPill();
       call("onPlayEnd", reason, code);
     }
@@ -697,7 +757,8 @@
     if (pill) syncPill();
 
     return {
-      card, play, pause, resume, stop, next, previous, refreshTexts,
+      card, play, pause, resume, stop, next, previous, refreshTexts, duck, unduck,
+      isDucked: () => duckState.ducked,
       hasNext: () => hasStep(1),
       hasPrevious: () => hasStep(-1),
       isPlaying: () => !!active && !active.paused,
@@ -710,6 +771,6 @@
     EMBED_ORIGIN, THUMB_ORIGIN, STRINGS,
     isValidVideoId, formatDuration, embedUrl, thumbUrl, watchUrl, searchUrl, safeSearchUrl, cleanResults, isListMode,
     queueNext, queuePrev, queueVisible, afterStop,
-    parsePlayerMessage, commandMessage, listeningMessage, create,
+    parsePlayerMessage, commandMessage, listeningMessage, cleanVolume, create,
   };
 });

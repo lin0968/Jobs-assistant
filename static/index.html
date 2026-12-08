@@ -14,6 +14,7 @@
   <script src="/static/i18n.js" defer></script>
   <script src="/static/core.js" defer></script>
   <script src="/static/music.js" defer></script>
+  <script src="/static/wake.js" defer></script>
   <script src="/static/sections.js" defer></script>
   <script src="/static/sections/cloud_camera.js" defer></script>
   <script src="/static/sections/cloud_drive.js" defer></script>
@@ -24,7 +25,7 @@
 <body>
   <header class="top">
     <h1>Vision Voice</h1>
-    <span id="micLive" class="mic-live" data-mic="on" hidden role="status"><span class="dot" aria-hidden="true"></span><span id="micZh">Mic on </span><span class="ml-zh" id="micEn">麥克風開啟</span></span>
+    <span id="micDot" class="mic-dot" data-mic="off" role="status" title="Microphone: off 麥克風：關閉"><span class="dot" aria-hidden="true"></span><span class="sr-only" id="micDotText">Microphone: off 麥克風：關閉</span></span>
     <span id="status" class="conn" data-state="loading">Starting… 啟動中…</span>
     <span class="spacer"></span>
     <div id="nowPlaying" class="now-playing" hidden></div><!-- music.js: now-playing pill (pause / stop) -->
@@ -32,6 +33,9 @@
     <button id="sectionsBtn" class="icon-btn" type="button" aria-label="Sections 功能" title="Sections 功能" data-i18n-aria="btn.sections" data-i18n-title="btn.sections">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
     </button>
+    <button id="camToggle" class="icon-btn" type="button" aria-pressed="false" aria-label="Camera on 開啟相機" title="Camera on 開啟相機"></button>
+    <label id="photoBtn" class="icon-btn" for="upload" tabindex="0" role="button" aria-label="Upload a photo 上傳照片" title="Upload a photo 上傳照片" data-i18n-aria="btn.photoTitle" data-i18n-title="btn.photoTitle"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h3l1.5-2h7L17 5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm0 2v11h16V7zm4 9 3-4 2 2.5 2-2.5 3 4z"/></svg></label>
+    <input id="upload" type="file" accept="image/*" hidden>
     <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings 設定" title="Settings 設定" data-i18n-aria="btn.settings" data-i18n-title="btn.settings" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
     </button>
@@ -51,19 +55,13 @@
         <span class="sphere" aria-hidden="true"><span class="swirl"></span><span class="shine"></span></span>
         <span class="sr-only" data-i18n="aria.assistant">Assistant 助理</span>
       </button>
-      <p class="status-line" aria-live="polite"><span id="stateLabel">Tap to start 點一下開始</span><span id="heard" class="chip" hidden></span></p>
-      <div class="controls" role="toolbar" aria-label="Controls 控制" data-i18n-aria="aria.controls">
-        <button id="muteBtn" type="button" class="rb" aria-pressed="false"></button>
-        <button id="camToggle" type="button" class="rb" aria-pressed="false"></button>
-        <label class="rb" for="upload" tabindex="0"><span class="circle"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20h14v-2H5zm7-16-5.5 5.5 1.4 1.4L11 7.8V16h2V7.8l3.1 3.1 1.4-1.4z"/></svg></span><span class="lbl" data-i18n="btn.photo">Photo 照片</span></label>
-        <input id="upload" type="file" accept="image/*" hidden>
-        <button id="reset" type="button" class="rb" title="Forget this conversation 忘記這段對話" data-i18n-title="btn.newChatTitle"><span class="circle"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v12H7.2L4 19.2zm2 2v8.4L6.4 14H18V6zm5 1h2v2h2v2h-2v2h-2v-2H9V9h2z"/></svg></span><span class="lbl" data-i18n="btn.newChat">New chat 新對話</span></button>
-      </div>
+      <p class="status-line" aria-live="polite"><span id="stateLabel">Starting… 啟動中…</span><span id="heard" class="chip" hidden></span></p>
     </section>
 
     <section class="chat-panel" id="chatPanel" aria-label="Conversation 對話" data-i18n-aria="chat.title">
       <details id="chatDetails" open>
-        <summary data-i18n="chat.title">Conversation 對話</summary>
+        <summary><span data-i18n="chat.title">Conversation 對話</span>
+          <button id="reset" type="button" class="icon-btn new-chat" aria-label="New chat 新對話" title="New chat 新對話 – Forget this conversation 忘記這段對話" data-i18n-aria="btn.newChat"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v12H7.2L4 19.2zm2 2v8.4L6.4 14H18V6zm5 1h2v2h2v2h-2v2h-2v-2H9V9h2z"/></svg><span class="nc-lbl" data-i18n="btn.newChat">New chat 新對話</span></button></summary>
         <ol id="log" class="log" aria-live="polite"></ol>
       </details>
       <form id="textForm" class="text-form" autocomplete="off">
@@ -101,6 +99,7 @@
           <label><input type="radio" name="inputMode" value="handsfree"><span data-i18n="set.handsfree">Hands-free 免持</span></label>
           <label><input type="radio" name="inputMode" value="hold"><span data-i18n="set.hold">Hold to talk 按住說話</span></label>
         </div>
+        <p class="note" data-i18n="set.holdNote">Hold to talk is an accessibility option; hands-free is the default. 「按住說話」是無障礙選項，預設為免持。</p>
         <label class="row"><span data-i18n="set.silence">Silence before sending 停頓多久後送出</span>
           <input type="range" name="silenceMs" min="300" max="2000" step="100"><output id="silenceOut"></output></label>
         <label class="row"><span data-i18n="set.autoPause">Auto-pause 無聲自動暫停</span>
@@ -108,6 +107,13 @@
             <option value="1" data-i18n="set.min1">1 min 1 分鐘</option><option value="2" data-i18n="set.min2">2 min 2 分鐘</option>
             <option value="5" data-i18n="set.min5">5 min 5 分鐘</option><option value="0" data-i18n="set.never">Never 不暫停</option>
           </select></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="set.wake">Wake word 喚醒詞</legend>
+        <label class="row"><input type="checkbox" name="wakeEnabled"> <span data-i18n="set.wakeOn">Wake word while music plays or the assistant speaks 播放音樂或回答時用喚醒詞</span></label>
+        <label class="row col"><span data-i18n="set.wakeWords">Wake words (comma-separated) 喚醒詞（以逗號分隔）</span>
+          <input type="text" name="wakeWords" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        <p class="note" data-i18n="set.wakeNote">While busy, the microphone audio goes to the server only to spot the wake word; it is discarded at once, never stored.</p>
       </fieldset>
       <fieldset>
         <legend data-i18n="set.display">Display &amp; sound 顯示與聲音</legend>
@@ -130,6 +136,12 @@
       <p class="note" data-i18n="set.privacy">Settings are saved in this browser only; no audio, images or text are stored. 設定只存在這個瀏覽器，不存任何語音、影像或對話。</p>
     </form>
   </dialog>
+
+  <!-- shown only when the browser needs a user gesture before audio may start (once per page session) -->
+  <div id="gate" class="gate" hidden>
+    <button id="gateBtn" type="button" class="primary gate-btn"><span data-i18n="gate.tap">Tap to start 點一下開始</span></button>
+    <p class="note" data-i18n="gate.why">Your browser needs one tap before the assistant may listen and speak.</p>
+  </div>
 
   <footer class="privacy">
     <span data-i18n="footer.privacy" data-i18n-one>Nothing is recorded or stored. Tell people in view when the camera is on.</span>

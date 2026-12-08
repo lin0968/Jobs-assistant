@@ -1,10 +1,11 @@
 """Download the pinned models into ./models (idempotent: verified models are skipped).
 
-    .venv/bin/python scripts/download_models.py [llm] [asr] [tts]     (no argument = all three)
+    .venv/bin/python scripts/download_models.py [llm] [asr] [tts] [kws]     (no argument = all four)
 
 - llm: Qwen/Qwen3.5-2B at a pinned revision (~4.3 GB)
 - asr: Whisper large-v3-turbo, CTranslate2 (deepdml), pinned revision (~1.6 GB)
 - tts: MeloTTS zh_en and Kokoro multi-lang v1.1 (sherpa-onnx release tarballs, sha256-pinned, ~530 MB)
+- kws: sherpa-onnx KWS zipformer zh-en 3M (wake word, CPU; release tarball, sha256-pinned, ~33 MB)
 Breeze-ASR-26 (台語) is separate: scripts/convert_breeze.py (download + fp16 conversion).
 """
 from __future__ import annotations
@@ -30,6 +31,10 @@ TTS = {
     "kokoro-multi-lang-v1_1": ("b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed", 364855331,
                                CONFIG.tts_kokoro_path),
 }
+KWS_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
+           "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2")
+KWS_SHA256 = "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6"
+KWS_SIZE = 32885699
 # files that must exist for a model to count as present
 REQUIRED = {
     "llm": (CONFIG.llm_path, ["config.json", "model.safetensors-00001-of-00001.safetensors", "tokenizer.json"]),
@@ -73,9 +78,39 @@ def get_tts(name: str) -> None:
     print(f"tts {name}: ok (sha256 verified)")
 
 
+def get_kws() -> None:
+    target = CONFIG.kws_path
+    name = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
+    if (target / "tokens.txt").is_file() and (target / "en.phone").is_file():
+        print("kws: present")
+        return
+    if target.name != name:
+        raise SystemExit(f"error: VV_KWS_MODEL={target.name} is not the pinned download ({name})")
+    dl = CONFIG.models_dir / "kws" / ".download"
+    dl.mkdir(parents=True, exist_ok=True)
+    tarball = dl / f"{name}.tar.bz2"
+    print(f"kws: downloading {KWS_SIZE / 1e6:.0f} MB")
+    with urllib.request.urlopen(KWS_URL, timeout=60) as r, open(tarball, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    got = sha256(tarball)
+    if got != KWS_SHA256 or tarball.stat().st_size != KWS_SIZE:
+        tarball.unlink()
+        raise SystemExit(f"error: sha256/size mismatch for {name}: {got}")
+    with tarfile.open(tarball, "r:bz2") as t:
+        for m in t.getmembers():  # only the expected top-level folder
+            if not (m.name == name or m.name.startswith(name + "/")):
+                raise SystemExit(f"error: unexpected path in {name} tarball: {m.name}")
+        # filter="data" refuses absolute paths, links outside and devices, and drops owner/group
+        # (same effect as tar --no-same-owner when extracting as root)
+        t.extractall(target.parent, filter="data")
+    tarball.unlink()
+    print("kws: ok (sha256 verified)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("which", nargs="*", default=["llm", "asr", "tts"], help="llm | asr | tts")
+    ap.add_argument("which", nargs="*", default=["llm", "asr", "tts", "kws"],
+                    help="llm | asr | tts | kws")
     a = ap.parse_args()
     if "llm" in a.which:
         path, files = REQUIRED["llm"]
@@ -94,6 +129,8 @@ def main() -> None:
     if "tts" in a.which:
         for name in TTS:
             get_tts(name)
+    if "kws" in a.which:
+        get_kws()
 
 
 if __name__ == "__main__":

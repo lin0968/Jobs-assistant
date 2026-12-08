@@ -157,30 +157,48 @@ function setupUpdater() {
 
 // ------------------------------------------------------------------ permissions
 
+function mediaStatus(device) {
+  try { return systemPreferences.getMediaAccessStatus(device); } catch { return 'unknown'; }
+}
+
+/**
+ * Warn (once per device and run) when Windows' privacy settings block the microphone/camera. Called at start-up
+ * for the microphone (the page starts listening hands-free, without a click) and on every media request.
+ * The message box has no parent window, so it never blocks the assistant window; nothing waits for it.
+ */
 function warnIfWindowsBlocks(mediaTypes) {
   if (process.platform !== 'win32') return;
-  const devices = (mediaTypes && mediaTypes.length ? mediaTypes : ['audio', 'video'])
-    .map((t) => (t === 'audio' ? 'microphone' : 'camera'))
-    .filter((d) => !warnedDevices.has(d) && systemPreferences.getMediaAccessStatus(d) === 'denied');
-  if (!devices.length) return;
-  devices.forEach((d) => warnedDevices.add(d));
-  const what = devices.join(' and ');
-  dialog.showMessageBox(win, {
-    type: 'warning',
-    title: CONFIG.productName,
-    message: `Windows is blocking the ${what}.`,
-    detail: `Open Windows Settings → Privacy & security → ${devices.map((d) => (d === 'microphone' ? 'Microphone' : 'Camera')).join(' / ')}, ` +
-      `switch on "${devices.map((d) => `Let desktop apps access your ${d}`).join('" and "')}", then try again in the assistant.`,
-    buttons: ['Open Windows settings', 'Close'],
-    defaultId: 0,
-    cancelId: 1,
-  }).then((r) => {
-    if (r.response === 0) shell.openExternal(devices[0] === 'microphone' ? 'ms-settings:privacy-microphone' : 'ms-settings:privacy-webcam');
-  });
+  const byKind = { blocked: [], restricted: [] };
+  for (const t of (mediaTypes && mediaTypes.length ? mediaTypes : ['audio', 'video'])) {
+    const d = t === 'audio' ? 'microphone' : t === 'video' ? 'camera' : null;
+    if (!d || warnedDevices.has(d)) continue;
+    const kind = policy.micStartupAdvice(mediaStatus(d), process.platform); // same rule for the camera
+    if (kind) { byKind[kind].push(d); warnedDevices.add(d); }
+  }
+  for (const kind of ['blocked', 'restricted']) {
+    const a = policy.mediaAdvice(byKind[kind], kind);
+    if (!a) continue;
+    const canOpen = kind === 'blocked';
+    dialog.showMessageBox({
+      type: 'warning',
+      title: CONFIG.productName,
+      message: a.message,
+      detail: a.detail,
+      buttons: canOpen ? ['Open Windows settings', 'Close'] : ['Close'],
+      defaultId: 0,
+      cancelId: canOpen ? 1 : 0,
+      noLink: true,
+    }).then((r) => {
+      if (canOpen && r.response === 0) shell.openExternal(a.settingsUrl);
+    }).catch(() => { /* window closed meanwhile */ });
+  }
 }
 
 // The embedded YouTube player (origin www.youtube-nocookie.com) gets no camera/microphone or anything else: its
 // requests carry its own requestingUrl, which is not the server origin.
+// Must run before any window loads anything (app.whenReady order: setupSession, then createWindow), so the
+// hands-free page's first getUserMedia / permissions.query is answered by these handlers, never by a default.
+// Both handlers read `serverOrigin` at call time, so a switch to another server needs no re-registration.
 function setupSession() {
   ses = session.fromPartition(PARTITION);
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -190,9 +208,14 @@ function setupSession() {
     callback(ok);
   });
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) =>
-    policy.allowPermission(permission, (details && details.requestingUrl) || requestingOrigin, serverOrigin, []));
+    policy.allowPermissionCheck(permission, (details && details.requestingUrl) || requestingOrigin, serverOrigin,
+      details && details.mediaType));
   ses.setDevicePermissionHandler(() => false); // HID / USB / serial
   ses.setSpellCheckerEnabled(false);
+  // The default session (settings window: a local page) gets no permission at all (Electron's default is allow).
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setDevicePermissionHandler(() => false);
 }
 
 // ------------------------------------------------------------------ navigation guard (all windows)
@@ -243,12 +266,22 @@ function createWindow() {
       webviewTag: false,
       spellcheck: false,
       devTools: DEVTOOLS,
-      // autoplayPolicy is left at Electron's default, 'no-user-gesture-required': the spoken replies and the
-      // embedded YouTube player (allow="autoplay") may start sound without a click in the page.
+      // Hands-free (like a smart speaker): the server page starts listening and speaking on open, without a
+      // click. Explicit (it is also Electron's default) so a future default change cannot silently break it.
+      // It only lifts the user-gesture rule for sound; the only pages in this window are the server page and
+      // the app's own offline page (which plays nothing); camera/microphone stay limited to the server origin
+      // by the session's permission handlers.
+      autoplayPolicy: 'no-user-gesture-required',
+      // Keep listening and answering while the window is behind other windows or minimised (Chromium would
+      // otherwise throttle timers/audio of an occluded window, e.g. at the first start behind the installer).
+      backgroundThrottling: false,
     },
   });
   win.on('page-title-updated', (e) => e.preventDefault());
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    warnIfWindowsBlocks(['audio']); // start-up check: hands-free listening needs the microphone at once
+  });
   const wc = win.webContents;
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return; // -3: aborted (replaced by another navigation)
@@ -274,7 +307,10 @@ function openSettings() {
     title: `${CONFIG.productName} – Settings`,
     autoHideMenuBar: true,
     show: false,
-    webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: DEVTOOLS },
+    webPreferences: {
+      preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: DEVTOOLS,
+      autoplayPolicy: 'document-user-activation-required', // local page: nothing extra (it plays no sound)
+    },
   });
   settingsWin.setMenu(null);
   settingsWin.once('ready-to-show', () => settingsWin.show());

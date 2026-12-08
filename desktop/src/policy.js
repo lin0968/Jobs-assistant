@@ -101,6 +101,66 @@ function allowPermission(permission, requestingUrl, serverOrigin, mediaTypes) {
 }
 
 /**
+ * Permission *check* decision (session.setPermissionCheckHandler): answers navigator.permissions.query(),
+ * enumerateDevices() labels and Chromium's own "is it still allowed?" checks before getUserMedia. Same rule as
+ * allowPermission: 'media' only, only for the configured server. Electron passes one `mediaType` here
+ * ('audio', 'video' or 'unknown'; missing for some checks); 'audio' must answer true so that
+ * navigator.permissions.query({ name: 'microphone' }) says 'granted' and the hands-free page starts listening
+ * without a prompt. Everything else ('speaker-selection', 'clipboard-read', 'notifications', ...) is false.
+ */
+function allowPermissionCheck(permission, requestingUrl, serverOrigin, mediaType) {
+  if (permission !== 'media' || !isServerUrl(requestingUrl, serverOrigin)) return false;
+  return mediaType === undefined || mediaType === null || mediaType === '' ||
+    mediaType === 'audio' || mediaType === 'video' || mediaType === 'unknown';
+}
+
+/**
+ * What to tell the user at start-up about the operating system's microphone switch.
+ * `status`: systemPreferences.getMediaAccessStatus('microphone') ('granted' | 'denied' | 'restricted' |
+ * 'not-determined' | 'unknown'). Only Windows has a switch the app can do nothing about ("Let desktop apps
+ * access your microphone"); 'not-determined' and 'unknown' get no message (Windows has no per-app prompt for
+ * desktop apps; the page retries getUserMedia itself). Returns null or a key of MEDIA_ADVICE.
+ */
+function micStartupAdvice(status, platform) {
+  if (platform !== 'win32') return null;
+  if (status === 'denied') return 'blocked';
+  if (status === 'restricted') return 'restricted';
+  return null;
+}
+
+const DEVICE_LABEL = { microphone: 'Microphone', camera: 'Camera' };
+const SETTINGS_URL = { microphone: 'ms-settings:privacy-microphone', camera: 'ms-settings:privacy-webcam' };
+
+/**
+ * Text of the non-blocking warning for blocked devices (['microphone'], ['camera'] or both), `kind` 'blocked'
+ * (the user's Windows privacy switch) or 'restricted' (blocked by an administrator / policy).
+ * Returns { message, detail, settingsUrl } or null for an empty list.
+ */
+function mediaAdvice(devices, kind = 'blocked') {
+  const list = (devices || []).filter((d) => DEVICE_LABEL[d]);
+  if (!list.length) return null;
+  const what = list.join(' and ');
+  const settingsUrl = SETTINGS_URL[list[0]];
+  if (kind === 'restricted') {
+    return {
+      message: `Windows does not allow apps to use the ${what} on this PC.`,
+      detail: `Access to the ${what} is turned off by the administrator of this PC (device policy). The assistant ` +
+        'cannot hear you until it is allowed; please ask whoever manages this PC.',
+      settingsUrl,
+    };
+  }
+  return {
+    message: `Windows is blocking the ${what}.`,
+    detail: `The assistant cannot hear you until this is switched on. Open Windows Settings → Privacy & security → ` +
+      `${list.map((d) => DEVICE_LABEL[d]).join(' / ')}, switch on ` +
+      `"${list.map((d) => `${DEVICE_LABEL[d]} access`).join('" and "')}" and ` +
+      `"${list.map((d) => `Let desktop apps access your ${d}`).join('" and "')}". ` +
+      'The assistant then starts listening again by itself (or use App → Reload).',
+    settingsUrl,
+  };
+}
+
+/**
  * Is the server answering with our app? Input: the probe of <server>/login with redirects followed:
  * { status, url (final URL), body } or { error }.
  * Online: HTTP 200 from the configured server with the login page (id="loginForm") or, when the session is
@@ -123,5 +183,5 @@ function isOfflineStatus(code) {
 
 module.exports = {
   normalizeServer, originOf, isServerUrl, navigationAction, isMainFrameEvent, guardAction, allowPermission, classifyProbe,
-  isOfflineStatus,
+  isOfflineStatus, allowPermissionCheck, micStartupAdvice, mediaAdvice,
 };

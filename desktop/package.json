@@ -1,6 +1,6 @@
 {
   "name": "vision-voice-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Desktop app for the vision-voice assistant (shows the assistant from the server; no models on this computer)",
   "author": "Vision Voice (placeholder)",
