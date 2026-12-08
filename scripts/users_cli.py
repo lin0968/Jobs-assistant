@@ -13,18 +13,12 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import bcrypt  # noqa: E402
-
 from vv.auth import USERNAME_RE, UserStore  # noqa: E402
 from vv.config import CONFIG  # noqa: E402
-
-NEW_HASH_COST = 12  # ~0.3 s per login check; hashes migrated from Caddy keep their cost (14)
-MIN_PASSWORD = 10
+from vv.userfile import MIN_PASSWORD, NEW_HASH_COST, hash_password, locked, password_problem, save_users  # noqa: E402,F401
 
 
 def fail(msg: str) -> None:
@@ -44,27 +38,7 @@ def load(path: Path) -> dict:
 
 
 def save(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        backup = path.with_name(f"{path.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
-        if backup.exists():
-            backup = backup.with_name(f"{backup.name}-{os.getpid()}")
-        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(path.read_bytes())
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".users.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    save_users(path, data)
 
 
 def read_password() -> bytes:
@@ -86,23 +60,25 @@ def main() -> None:
             print(n)
     elif cmd == "set":
         pw = read_password()
-        if len(pw.decode("utf-8", "replace")) < MIN_PASSWORD:
-            fail(f"the password must have at least {MIN_PASSWORD} characters")
-        if len(pw) > 72:
-            fail("the password must be at most 72 bytes (bcrypt limit)")
-        data = load(path)
-        existed = name in data["users"]
-        data["users"][name] = {"hash": bcrypt.hashpw(pw, bcrypt.gensalt(NEW_HASH_COST)).decode()}
-        save(path, data)
+        problem = password_problem(pw)
+        if problem:
+            fail(problem)
+        h = hash_password(pw)
+        with locked(path):  # same lock as the in-app password change (vv/account.py)
+            data = load(path)
+            existed = name in data["users"]
+            data["users"][name] = {"hash": h}
+            save(path, data)
         print("updated" if existed else "added")
     elif cmd == "remove":
-        data = load(path)
-        if name not in data["users"]:
-            fail(f"user {name} does not exist")
-        if len(data["users"]) <= 1:
-            fail("cannot remove the last user (nobody could log in)")
-        del data["users"][name]
-        save(path, data)
+        with locked(path):
+            data = load(path)
+            if name not in data["users"]:
+                fail(f"user {name} does not exist")
+            if len(data["users"]) <= 1:
+                fail("cannot remove the last user (nobody could log in)")
+            del data["users"][name]
+            save(path, data)
         print("removed")
     elif cmd == "check":
         pw = read_password().decode("utf-8", "replace")

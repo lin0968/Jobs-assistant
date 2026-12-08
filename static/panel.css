@@ -1,0 +1,87 @@
+/* Vision Voice settings panel v4 (panel.js) and header clock (clock.js). Uses the tokens from style.css. */
+
+/* ---------- header clock ---------- */
+.vv-clock { font-size: .85rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---------- panel shell: a wide drawer on the right, tabs on top ---------- */
+.settings.vvp { width: min(640px, 100vw); display: none; flex-direction: column; overflow: hidden; }
+.settings.vvp[open] { display: flex; }
+.settings.vvp > .vvp-head { padding: .85rem 1.1rem .4rem; flex: none; }
+.vvp-tabs { display: flex; gap: .25rem; padding: 0 .8rem; border-bottom: 1px solid var(--line); flex: none;
+  overflow-x: auto; scrollbar-width: thin; }
+.vvp-tab { flex: none; flex-direction: column; align-items: center; gap: 0; border: none; border-bottom: 3px solid transparent;
+  border-radius: 8px 8px 0 0; background: transparent; padding: .45rem .7rem .35rem; color: var(--muted); line-height: 1.2; }
+.vvp-tab:hover { color: var(--text); border-color: transparent; border-bottom-color: var(--line); }
+.vvp-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.vvp-t1 { font-weight: 600; font-size: .92rem; }
+.vvp-t2 { font-size: .7rem; opacity: .85; }
+.vvp-tab:focus-visible { outline-offset: -3px; }
+.vvp-body { flex: 1; min-height: 0; overflow-y: auto; }
+.vvp-pane { padding: .9rem 1.1rem 1rem; display: flex; flex-direction: column; gap: .9rem; }
+.vvp-pane:focus-visible { outline-offset: -3px; }
+.vvp-pane[hidden] { display: none !important; }
+.settings.vvp .vvp-pane > form#settingsForm { padding: 0; }
+.vvp-privacy { padding: 0 1.1rem 1rem; }
+
+/* ---------- groups ---------- */
+.vvp-group { display: flex; flex-direction: column; gap: .55rem; border: 1px solid var(--line); border-radius: 12px;
+  padding: .7rem .85rem .85rem; }
+.vvp-group h3 { margin: 0; font-size: .98rem; font-weight: 650; }
+.vvp-group > fieldset { border: none; padding: 0; }
+.vvp-group > fieldset + fieldset, .vvp-group > fieldset + .vvp-slot { margin-top: .35rem; }
+.settings .vvp-group legend { font-weight: 500; font-size: .88rem; color: var(--muted); padding: 0; margin-bottom: .35rem; }
+.vvp-bare > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.vvp-slot:empty { display: none; }
+.settings .vvp-form { padding: 0; gap: .6rem; }
+.settings .vvp-form fieldset { border: none; padding: 0; }
+
+/* ---------- fields ---------- */
+.vvp-field { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; }
+.vvp-field input, .vvp-field textarea, .vvp-pane select { font: inherit; padding: .5rem .65rem; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; max-width: 100%; }
+.vvp-field textarea { resize: vertical; min-height: 6rem; }
+.vvp-pane .row > select { flex: 1; min-width: 0; }
+.vvp-kv { display: flex; align-items: baseline; gap: .5rem; margin: 0; font-size: .9rem; }
+.vvp-kv > span:first-child { color: var(--muted); }
+.vvp-username { font-weight: 600; }
+.vvp-count { align-self: flex-end; }
+.vvp-status { margin: 0; font-size: .85rem; color: var(--muted); }
+.vvp-status:empty { display: none; }
+.vvp-status[data-state="ok"] { color: var(--ok); }
+.vvp-status[data-state="err"] { color: var(--rec); }
+.vvp-logout { align-items: flex-start; }
+
+/* ---------- device tab ---------- */
+.vvp-level { display: flex; align-items: center; gap: .6rem; font-size: .88rem; }
+.vvp-lbl { color: var(--muted); white-space: nowrap; }
+.vvp-meter { flex: 1; height: .7rem; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.vvp-meter-bar { height: 100%; width: 100%; background: var(--ok); transform-origin: left center; transform: scaleX(0);
+  transition: transform .06s linear; }
+.vvp-meter[data-level="low"] .vvp-meter-bar { background: var(--think); }
+.vvp-mute[aria-pressed="true"] { background: var(--rec); border-color: var(--rec); color: #fff; }
+.vvp-preview { width: 100%; max-width: 280px; aspect-ratio: 4 / 3; object-fit: cover; background: #000; border-radius: 10px; }
+.vvp-pane input[type="range"] { flex: 1; min-width: 8rem; }
+
+/* ---------- report tab ---------- */
+.vvp-details summary { cursor: pointer; font-size: .88rem; color: var(--muted); }
+.vvp-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .82rem; margin: .4rem 0 0;
+  padding: .55rem .7rem; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); max-height: 14rem; overflow-y: auto; }
+
+/* ---------- coming soon ---------- */
+.vvp-soon { text-align: center; padding: 2.5rem 1rem; border: 1px dashed var(--line); border-radius: 12px; }
+.vvp-soon-title { font-size: 1.05rem; font-weight: 650; margin: 0 0 .4rem; }
+
+/* ---------- phone ---------- */
+@media (max-width: 760px) {
+  .settings.vvp { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: none; }
+  .vvp-tabs { padding: 0 .4rem; scrollbar-width: none; }
+  .vvp-tabs::-webkit-scrollbar { display: none; }
+  .vvp-tab { padding: .45rem .55rem .3rem; }
+  .vvp-pane { padding: .7rem .7rem .9rem; }
+  .vvp-privacy { padding: 0 .7rem .9rem; }
+  .vv-clock .vc-y, .vv-clock .vc-d { display: none; }
+}
+@media (max-width: 480px) {
+  .vv-clock { font-size: .75rem; }
+  .top h1 { display: none; }  /* small phones: the clock stays, the title goes */
+}

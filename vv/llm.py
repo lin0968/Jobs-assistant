@@ -13,6 +13,7 @@ from typing import AsyncIterator
 
 from PIL import Image
 
+from .clock import time_context
 from .config import CONFIG, Config
 from .textnorm import to_taiwan
 
@@ -87,7 +88,8 @@ class VisionLLM:
                 self._engine = None
 
     def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
-        system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT)
+        # The server's current Taiwan date and time, on every call (vv/clock.py).
+        system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT) + time_context()
         msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})

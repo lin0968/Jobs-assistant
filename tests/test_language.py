@@ -12,6 +12,13 @@ import pytest
 from vv.asr import pick_language
 from vv.config import CONFIG
 from vv.llm import LANGUAGE_HINT, SYSTEM_PROMPT, UNKNOWN_LANGUAGE_HINT, VisionLLM
+import vv.clock as vv_clock  # settings-v4: the prompt ends with the (frozen) Taiwan time context
+from datetime import datetime, timezone
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch):
+    monkeypatch.setattr(vv_clock, "_now", lambda: datetime(2026, 12, 8, 1, 15, tzinfo=timezone.utc))
 
 
 @pytest.mark.parametrize("probs, zh_min, want", [
@@ -81,7 +88,7 @@ def make_llm() -> tuple[VisionLLM, FakeProcessor]:
 def test_unknown_language_prompt_says_english_if_unclear(language):
     llm, _ = make_llm()
     system = llm.build_prompt("hi", [], False, language)
-    assert system == SYSTEM_PROMPT + UNKNOWN_LANGUAGE_HINT
+    assert system == SYSTEM_PROMPT + UNKNOWN_LANGUAGE_HINT + vv_clock.time_context()
     assert "reply in the user's language" in system.lower()
     assert "if the language is unclear, reply in English" in system
     assert "Traditional Chinese" in system and "台灣用語" in system  # the Chinese rule stays
@@ -90,11 +97,11 @@ def test_unknown_language_prompt_says_english_if_unclear(language):
 def test_known_language_prompts():
     llm, _ = make_llm()
     en = llm.build_prompt("hi", [], False, "en")
-    assert en.endswith(LANGUAGE_HINT["en"]) and "reply in English" in en and UNKNOWN_LANGUAGE_HINT not in en
+    assert en.endswith(LANGUAGE_HINT["en"] + vv_clock.time_context()) and "reply in English" in en and UNKNOWN_LANGUAGE_HINT not in en
     zh = llm.build_prompt("你好", [], True, "zh")
-    assert zh.endswith(LANGUAGE_HINT["zh"]) and "Traditional Chinese (Taiwan usage)" in zh
+    assert zh.endswith(LANGUAGE_HINT["zh"] + vv_clock.time_context()) and "Traditional Chinese (Taiwan usage)" in zh
     nan = llm.build_prompt("汝好", [], False, "nan")
-    assert nan.endswith(LANGUAGE_HINT["nan"]) and "Reply in Mandarin" in nan
+    assert nan.endswith(LANGUAGE_HINT["nan"] + vv_clock.time_context()) and "Reply in Mandarin" in nan
     assert UNKNOWN_LANGUAGE_HINT not in zh + nan
 
 

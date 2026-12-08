@@ -240,7 +240,7 @@ function stopMicTracks() {
 
 async function getMicStream() {
   const live = st.micStream && st.micStream.getAudioTracks().some((t) => t.readyState === "live");
-  if (!live) st.micStream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
+  if (!live) st.micStream = await navigator.mediaDevices.getUserMedia(window.VVDevices ? VVDevices.micConstraints(MIC_CONSTRAINTS) : MIC_CONSTRAINTS);   // settings-v4: chosen mic
   updateMicIndicator();
   return st.micStream;
 }
@@ -348,7 +348,7 @@ function audioCtx() {
     st.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     st.gain = st.audioCtx.createGain();
     st.analyser = st.audioCtx.createAnalyser(); st.analyser.fftSize = 512;   // drives the orb while speaking
-    st.gain.connect(st.analyser); st.analyser.connect(st.audioCtx.destination);
+    st.gain.connect(st.analyser); st.analyser.connect(window.VVDevices ? VVDevices.attachContext(st.audioCtx) : st.audioCtx.destination);   // settings-v4: speaker + volume
   }
   if (st.audioCtx.state === "suspended") st.audioCtx.resume();
   return st.audioCtx;

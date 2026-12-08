@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/sections.css">
   <link rel="stylesheet" href="/static/music.css">
+  <link rel="stylesheet" href="/static/panel.css"><!-- settings-v4 -->
   <script src="/static/vendor/ort.wasm.min.js" defer></script>
   <script src="/static/vendor/vad.bundle.min.js" defer></script>
   <script src="/static/i18n.js" defer></script>
@@ -20,6 +21,9 @@
   <script src="/static/sections/cloud_drive.js" defer></script>
   <script src="/static/sections/documents.js" defer></script>
   <script src="/static/sections/smart_butler.js" defer></script>
+  <script src="/static/clock.js" defer></script><!-- settings-v4 -->
+  <script src="/static/devices.js" defer></script><!-- settings-v4 -->
+  <script src="/static/panel.js" defer></script><!-- settings-v4 -->
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -108,7 +112,7 @@
             <option value="5" data-i18n="set.min5">5 min 5 分鐘</option><option value="0" data-i18n="set.never">Never 不暫停</option>
           </select></label>
       </fieldset>
-      <fieldset>
+      <fieldset data-vv-group="listening"><!-- settings-v4 panel: Listening group (#vvSlotWake) -->
         <legend data-i18n="set.wake">Wake word 喚醒詞</legend>
         <label class="row"><input type="checkbox" name="wakeEnabled"> <span data-i18n="set.wakeOn">Wake word while music plays or the assistant speaks 播放音樂或回答時用喚醒詞</span></label>
         <label class="row col"><span data-i18n="set.wakeWords">Wake words (comma-separated) 喚醒詞（以逗號分隔）</span>
