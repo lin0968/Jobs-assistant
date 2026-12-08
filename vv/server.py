@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
+from .account import data_dir_for, get_display_name, make_router  # settings-v4
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
 from .config import CONFIG
 from .images import ImageError, make_image_source
@@ -43,6 +44,7 @@ COOKIE = "vv_session"
 # Static files: the login page may load only these without a session.
 PUBLIC_STATIC = {"style.css", "login.js", "i18n.js"}
 PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "sections.css"}
+PRIVATE_STATIC |= {"panel.js", "panel.css", "devices.js", "clock.js"}  # settings-v4
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
@@ -163,6 +165,11 @@ def require_session(request: Request) -> Session:
     if s is None:
         raise HTTPException(status_code=401, detail="Please log in.")
     return s
+
+
+# settings-v4: account endpoints (vv/account.py); stores are looked up per request (tests swap them).
+app.include_router(make_router(require_session, lambda: S.users, lambda: S.sessions, lambda: S.limiter,
+                               lambda: S.users.path))
 
 
 @app.exception_handler(HTTPException)
@@ -289,7 +296,8 @@ async def health(request: Request):
     taigi = bool(S.ready and S.assistant and S.assistant.asr.taigi_available)
     return {"ready": S.ready, "error": S.error, "image_source": S.image_source.name,
             "browser_image": S.image_source.uses_browser_image, "taigi": taigi, "user": s.user,
-            "music": S.music.enabled}
+            "music": S.music.enabled,
+            "display_name": get_display_name(s.user, data_dir_for(S.users.path))}  # settings-v4
 
 
 @app.post("/api/reset")

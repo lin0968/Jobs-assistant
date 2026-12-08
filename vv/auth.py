@@ -173,10 +173,14 @@ class SessionStore:
         with self._lock:
             self._d.pop(token or "", None)
 
-    def delete_user(self, user: str) -> None:
+    def delete_user(self, user: str, keep: str | None = None) -> int:
+        """End all sessions of `user` except the token `keep` (e.g. the current one after a password change).
+        Returns how many were ended."""
         with self._lock:
-            for k in [k for k, s in self._d.items() if s.user == user]:
+            gone = [k for k, s in self._d.items() if s.user == user and k != keep]
+            for k in gone:
                 del self._d[k]
+            return len(gone)
 
     def __len__(self) -> int:
         return len(self._d)
