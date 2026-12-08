@@ -46,6 +46,22 @@ iPhone (Safari records mp4/aac).
 - Tests: `pytest -q tests/`, `node --test tests/js/`, `scripts/ui_v3_screens.py` (fake models and fake YouTube,
   port 7884), desktop e2e `desktop/test/e2e/music.e2e.test.js` (port 7873). Interfaces: `docs/UI_V3_CONTRACTS.md`.
 
+## UI v4 hands-free (branch `ui-v4-handsfree`, not merged)
+
+- Works like a smart speaker: listening starts by itself when the page / desktop app opens and after every reply
+  (VAD decides start and end of speech). No control bar: orb + status line in the centre, New chat in the
+  conversation header, camera / photo icons in the top bar, a mic status dot (listening / paused / blocked).
+  Auto-pause is off by default (setting); hold-to-talk is an accessibility option in settings.
+- "Tap to start" appears only when the browser refuses audio without a gesture, once per tab session.
+- Wake word while music plays or the assistant speaks: "Hey Jarvis" / 「嘿 賈維斯」 / 「賈維斯」 (settings). Only
+  then the microphone audio is streamed to the server's keyword spotter (sherpa-onnx KWS zh-en, `/api/wake`) and
+  discarded at once; on the wake word the music is ducked or the reply stops, the command is heard, then the
+  volume is restored. Details, measurements and limits: [docs/WAKE_WORD.md](docs/WAKE_WORD.md). The KWS model is
+  fetched with `scripts/download_models.py kws` (32 MB, sha256-pinned). Later: an in-browser spotter.
+- Desktop 0.2.1: no-gesture audio for the server origin only, Windows microphone check at start.
+- Tests: `pytest -q tests/` (incl. `test_wake.py`, `test_wake_ws.py`), `node --test tests/js/`,
+  `scripts/ui_v4_screens.py` (port 7885, real KWS with fake LLM/ASR/TTS and fake YouTube).
+
 ## RunPod (V2)
 
 `scripts/setup_runpod.sh` (install everything under /workspace/vision-voice), `scripts/start_runpod.sh

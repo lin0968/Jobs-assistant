@@ -63,6 +63,11 @@ function onState(state, prev, event) {
   st.stateKey = null;   // a state change replaces a temporary label such as "Release to send"
   renderState(state);
   if (state !== "command") clearTimeout(st.cmdTimer);
+  if (prev === "command" && state === "hearing") st.fromCommand = true;
+  else if (state !== "hearing") st.fromCommand = false;
+  // Listening while a song plays is never right (the VAD would hear the song and the wake word would be off):
+  // the turn / mute / retry is over, so restore the volume and go back to "music".
+  if (state === "listening") queueMicrotask(() => { if (machine.state === "listening") finishTurn(); });
   syncMic(state);
   updateMicIndicator();
   armIdleTimer(state);
@@ -72,9 +77,13 @@ function onState(state, prev, event) {
 
 // Text of the status line, mute button and orb for a state, in the interface language.
 function renderState(state) {
-  const wake = settings.wakeEnabled ? C.parseWakeWords(settings.wakeWords)[0] : "";
-  if (!st.stateKey && wake && (state === "music" || state === "speaking")) {
-    els.stateLabel.textContent = I.t(state === "music" ? "state.musicWake" : "state.speakingWake", undefined, { wake });
+  const words = settings.wakeEnabled ? C.parseWakeWords(settings.wakeWords) : [];
+  if (!st.stateKey && words.length && (state === "music" || state === "speaking")) {
+    // Each language names its own wake word: the first CJK one for 中文, the first other one for English.
+    const cjk = words.find((w) => /[\u3400-\u9fff]/.test(w)), latin = words.find((w) => !/[\u3400-\u9fff]/.test(w));
+    const key = state === "music" ? "state.musicWake" : "state.speakingWake", lang = I.getLang();
+    const part = (l) => I.one(key, l, { wake: (l === "zh" ? cjk || latin : latin || cjk) });
+    els.stateLabel.textContent = `${part(lang)} ${part(lang === "zh" ? "en" : "zh")}`;
   } else setStateLabel(st.stateKey || C.stateLabelKey(state, settings.inputMode));
   els.orb.setAttribute("aria-label", `${I.t("aria.assistant")}: ${I.t(C.STATE_KEYS[state])}`);
 }
@@ -130,14 +139,14 @@ async function acquireMic() {
       for (let attempt = 1; ; attempt++) {
         try {
           await getMicStream();
-          st.micMsgShown = "";
+          st.micMsgShown = ""; st.retryShown = false;
           return true;
         } catch (e) {
           const act = C.micErrorAction(e.name, attempt);
           if (act === "blocked") { micBlocked(C.micBlockedKey(IS_DESKTOP, PLATFORM)); return false; }
           if (act === "nodevice") { micBlocked("sys.micNoDevice"); return false; }
           if (act === "fail") { micBlocked("sys.micUnavailable", e); return false; }
-          if (attempt === 1) sys(I.t("sys.micRetrying"));
+          if (attempt === 1 && !st.retryShown) { st.retryShown = true; sys(I.t("sys.micRetrying")); }
           await new Promise((r) => setTimeout(r, C.micRetryDelay(attempt)));
           if (!C.micShouldListen(machine.state) && !C.isBusy(machine.state)) return false;
         }
@@ -158,7 +167,9 @@ async function micPermission() {
 }
 function micBlocked(key, err) {
   if (st.micMsgShown !== key) { sys(I.t(key) + (err ? ` (${err.name || err.message || err})` : ""), true); st.micMsgShown = key; }
-  machine.send("blocked");
+  // Only where the VAD needs the microphone: a turn, a reply or a song is not interrupted (the wake word then just
+  // stays off; the next listening state tries the microphone again).
+  if (C.micShouldListen(machine.state) || machine.state === "idle") machine.send("blocked");
 }
 if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
   navigator.mediaDevices.addEventListener("devicechange", () => {
@@ -172,11 +183,14 @@ const wake = VVWake.create({
   getStream: async () => { if (!(await acquireMic())) throw new Error("microphone unavailable"); return st.micStream; },
   onWake: (phrase) => onWake(phrase),
   onError: (msg) => {
+    if (msg === "microphone unavailable") return;   // acquireMic has already said why
     if (!st.wakeErrShown) { st.wakeErrShown = true; sys(`${I.t("sys.wakeUnavailable")} (${msg})`, true); }
   },
+  onReady: () => { st.wakeErrShown = false; },
 });
 function syncWake(state) {
-  const on = C.wakeShouldListen(state, settings.wakeEnabled && settings.inputMode === "handsfree");
+  const home = !window.VVSections || VVSections.current() === "home";   // Sections pages: the microphone is off
+  const on = home && C.wakeShouldListen(state, settings.wakeEnabled && settings.inputMode === "handsfree");
   if (on) wake.start(C.parseWakeWords(settings.wakeWords));
   else if (wake.active) wake.stop();
 }
@@ -256,7 +270,7 @@ async function ensureVad() {
         pauseStream: async () => { /* keep the stream; muting stops it explicitly */ },
         resumeStream: async () => getMicStream(),
         onSpeechStart: () => { if (machine.state === "listening" || machine.state === "command") machine.send("speechStart"); },
-        onVADMisfire: () => machine.send("misfire"),
+        onVADMisfire: () => machine.send("misfire"),   // after a wake word: -> listening -> finishTurn (onState)
         onSpeechEnd: (audio) => onUtterance(audio),
         onFrameProcessed: (p) => { if (machine.state === "hearing") els.orb.style.setProperty("--lvl", p.isSpeech.toFixed(2)); },
       });
@@ -343,11 +357,11 @@ function stopPlayback() {
   for (const s of st.playing) { try { s.stop(); } catch { /* already stopped */ } }
   st.playing = []; st.nextTime = 0; clearTimeout(st.endTimer);
 }
-async function enqueueAudio(b64) {
+async function enqueueAudio(b64, signal) {
   const ctx = audioCtx();
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const buf = await ctx.decodeAudioData(bytes.buffer);
-  playBuffer(buf);
+  if (!signal || !signal.aborted) playBuffer(buf);   // aborted during the decode (barge-in, Esc): don't play it
   return buf;
 }
 function playBuffer(buf) {
@@ -627,7 +641,8 @@ async function send({ audio, audioName, text, image, rest = null }) {
           replyText += ev.text; setBody(botLi, replyText);
         } else if (ev.type === "audio") {
           if (ctrl.signal.aborted) continue;
-          buffers.push(await enqueueAudio(ev.wav));
+          buffers.push(await enqueueAudio(ev.wav, ctrl.signal));
+          if (ctrl.signal.aborted) continue;
           if (machine.state === "thinking") machine.send("firstAudio");
         } else if (ev.type === "done") {
           if (!botLi) botLi = addMsg("bot", "");
@@ -713,7 +728,9 @@ function applySettings(prev) {
     syncMic(machine.state);
   }
   if (prev.silenceMs !== settings.silenceMs) rebuildVad();
-  if (prev.wakeEnabled !== settings.wakeEnabled || prev.wakeWords !== settings.wakeWords) { wake.stop(); syncWake(machine.state); }
+  if (prev.wakeEnabled !== settings.wakeEnabled || prev.wakeWords !== settings.wakeWords) {
+    st.wakeErrShown = false; wake.stop(); syncWake(machine.state);
+  }
   if (prev.camera !== settings.camera || (settings.camera && prev.cameraId !== settings.cameraId)) applyCamera();
   armIdleTimer(machine.state);
 }
@@ -755,7 +772,9 @@ const music = VVMusic.create({
   nowPlayingEl: $("nowPlaying"),
   autoNext: () => settings.autoNext,
   onPlayStart: () => { if (machine.state === "speaking") stopPlayback(); musicStarted(); },
-  onResume: () => musicStarted(),
+  // A "playing" report during a turn (often a late message from a player that was just paused) must not take
+  // over: finishTurn() goes back to "music" after the turn if the song really plays.
+  onResume: () => { if (!["hearing", "thinking", "speaking", "command"].includes(machine.state)) musicStarted(); },
   onPause: () => musicStopped(),
   onPlayEnd: (reason, code) => {
     if (reason === "replaced") return;
@@ -809,12 +828,15 @@ function musicControl(action) {
 VVSections.init({
   homeEl: $("home"), rootEl: $("sectionsRoot"), sectionsBtn: $("sectionsBtn"), t: I, getLang: () => settings.uiLang,
   onLeaveHome: () => {
-    st.listenOnHome = ["listening", "hearing"].includes(machine.state);
+    unduck();
+    st.listenOnHome = ["listening", "hearing", "command"].includes(machine.state);
     if (st.listenOnHome) machine.send("mute");
+    syncWake(machine.state);   // no wake word on Sections pages either
   },
   onEnterHome: () => {
     if (st.listenOnHome && machine.state === "muted") machine.send("unmute");
     st.listenOnHome = false;
+    syncWake(machine.state);
   },
 });
 

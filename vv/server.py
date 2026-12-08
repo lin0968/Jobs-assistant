@@ -68,6 +68,7 @@ class State:
     music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
+    wake_users: dict[str, int] = {}
     cookie_secure = True  # always Secure (browsers accept Secure cookies on http://127.0.0.1 for local tests)
 
 
@@ -457,7 +458,9 @@ async def turn(request: Request,
 # here; the keyword spotter looks for the wake word and every frame is dropped right after (never stored, never
 # logged). Same login session and Origin check as the other API calls (a WebSocket gets no CORS protection).
 WAKE_MAX_CONNS = 16          # all users together (each connection costs one small CPU stream)
-WAKE_MAX_SECONDS = 30 * 60   # one connection streams for at most 30 min (the page reconnects when busy again)
+WAKE_MAX_PER_USER = 3        # a few tabs / devices per user
+WAKE_MAX_SECONDS = 30 * 60   # audio per connection; then it is closed and the page reconnects
+WAKE_IDLE_S = 60             # no message for this long: closed (the page streams ~10 frames/s while busy)
 
 
 @app.websocket("/api/wake")
@@ -468,23 +471,29 @@ async def wake_ws(ws: WebSocket):
     if s is None or not ws.headers.get("origin") or not _same_origin(ws):
         await ws.close(code=1008)   # policy violation: no session or another site
         return
-    if not S.wake.available or S.wake_conns >= WAKE_MAX_CONNS:
+    if (not S.wake.available or S.wake_conns >= WAKE_MAX_CONNS
+            or S.wake_users.get(s.user, 0) >= WAKE_MAX_PER_USER):
         await ws.accept()
         await ws.send_json({"type": "error", "message": "wake word unavailable"})
         await ws.close(code=1013)
         return
-    await ws.accept()
-    S.wake_conns += 1
+    S.wake_conns += 1  # counted before the first await, so concurrent connects cannot pass the limits
+    S.wake_users[s.user] = S.wake_users.get(s.user, 0) + 1
     session = None
     budget = WAKE_MAX_SECONDS * 16000 * 2
     try:
+        await ws.accept()
         while True:
-            msg = await ws.receive()
+            try:
+                msg = await asyncio.wait_for(ws.receive(), WAKE_IDLE_S)
+            except asyncio.TimeoutError:
+                await ws.close(code=1000)
+                break
             if msg["type"] == "websocket.disconnect":
                 break
             data, text = msg.get("bytes"), msg.get("text")
             if data is not None:
-                if session is None or len(data) > WAKE_MAX_FRAME:
+                if session is None or len(data) > WAKE_MAX_FRAME or len(data) % 2:
                     await ws.close(code=1003)
                     break
                 budget -= len(data)
@@ -497,7 +506,7 @@ async def wake_ws(ws: WebSocket):
                     await ws.send_json({"type": "wake", "phrase": phrase})
                 continue
             try:
-                ctl = parse_control(text)
+                ctl = await asyncio.to_thread(parse_control, text)  # the first call loads the lexicons
             except ValueError as e:
                 await ws.send_json({"type": "error", "message": str(e)})
                 continue
@@ -517,6 +526,9 @@ async def wake_ws(ws: WebSocket):
         pass
     finally:
         S.wake_conns -= 1
+        S.wake_users[s.user] -= 1
+        if not S.wake_users[s.user]:
+            del S.wake_users[s.user]
         if session is not None:
             session.close()
 

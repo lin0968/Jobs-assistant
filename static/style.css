@@ -194,8 +194,12 @@ body.no-transcript .chat-panel details { display: none; }
 
 /* ---------- narrow phones (UI v3): header with sections button, music pill and mic badge must fit ---------- */
 @media (max-width: 480px) {
-  .top { gap: .3rem; }
-  .top h1 { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  /* one row of icons; only the now-playing pill wraps onto its own row below (flex-basis 100%) */
+  .top { gap: .3rem; flex-wrap: wrap; }
+  .top .spacer { display: none; }
+  .top .now-playing { order: 10; flex: 1 0 100%; max-width: none; justify-content: center; }
+  .top .now-playing .np-text { display: inline; max-width: 60vw; }   /* own row: room for the title again */
+  .top h1 { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; }
   .top .icon-btn { padding: .3rem; }
   .top .logout { font-size: .85rem; padding: .35rem .45rem; }
 }

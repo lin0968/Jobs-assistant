@@ -113,3 +113,24 @@ def test_unavailable_model(app_client, spot):
     spot.available = False
     with app_client.websocket_connect("/api/wake", headers=hdrs(app_client, **ORIGIN)) as ws:
         assert ws.receive_json()["type"] == "error"
+
+
+def test_odd_frame_and_per_user_cap(app_client, spot):
+    assert login(app_client).status_code == 200
+    with app_client.websocket_connect("/api/wake", headers=hdrs(app_client, **ORIGIN)) as ws:
+        ws.send_json({"type": "start"})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(b"\0" * 3)  # odd length: not int16 PCM
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_json()
+        assert e.value.code == 1003
+    h = hdrs(app_client, **ORIGIN)
+    with app_client.websocket_connect("/api/wake", headers=h) as a, \
+            app_client.websocket_connect("/api/wake", headers=h) as b, \
+            app_client.websocket_connect("/api/wake", headers=h) as c:
+        for w in (a, b, c):
+            w.send_json({"type": "start"})
+            assert w.receive_json()["type"] == "ready"
+        with app_client.websocket_connect("/api/wake", headers=h) as d:  # 4th of the same user
+            assert d.receive_json() == {"type": "error", "message": "wake word unavailable"}
+    assert server.S.wake_conns == 0 and server.S.wake_users == {}
