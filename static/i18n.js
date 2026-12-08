@@ -189,13 +189,13 @@
     "set.reset": { en: "Reset", zh: "重設" },
     "set.done": { en: "Done", zh: "完成" },
     "set.privacy": {
-      en: "Settings are saved in this browser only; no audio, images or text are stored.",
-      zh: "設定只存在這個瀏覽器，不存任何語音、影像或對話。",
+      en: "Settings are saved in this browser only; no audio, images or conversations are stored. Your display name and reports you send are kept on this server only.",
+      zh: "設定只存在這個瀏覽器，不存任何語音、影像或對話。顯示名稱與你送出的回報只存在這台伺服器。",
     },
     // page footer
     "footer.privacy": {
-      en: "Nothing is recorded or stored. Tell people in view when the camera is on.",
-      zh: "不錄音、不存檔：語音與影像只用於當次回答。",
+      en: "No audio, images or conversations are recorded or stored. Tell people in view when the camera is on.",
+      zh: "不錄音、不存檔：語音、影像與對話只用於當次回答。",
     },
     "footer.keys": { en: "M mute · Esc stop", zh: "M 靜音 · Esc 停止" },
     // login page
