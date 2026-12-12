@@ -46,3 +46,8 @@ def test_app_releases_chat_media():
     assert "URL.revokeObjectURL(x.url)" in js
     assert "releaseChatMedia();" in js
     assert "visualViewport" in js
+
+
+def test_server_serves_mobile_js():
+    src = (STATIC.parent / "vv" / "server.py").read_text(encoding="utf-8")
+    assert 'PRIVATE_STATIC |= {"mobile.js"}' in src

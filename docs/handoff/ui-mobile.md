@@ -5,6 +5,10 @@
 `/static/app.js`. app.js works without it (no caps, no keyboard handling), so the order is the only requirement.
 Why: app.js uses `window.VVMobile` (bounded replay audio / photo previews, visualViewport keyboard height).
 
+## vv/server.py (one line, applied on this branch; please keep when merging)
+After the settings-v4 `PRIVATE_STATIC |= {...}` line: `PRIVATE_STATIC |= {"mobile.js"}  # ui-mobile`.
+Why: static files are allow-listed; without it /static/mobile.js is a 404 and app.js silently runs without the caps.
+
 ## i18n (S6 owns static/i18n.js)
 No new keys so far: the phone bottom sheet reuses `music.showAll` / `music.showLess` / `music.queue` (in music.js).
 
