@@ -60,7 +60,7 @@ def login() -> dict:
     send it back by itself; on the live site it travels over HTTPS.)"""
     r = httpx.post(f"{URL}/api/login", json={"username": USER, "password": PASSWORD}, timeout=10)
     assert r.status_code == 200, r.text
-    return {"Cookie": f"vv_session={r.cookies['vv_session']}"}
+    return {"Cookie": f"__Host-vv_session={r.cookies['__Host-vv_session']}"}
 
 
 def _server_up() -> bool:

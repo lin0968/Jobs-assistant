@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import ipaddress
 import json
 import logging
 import time
@@ -26,7 +25,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from .account import data_dir_for, get_display_name, make_router  # settings-v4
-from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
+from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore, client_address
 from .config import CONFIG
 from .images import ImageError, make_image_source
 from .llm import Turn
@@ -41,7 +40,12 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_AUDIO_SECONDS = 60
 MAX_TEXT_CHARS = 1000
-COOKIE = "vv_session"
+# security review L1 (cookie tossing): another *.proxy.runpod.net pod could set a Domain cookie named vv_session
+# and shadow ours. The __Host- prefix makes the browser refuse any such cookie unless it is Secure, Path=/ and
+# host-only (no Domain), which is exactly how _set_cookie sets it. Plain-http local development keeps working:
+# browsers treat http://localhost and http://127.0.0.1 as secure contexts and accept the prefix there; for
+# another plain-http host use a TLS proxy (the Secure flag already required that before the rename).
+COOKIE = "__Host-vv_session"
 # Static files: the login page may load only these without a session.
 PUBLIC_STATIC = {"style.css", "login.js", "i18n.js"}
 PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "sections.css", "wake.js",
@@ -192,20 +196,10 @@ def _clear_cookie(resp: Response) -> None:
 
 
 def client_ip(request: Request) -> str:
-    """Client IP for the login rate limit. Without VV_TRUST_PROXY, uvicorn applies X-Forwarded-For only for
-    connections from 127.0.0.1 (Caddy), see main(). With VV_TRUST_PROXY=1 (RunPod), use the right-most
-    public address in X-Forwarded-For: entries further left can be set by the client itself."""
+    """Client IP for the login rate limit: see auth.client_address (CF-Connecting-IP / X-Forwarded-For only
+    with VV_TRUST_PROXY=1)."""
     direct = request.client.host if request.client else "?"
-    if not CONFIG.trust_proxy:
-        return direct
-    for part in reversed(request.headers.get("x-forwarded-for", "").split(",")):
-        try:
-            ip = ipaddress.ip_address(part.strip())
-        except ValueError:
-            continue
-        if ip.is_global:
-            return str(ip)
-    return direct
+    return client_address(direct, request.headers, CONFIG.trust_proxy)
 
 
 # ---------------------------------------------------------------- login / logout
@@ -469,6 +463,14 @@ WAKE_MAX_CONNS = 16          # all users together (each connection costs one sma
 WAKE_MAX_PER_USER = 3        # a few tabs / devices per user
 WAKE_MAX_SECONDS = 30 * 60   # audio per connection; then it is closed and the page reconnects
 WAKE_IDLE_S = 60             # no message for this long: closed (the page streams ~10 frames/s while busy)
+# security review L2: pace and count everything a client sends.
+WAKE_BYTES_PER_S = 16000 * 2  # real time for 16 kHz int16 mono
+WAKE_PACE = 1.5              # audio accepted at up to 1.5x real time; frames beyond that are dropped unheard
+WAKE_BURST_S = 2.0           # head start for the pacing (network jitter, a queued burst after a stall)
+WAKE_TEXT_COST = 3200        # each text message costs as much as 0.1 s of audio (budget and pacing)
+WAKE_MAX_STARTS = 10         # "start" messages per connection per WAKE_START_WINDOW_S; more: closed (1008)
+WAKE_START_WINDOW_S = 60.0
+_wake_clock = time.monotonic  # replaced in tests
 
 
 @app.websocket("/api/wake")
@@ -488,7 +490,9 @@ async def wake_ws(ws: WebSocket):
     S.wake_conns += 1  # counted before the first await, so concurrent connects cannot pass the limits
     S.wake_users[s.user] = S.wake_users.get(s.user, 0) + 1
     session = None
-    budget = WAKE_MAX_SECONDS * 16000 * 2
+    budget = WAKE_MAX_SECONDS * WAKE_BYTES_PER_S
+    paced, t0 = 0, None        # bytes counted for pacing since the first message, and its time
+    starts: list[float] = []   # times of recent "start" messages
     try:
         await ws.accept()
         while True:
@@ -500,18 +504,31 @@ async def wake_ws(ws: WebSocket):
             if msg["type"] == "websocket.disconnect":
                 break
             data, text = msg.get("bytes"), msg.get("text")
+            if data is None and text is None:
+                continue
+            cost = len(data) if data is not None else WAKE_TEXT_COST + len(text)
+            budget -= cost
+            if budget < 0:
+                await ws.close(code=1000)
+                break
+            t = _wake_clock()
+            if t0 is None:
+                t0 = t
+            over_pace = paced + cost > (t - t0 + WAKE_BURST_S) * WAKE_BYTES_PER_S * WAKE_PACE
+            if not over_pace:
+                paced += cost
             if data is not None:
                 if session is None or len(data) > WAKE_MAX_FRAME or len(data) % 2:
                     await ws.close(code=1003)
                     break
-                budget -= len(data)
-                if budget < 0:
-                    await ws.close(code=1000)
-                    break
+                if over_pace:  # faster than 1.5x real time: dropped without being looked at
+                    continue
                 found = await asyncio.to_thread(session.accept, data)
                 del data
                 for phrase in found:
                     await ws.send_json({"type": "wake", "phrase": phrase})
+                continue
+            if over_pace:  # a text flood: dropped unparsed
                 continue
             try:
                 ctl = await asyncio.to_thread(parse_control, text)  # the first call loads the lexicons
@@ -519,6 +536,13 @@ async def wake_ws(ws: WebSocket):
                 await ws.send_json({"type": "error", "message": str(e)})
                 continue
             if ctl["type"] == "start":
+                starts = [x for x in starts if t - x < WAKE_START_WINDOW_S] + [t]
+                if len(starts) > WAKE_MAX_STARTS:
+                    await ws.close(code=1008)
+                    break
+                if session is not None:  # a new start replaces the old spotter stream: close it first
+                    old, session = session, None
+                    old.close()
                 try:
                     session = await asyncio.to_thread(S.wake.make_session, ctl["phrases"], ctl["busy"])
                 except (ValueError, RuntimeError) as e:

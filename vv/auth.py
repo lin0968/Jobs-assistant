@@ -6,11 +6,12 @@
   when it changes, so adding/removing users needs no restart. Manage it with scripts/add_web_user.sh.
 - Sessions are random 256-bit tokens kept only in memory (lost on restart), with an idle timeout and an
   absolute timeout. Each session also holds that user's text-only conversation history.
-- Failed logins are limited per client IP and per username.
+- Failed logins are limited per client IP (hard limit) and per username (exponential delay).
 Nothing secret is logged: no passwords, hashes or tokens.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
@@ -187,13 +188,31 @@ class SessionStore:
 
 
 class RateLimiter:
-    """At most `limit` failures per key within `window_s`; after that the key is blocked until the
-    oldest failure leaves the window (so a burst of 5 blocks for up to 15 minutes)."""
+    """Failed-login limiter (security review M1).
+
+    - Client keys ("ip:...") are hard-limited: at most `limit` failures within `window_s`; after that the key
+      is blocked until the oldest failure leaves the window.
+    - Account keys ("user:...") get an exponential delay instead of a hard lock, so nobody can lock a known
+      account for 15 minutes: after n failures within the window (n >= 2) the next try must wait
+      min(BACKOFF_CAP_S, 2 ** (n - 2)) seconds after the last failure (1, 2, 4, 8 ... 60 s). The first
+      failure is free (one typo).
+    """
+
+    BACKOFF_CAP_S = 60.0
+    BACKOFF_FREE = 1  # failures before the delay starts
 
     def __init__(self, limit: int = 5, window_s: int = 15 * 60):
         self.limit, self.window_s = limit, window_s
         self._f: dict[str, deque] = {}
         self._lock = threading.Lock()
+
+    @classmethod
+    def backoff_s(cls, failures: int) -> float:
+        """Delay after `failures` failures of one account (0 while still free)."""
+        n = failures - cls.BACKOFF_FREE
+        if n <= 0:
+            return 0.0
+        return min(cls.BACKOFF_CAP_S, 2.0 ** min(n - 1, 16))
 
     def _prune(self, key: str, t: float) -> deque:
         q = self._f.get(key)
@@ -212,7 +231,11 @@ class RateLimiter:
             wait = 0.0
             for k in keys:
                 q = self._prune(k, t)
-                if len(q) >= self.limit:
+                if not q:
+                    continue
+                if k.startswith("user:"):
+                    wait = max(wait, self.backoff_s(len(q)) - (t - q[-1]))
+                elif len(q) >= self.limit:
                     wait = max(wait, self.window_s - (t - q[0]))
             return wait
 
@@ -230,3 +253,37 @@ class RateLimiter:
         with self._lock:
             for k in keys:
                 self._f.pop(k, None)
+
+
+def client_address(direct: str, headers, trust_proxy: bool) -> str:
+    """Client IP for the login rate limit (security review M1).
+
+    - Without trust_proxy: the direct peer (uvicorn already applies X-Forwarded-For only for connections
+      from 127.0.0.1, i.e. Caddy on the VM; see server.main()).
+    - With trust_proxy (VV_TRUST_PROXY=1, RunPod): CF-Connecting-IP when it holds a public address. The
+      RunPod proxy sits behind Cloudflare, and Cloudflare overwrites any client-supplied CF-Connecting-IP
+      with the address that connected to its edge, so the value is the real client. Otherwise (header
+      missing or not public) the right-most public X-Forwarded-For entry: entries further left can be set
+      by the client itself. Without either, the direct peer.
+    - Forging: a client can only forge CF-Connecting-IP if it reaches the app without passing Cloudflare
+      (the pod's public TCP port mapping, if 7870 were exposed that way); docs/SECURITY_CI.md describes the
+      check. Even then the per-username delay still applies.
+    """
+    if not trust_proxy:
+        return direct
+    cf = headers.get("cf-connecting-ip", "").strip()
+    if cf:
+        try:
+            ip = ipaddress.ip_address(cf)
+            if ip.is_global:
+                return str(ip)
+        except ValueError:
+            pass
+    for part in reversed(headers.get("x-forwarded-for", "").split(",")):
+        try:
+            ip = ipaddress.ip_address(part.strip())
+        except ValueError:
+            continue
+        if ip.is_global:
+            return str(ip)
+    return direct

@@ -12,7 +12,7 @@ Files:
 
 ## Login (in the app)
 
-- Login form at `/login`; session cookie `vv_session` (HttpOnly, Secure, SameSite=Strict); sessions are kept
+- Login form at `/login`; session cookie `__Host-vv_session` (HttpOnly, Secure, SameSite=Strict); sessions are kept
   in memory: idle timeout 30 min, absolute timeout 12 h; a service restart logs everybody out.
 - 登出 button in the header ends the session.
 - 5 failed logins per IP or per username within 15 min block further attempts for up to 15 min.
