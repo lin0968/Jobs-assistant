@@ -15,7 +15,7 @@ from PIL import Image
 
 from .asr import SpeechRecognizer
 from .config import CONFIG, Config
-from .llm import Turn, VisionLLM
+from .llm import Turn, make_llm
 from .tts import SpeechSynthesizer, has_chinese, split_sentences
 
 
@@ -32,7 +32,7 @@ class Assistant:
     def __init__(self, cfg: Config = CONFIG):
         self.cfg = cfg
         self.asr = SpeechRecognizer(cfg)
-        self.llm = VisionLLM(cfg)
+        self.llm = make_llm(cfg)  # local vLLM or a remote OpenAI-compatible server
         self.tts = SpeechSynthesizer(cfg)
         # One GPU, one user at a time for ASR (CTranslate2 model is not shared across threads here).
         self._asr_lock = asyncio.Lock()

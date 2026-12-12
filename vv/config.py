@@ -62,6 +62,14 @@ class Config:
     llm_temperature: float = float(_env("VV_LLM_TEMPERATURE", "0.7"))
     llm_enable_thinking: bool = _env("VV_LLM_THINKING", "0") == "1"
     history_turns: int = int(_env("VV_HISTORY_TURNS", "6"))
+    # LLM backend: "local" (Qwen3.5-2B in-process via vLLM, the default) or "openai" (any OpenAI-compatible
+    # /v1/chat/completions endpoint, e.g. a rented vLLM server; the local model is then not loaded).
+    # See docs/LLM_BACKENDS.md. The API key is never here: only the path of a file the user creates (0600).
+    llm_backend: str = _env("VV_LLM_BACKEND", "local")
+    llm_base_url: str = _env("VV_LLM_BASE_URL", "")            # e.g. https://<host>/v1
+    llm_api_key_file: str = _env("VV_LLM_API_KEY_FILE", "")    # one line with the key; empty = no key
+    llm_model: str = _env("VV_LLM_MODEL", "")                  # model name on the server; empty = first listed
+    llm_timeout_s: float = float(_env("VV_LLM_TIMEOUT_S", "120"))
     image_max_side: int = int(_env("VV_IMAGE_MAX_SIDE", "768"))
 
     # --- speech recognition (faster-whisper large-v3-turbo, CTranslate2, pinned revision) ---
