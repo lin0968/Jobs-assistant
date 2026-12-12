@@ -31,7 +31,36 @@ mkdir -p "$RUN" "$LOGDIR"
 
 note() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [supervisor] $*" >> "$LOG"; }
 alive() { [[ -n "${1:-}" ]] && kill -0 "$1" 2>/dev/null; }
-pidof_file() { [[ -f "$1" ]] && cat "$1" 2>/dev/null || true; }
+# Start time of a process (clock ticks since boot, /proc/PID/stat field 22): with the pid it identifies the
+# process; a reused pid has another start time.
+starttime() {
+  local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+  s="${s##*) }"; set -- $s; echo "${20}"
+}
+cmdline() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null; }
+write_pid() { echo "$1 $(starttime "$1")" > "$2"; }
+# The pid from a pid file, printed ONLY if that process is verifiably ours: same start time as recorded (files
+# written by this version), or for a legacy file with only a pid: the supervisor's command line / the app's
+# parent being our verified supervisor. A stale file whose pid now belongs to another process prints nothing,
+# so nothing is ever killed or reported as running on an unverified pid.
+pidof_file() {
+  local f="$1" kind="$2" pid st sp
+  [[ -f "$f" ]] || return 0
+  read -r pid st < "$f" 2>/dev/null || true
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 0
+  if [[ -n "${st:-}" ]]; then
+    [[ "$(starttime "$pid")" == "$st" ]] && echo "$pid"
+    return 0
+  fi
+  case "$kind" in
+    supervisor) [[ "$(cmdline "$pid")" == *start_runpod.sh*_supervise* ]] && echo "$pid" ;;
+    app) sp="$(pidof_file "$RUN/supervisor.pid" supervisor)"
+         [[ -n "$sp" && "$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null)" == "$sp" ]] && echo "$pid" ;;
+  esac
+  return 0
+}
+sup_pid() { pidof_file "$RUN/supervisor.pid" supervisor; }
+app_pid_v() { pidof_file "$RUN/app.pid" app; }
 
 app_cmd() {
   if [[ -n "${VV_APP_CMD:-}" ]]; then
@@ -66,7 +95,7 @@ rotate_logs() {
 supervise() {
   exec 9>"$RUN/supervisor.lock"
   flock -n 9 || exit 0                     # another supervisor holds the lock
-  echo $$ > "$RUN/supervisor.pid"
+  write_pid $$ "$RUN/supervisor.pid"
   rotate_logs
   note "supervisor started (pid $$, port $PORT)"
   stopping=0; app_pid=""
@@ -77,7 +106,7 @@ supervise() {
     # 9>&-: children must not inherit the lock, or a leftover would block the next supervisor
     VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 9>&- &
     app_pid=$!
-    echo "$app_pid" > "$RUN/app.pid"
+    write_pid "$app_pid" "$RUN/app.pid"
     while :; do
       wait "$app_pid"; rc=$?
       alive "$app_pid" || break            # really exited (else: wait was interrupted by a signal)
@@ -110,16 +139,18 @@ supervise() {
   note "supervisor exited"
 }
 
-is_running() { alive "$(pidof_file "$RUN/supervisor.pid")"; }
+# Running = a verified supervisor pid, or (pid file lost) the supervisor lock is held.
+lock_held() { [[ -f "$RUN/supervisor.lock" ]] && ! flock -n "$RUN/supervisor.lock" true 2>/dev/null; }
+is_running() { [[ -n "$(sup_pid)" ]] || lock_held; }
 
 cmd_start() {
-  if is_running; then echo "already running (supervisor pid $(pidof_file "$RUN/supervisor.pid"))"; return 0; fi
+  if is_running; then echo "already running (supervisor pid $(sup_pid || true))"; return 0; fi
   [[ -n "${VV_APP_CMD:-}" || -x "$APP/.venv/bin/python" ]] || { echo "error: .venv missing: run scripts/setup_runpod.sh" >&2; exit 1; }
   [[ -n "${VV_APP_CMD:-}" || -s "$APP/data/users.json" ]] || echo "warning: no users yet: bash scripts/add_web_user.sh"
   setsid bash "$0" _supervise < /dev/null > /dev/null 2>&1 &
   for _ in $(seq 1 50); do is_running && break; sleep 0.1; done
   if is_running; then
-    echo "started (supervisor pid $(pidof_file "$RUN/supervisor.pid")); log: $LOG"
+    echo "started (supervisor pid $(sup_pid)); log: $LOG"
     echo "ready in ~1.5 min (+~2.5 min after a pod start: venv copy); check with: bash scripts/start_runpod.sh status"
   else
     echo "error: the supervisor did not start; see $LOG" >&2; exit 1
@@ -128,8 +159,10 @@ cmd_start() {
 
 cmd_stop() {
   local sp ap
-  sp="$(pidof_file "$RUN/supervisor.pid")"; ap="$(pidof_file "$RUN/app.pid")"
-  if ! alive "$sp" && ! alive "$ap"; then echo "not running"; rm -f "$RUN/supervisor.pid" "$RUN/app.pid"; return 0; fi
+  sp="$(sup_pid)"; ap="$(app_pid_v)"
+  if ! alive "$sp" && ! alive "$ap"; then
+    lock_held && { echo "error: the supervisor lock is held but no verified supervisor pid; not killing anything (check: ps -ef | grep start_runpod)" >&2; return 1; }
+    echo "not running"; rm -f "$RUN/supervisor.pid" "$RUN/app.pid"; return 0; fi
   alive "$sp" && kill -TERM "$sp"
   alive "$sp" || { alive "$ap" && kill -TERM "$ap"; }   # app without supervisor (should not happen)
   for _ in $(seq 1 $(( (STOP_TIMEOUT + 10) * 2 ))); do
@@ -143,7 +176,7 @@ cmd_stop() {
 
 cmd_status() {
   local sp ap code
-  sp="$(pidof_file "$RUN/supervisor.pid")"; ap="$(pidof_file "$RUN/app.pid")"
+  sp="$(sup_pid)"; ap="$(app_pid_v)"
   if alive "$sp"; then echo "supervisor: running (pid $sp)"; else echo "supervisor: not running"; fi
   if alive "$ap"; then echo "app:        running (pid $ap, since $(ps -o lstart= -p "$ap" 2>/dev/null | xargs))"
   else echo "app:        not running"; fi

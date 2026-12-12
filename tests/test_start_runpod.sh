@@ -12,7 +12,7 @@ pass=0; fail=0
 ok()   { echo "  ok   $1"; pass=$((pass+1)); }
 bad()  { echo "  FAIL $1"; fail=$((fail+1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-apppid() { cat "$VV_RUN_DIR/app.pid" 2>/dev/null; }
+apppid() { local p _; read -r p _ < "$VV_RUN_DIR/app.pid" 2>/dev/null; echo "${p:-}"; }
 # Supervisors of THIS test only (identified by our temp VV_RUN_DIR): the live service may be running too.
 nsup() { local n=0 p; for p in $(pgrep -f "start_runpod.sh _supervise"); do
   tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "VV_RUN_DIR=$VV_RUN_DIR" && n=$((n+1)); done; echo $n; }
@@ -77,6 +77,26 @@ echo "== log rotation"
 export VV_APP_CMD="$PY $T/dummy.py normal"
 bash $S start >/dev/null; wait_ready; bash $S stop >/dev/null
 check "previous logs rotated (app.log.1 ...)" '[[ -f "$VV_LOG_DIR/app.log.1" && -f "$VV_LOG_DIR/app.log.2" ]]'
+
+echo "== stale pid files are never trusted"
+mkdir -p "$VV_RUN_DIR"
+sleep 300 & other=$!
+echo "$other" > "$VV_RUN_DIR/supervisor.pid"; echo "$other" > "$VV_RUN_DIR/app.pid"
+out="$(bash $S status)"; check "legacy pid of a foreign process: status not running" '[[ "$out" == *"supervisor: not running"* && "$out" == *"app:        not running"* ]]'
+out="$(bash $S stop)";   check "stop does not kill the foreign process" '[[ "$out" == "not running" ]] && kill -0 "$other" 2>/dev/null'
+echo "$other 12345" > "$VV_RUN_DIR/supervisor.pid"
+out="$(bash $S start)"; wait_ready
+check "pid with a wrong start time: start is not 'already running'" '[[ "$out" == started* ]] && [[ "$(nsup)" == 1 ]]'
+check "pid files now carry a start time" '[[ "$(wc -w < "$VV_RUN_DIR/supervisor.pid")" == 2 && "$(wc -w < "$VV_RUN_DIR/app.pid")" == 2 ]]'
+sp="$(cut -d" " -f1 "$VV_RUN_DIR/supervisor.pid")"; echo "$sp" > "$VV_RUN_DIR/supervisor.pid"
+out="$(bash $S status)"; check "legacy pid file of our real supervisor: still recognised" '[[ "$out" == *"supervisor: running"* ]]'
+rm -f "$VV_RUN_DIR/supervisor.pid"
+out="$(bash $S start)"; check "pid file lost but lock held: already running, no second supervisor" '[[ "$out" == "already running"* && "$(nsup)" == 1 ]]'
+for p in $(pgrep -f "start_runpod.sh _supervise"); do
+  tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "VV_RUN_DIR=$VV_RUN_DIR" && kill -TERM "$p"; done
+for _ in $(seq 1 100); do [[ "$(nsup)" == 0 ]] && break; sleep 0.1; done
+check "foreign process still alive at the end" 'kill -0 "$other" 2>/dev/null'
+kill "$other" 2>/dev/null
 
 echo; echo "passed $pass, failed $fail"
 [[ $fail -eq 0 ]]
