@@ -118,4 +118,6 @@ miss rate from 25% to 12%. Speed: real-time factor 0.0269 on one core (100 ms fr
 
 ## Later
 
-- In-browser JS keyword spotter on the vendored onnxruntime-web (no audio leaves the device): postponed.
+- In-browser keyword spotter (no audio leaves the device): see `docs/WAKE_BROWSER_FEASIBILITY.md`. The
+  recommended route is a custom sherpa-onnx WASM KWS build with the same model and thresholds, with this server path
+  as the fallback. No prebuilt KWS WASM exists, and the emsdk toolchain (~1.2–1.5 GB) needs the user's OK.
