@@ -29,6 +29,7 @@ from .account import data_dir_for, get_display_name, make_router  # settings-v4
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
 from .config import CONFIG
 from .health import make_health_router
+from .limits import body_gate
 from .images import ImageError, make_image_source
 from .llm import Turn
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
@@ -146,6 +147,8 @@ def _same_origin(request: Request) -> bool:
 async def headers(request: Request, call_next):
     if request.method == "POST" and not _same_origin(request):
         resp: Response = JSONResponse({"error": "Cross-site request refused."}, status_code=403)
+    elif (refused := body_gate(request, lambda r: current_session(r) is not None)) is not None:
+        resp = refused  # input bounds before auth/body parsing (vv/limits.py)
     else:
         resp = await call_next(request)
     resp.headers["Content-Security-Policy"] = CSP
