@@ -54,7 +54,7 @@ from .config import CONFIG
 log = logging.getLogger("vision-voice")
 
 QUERY_MAX = 100
-DEFAULT_QUERY = {"en": "relaxing music", "zh": "輕音樂"}
+DEFAULT_QUERY = {"en": "relaxing music", "zh": "輕音樂", "es": "música relajante", "hi": "सुकून भरा संगीत"}
 
 # ---------------------------------------------------------------------------------------------------------------
 # Intent detection (rules only, no I/O)
@@ -254,6 +254,103 @@ def _detect_en(text: str) -> Intent | None:
             return Intent("music", DEFAULT_QUERY["en"]) if q2 else NONE
         return Intent("music", q2) if q2 else NONE
     return None
+
+
+# ---- Spanish and Hindi (intent phrases only: "pon …", "reproduce …", "X चलाओ") ----
+
+_ES_EDGE = _EDGE_PUNCT + "¿¡।"
+_ES_OPENER = re.compile(
+    r"^(?:(?:oye|hola|por favor|porfa|porfis|venga|vale)[\s,]+)*"
+    r"(?:(?:me\s+)?(?:puedes|podrías|podrias|podéis|podeis|quieres)\s+)?", re.I)
+_ES_TRAIL = re.compile(r"[\s,]+(?:por favor|porfa|porfis|ahora|ya)$", re.I)
+_ES_COMMANDS = [
+    re.compile(r"^(?:pon|ponme|pónme|poner|ponnos)\s+(?P<q>.+)$", re.I),
+    re.compile(r"^(?:reproduce|reprodúceme|reproduceme|reproducir|reprodúcenos)\s+(?P<q>.+)$", re.I),
+    re.compile(r"^(?:quiero|quisiera|me gustaría|me gustaria|déjame|dejame)\s+(?:escuchar|oír|oir)\s+(?P<q>.+)$",
+               re.I),
+]
+# "pon la mesa", "ponme una alarma", "pon atención": not music.
+_ES_BLOCK = re.compile(
+    r"^(?:la\s+mesa|atenci[oó]n|cuidado|una?\s+(?:alarma|temporizador|recordatorio|cita|nota)|"
+    r"(?:la|el|las|los)\s+(?:alarma|temporizador|recordatorio|luz|luces|tele|televisi[oó]n|agua|volumen|"
+    r"subt[ií]tulos|mesa|pantalla|c[aá]mara)\b|m[aá]s\s+(?:alto|bajo|fuerte)|agua|sal|az[uú]car|"
+    r"en\s|a\s|de\s+acuerdo|las?\s+pilas|el\s+abrigo|la\s+chaqueta|guapo|guapa|bien)", re.I)
+_ES_GENERIC = re.compile(
+    r"^(?:(?:un\s+poco\s+de|algo\s+de|alguna|algunas|una|unas|la|las)\s+)?"
+    r"(?:m[uú]sica|canci[oó]n|canciones|algo)$", re.I)
+_ES_LIST = re.compile(
+    r"^(?:(?:unas|algunas|las)\s+)?(?:canciones|m[uú]sica|[eé]xitos|temas)\s+(?:de|del)\s+(?P<x>.+)$", re.I)
+_ES_FILLER = re.compile(r"^(?:la\s+canci[oó]n|el\s+tema|la\s+canción\s+llamada|una\s+canci[oó]n\s+de)\s+", re.I)
+_ES_EN_OBJECT = re.compile(r"^(?:the|this|that|these|those|it|an?|my|your|our|their)\b", re.I)
+
+
+def _detect_es(text: str) -> Intent | None:
+    s = re.sub(r"\s+", " ", text.strip().strip(_ES_EDGE))
+    s = _ES_OPENER.sub("", s, count=1).strip(_ES_EDGE)
+    s = _ES_TRAIL.sub("", s).strip(_ES_EDGE)
+    for rx in _ES_COMMANDS:
+        m = rx.match(s)
+        if not m:
+            continue
+        q = _ES_TRAIL.sub("", m.group("q").strip(_ES_EDGE)).strip(_ES_EDGE)
+        if s.lower().startswith("reproduc") and _ES_EN_OBJECT.match(q):
+            return None  # English "reproduce the results": leave it to the English rules
+        if not q or _ES_BLOCK.match(q):
+            return NONE
+        if _ES_GENERIC.match(q):
+            plural = re.search(r"m[uú]sica|canciones", q, re.I)
+            return Intent("music", DEFAULT_QUERY["es"], "list" if plural else "single")
+        lm = _ES_LIST.match(q)
+        if lm:
+            return Intent("music", clean_query(f"{lm.group('x')} canciones"), "list")
+        q2 = clean_query(_ES_FILLER.sub("", q, count=1).strip(_ES_EDGE) or q)
+        return Intent("music", q2) if q2 else NONE
+    return None
+
+
+_DEVA = re.compile(r"[ऀ-ॿ]")
+_HI_EDGE = _EDGE_PUNCT + "।॥"
+_HI_POLITE = re.compile(r"^(?:(?:प्लीज़?|कृपया|ज़रा|जरा|ज़रा सा|अरे|सुनो|हे)[\s,]+)+")
+_HI_VERB = re.compile(
+    r"^(?P<q>.+?)\s+(?:(?P<v>चलाओ|चलाइए|चलाना|चला\s+दो|चला\s+दीजिए|चला\s+दे|बजाओ|बजाइए|बजा\s+दो|बजा\s+दीजिए|"
+    r"बजा\s+दे|सुनाओ|सुनाइए|सुना\s+दो|सुना\s+दीजिए|लगाओ|लगा\s+दो|प्ले\s+करो|प्ले\s+कीजिए|प्ले\s+कर\s+दो))"
+    r"(?:\s+(?:ना|न|प्लीज़?|ज़रा|जरा))?$")
+_HI_WANT = re.compile(r"^(?:मुझे\s+)?(?P<q>.+?)\s+(?:सुनना|सुनने)\s+(?:है|हैं|का\s+मन\s+है)$")
+_HI_MUSIC_WORD = re.compile(r"(?:गाना|गाने|गीत|संगीत|म्यूज़िक|म्यूजिक|भजन|song|music)", re.I)
+# "पंखा चलाओ" (fan), "गाड़ी चलाओ" (drive), "ताली बजाओ" (clap), "कहानी सुनाओ" (story): not music.
+_HI_BLOCK = re.compile(
+    r"(?:पंखा|पंखे|गाड़ी|गाडी|कार|बाइक|साइकिल|लाइट|बत्ती|टीवी|एसी|मशीन|कंप्यूटर|फ़ोन|फोन|अलार्म|टाइमर|"
+    r"घंटी|ताली|सीटी|हॉर्न|कहानी|चुटकुला|चुटकुले|जोक|ख़बर|खबर|ख़बरें|खबरें|समाचार|मौसम|कविता|बात|दिमाग|"
+    r"रिमाइंडर)")
+_HI_GENERIC = re.compile(r"^(?:कोई|कुछ|एक|अच्छा|अच्छे|अच्छी|बढ़िया)?\s*(?:गाना|गाने|गीत|संगीत|म्यूज़िक|म्यूजिक)$")
+_HI_LIST = re.compile(r"^(?P<x>.+?)\s+(?:के|की)\s+(?:गाने|गीत|सबसे अच्छे गाने|हिट\s+गाने)$")
+_HI_SINGLE = re.compile(r"^(?P<x>.+?)\s+(?:(?:का|वाला)\s+)?(?:गाना|गीत)$|^(?:गाना|गीत)\s+(?P<y>.+)$")
+
+
+def _detect_hi(text: str) -> Intent | None:
+    s = re.sub(r"\s+", " ", text.strip().strip(_HI_EDGE))
+    s = _HI_POLITE.sub("", s).strip(_HI_EDGE)
+    m = _HI_VERB.match(s) or _HI_WANT.match(s)
+    if not m:
+        return None
+    q = _HI_POLITE.sub("", m.group("q")).strip(_HI_EDGE)
+    q = re.sub(r"^(?:मुझे|हमें|मेरे लिए)\s+", "", q).strip(_HI_EDGE)
+    if not q or _HI_BLOCK.search(q):
+        return NONE
+    verb = m.groupdict().get("v") or ""
+    if verb.startswith("लगा") and not _HI_MUSIC_WORD.search(q):
+        return NONE  # "लगाओ" is music only with a music word ("गाना लगाओ"); "खाना लगाओ" is not
+    if _HI_GENERIC.match(q):
+        return Intent("music", DEFAULT_QUERY["hi"], "list" if re.search(r"गाने|संगीत|म्यूज़िक|म्यूजिक", q)
+                      else "single")
+    lm = _HI_LIST.match(q)
+    if lm:
+        return Intent("music", clean_query(f"{lm.group('x')} songs"), "list")
+    sm = _HI_SINGLE.match(q)
+    if sm:
+        q = sm.group("x") or sm.group("y")
+    q = clean_query(q)
+    return Intent("music", q) if q else NONE
 
 
 # ---- Chinese (Traditional and Simplified) ----
@@ -482,12 +579,17 @@ def detect_music_intent(text: str) -> Intent:
         c = detect_control(text)
         if c is not None:
             return c
+        if _DEVA.search(text):
+            r = _detect_hi(text)
+            return r if r is not None else NONE
         if _has_cjk(text):
             r = _detect_zh(text)
             if r is None:
                 r = _detect_en(text)  # e.g. "play 周杰倫"
         else:
-            r = _detect_en(text)
+            r = _detect_es(text)
+            if r is None:
+                r = _detect_en(text)
         if r is not None:
             return r
         return _maybe(text)
