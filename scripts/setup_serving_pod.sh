@@ -3,23 +3,31 @@
 # volume disk at /workspace). Run as root inside the pod, after cloning the repo with the read-only deploy key
 # (docs/SERVING_POD.md):
 #
-#   bash /workspace/vision-voice/scripts/setup_serving_pod.sh [--skip-selftest]
+#   bash /workspace/vision-voice/scripts/setup_serving_pod.sh [--selftest | --skip-selftest]
 #
 # What it does (re-runnable; finished steps are skipped):
 #   1. checks: GPU, /workspace is a local disk, git origin + deploy key reach GitHub (read only)
-#   2. runpod.env (non-secret, not in git): VV_PROFILE=small (16 GB memory profile), VV_LOCAL_VENV=0 (the disk is
-#      local and fast, so no container-disk copy of the venv); an existing runpod.env is kept
+#   2. runpod.env (non-secret, not in git): VV_PROFILE=small (16 GB memory profile), VV_LOCAL_VENV=0 on a local
+#      disk (fast, no container-disk copy of the venv) or VV_LOCAL_VENV=1 on network storage (FUSE/MooseFS/NFS:
+#      a cold start from there is slow); an existing runpod.env is kept
 #   3. scripts/setup_runpod.sh: detects the host's CUDA driver and installs the matching package variant
 #      (cu130 = pinned stack; CUDA 12.9 = cu129 fallback), Python, .venv, pinned models, Breeze conversion
-#   4. full selftest under the small profile (end to end on a temporary instance; the app must not be running)
+#   4. full selftest under the small profile (end to end on a temporary instance; the app must not be running).
+#      Inside a RunPod pod (RUNPOD_POD_ID set) it is skipped by default: next to a running app it cannot fit on
+#      the GPU. Run it in a maintenance window (start_runpod.sh stop && selftest.sh && start_runpod.sh start) or
+#      pass --selftest.
 #   5. prints the next steps (users, start command, start)
 set -euo pipefail
 
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP"
-SKIP_SELFTEST=0
+SKIP_SELFTEST=0; [[ -n "${RUNPOD_POD_ID:-}" ]] && SKIP_SELFTEST=1
 for a in "$@"; do
-  case "$a" in --skip-selftest) SKIP_SELFTEST=1 ;; *) echo "usage: $0 [--skip-selftest]" >&2; exit 2 ;; esac
+  case "$a" in
+    --skip-selftest) SKIP_SELFTEST=1 ;;
+    --selftest) SKIP_SELFTEST=0 ;;
+    *) echo "usage: $0 [--selftest | --skip-selftest]" >&2; exit 2 ;;
+  esac
 done
 step() { echo; echo "==> $*"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -31,8 +39,11 @@ command -v nvidia-smi >/dev/null || die "nvidia-smi not found: is this a GPU pod
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 fstype="$(df -PT "$APP" | awk 'NR==2 {print $2}')"
 echo "project disk: $(df -Ph "$APP" | awk 'NR==2 {print $1" ("$2" total, "$4" free)"}'), type $fstype"
+LOCAL_VENV=0
 case "$fstype" in
-  fuse*|nfs*|mfs*|ceph*) warn "this looks like a network volume ($fstype); this script is meant for a local volume disk" ;;
+  fuse*|nfs*|mfs*|ceph*|moosefs*)
+    LOCAL_VENV=1
+    warn "this looks like a network volume ($fstype): the app will run from a venv copy on the container disk (VV_LOCAL_VENV=1)" ;;
 esac
 free_gb="$(df -P -BG "$APP" | awk 'NR==2 {gsub("G","",$4); print $4}')"
 if [[ ! -x .venv/bin/python ]] && (( free_gb < 40 )); then
@@ -54,17 +65,22 @@ step "runpod.env"
 if [[ -f runpod.env ]]; then
   echo "kept the existing runpod.env:"; grep -vE '^\s*(#|$)' runpod.env | sed 's/^/  /' || true
   grep -qE '^\s*VV_PROFILE=small' runpod.env || warn "runpod.env does not set VV_PROFILE=small (needed on a 16 GB card)"
+  if (( LOCAL_VENV )) && grep -qE '^\s*VV_LOCAL_VENV=0' runpod.env; then
+    warn "runpod.env has VV_LOCAL_VENV=0 on network storage: set VV_LOCAL_VENV=1 (much faster app start)"
+  fi
 else
   umask 022
-  cat > runpod.env <<'EOF'
-# Non-secret settings of this serving pod (not in git). Read by scripts/runpod_env.sh.
+  if (( LOCAL_VENV )); then venv_note="# Network storage: run from a copy of .venv on the container disk (fast start)."
+  else venv_note="# The volume disk is local and fast: run straight from .venv, no copy to the container disk."; fi
+  cat > runpod.env <<EOF
+# Non-secret settings of this serving pod (not in git). Read by scripts/runpod_env.sh (only VV_* lines).
 # 16 GB memory profile (vv/config.py PROFILES); add single VV_* lines below to override one value.
 VV_PROFILE=small
-# The volume disk is local and fast: run straight from .venv, no copy to the container disk.
-VV_LOCAL_VENV=0
+$venv_note
+VV_LOCAL_VENV=$LOCAL_VENV
 # VV_AUTOSTART=0 here stops scripts/pod_autostart.sh from starting the app at pod start.
 EOF
-  echo "wrote runpod.env (VV_PROFILE=small, VV_LOCAL_VENV=0)"
+  echo "wrote runpod.env (VV_PROFILE=small, VV_LOCAL_VENV=$LOCAL_VENV)"
 fi
 # shellcheck source=scripts/runpod_env.sh
 source scripts/runpod_env.sh
@@ -76,7 +92,7 @@ bash scripts/setup_runpod.sh --skip-selftest
 
 # ---------------------------------------------------------------- 4. selftest
 if (( SKIP_SELFTEST )); then
-  echo; echo "selftest skipped"
+  echo; echo "selftest skipped (run it in a maintenance window: start_runpod.sh stop && selftest.sh && start_runpod.sh start)"
 else
   step "selftest (profile ${VV_PROFILE:-default})"
   bash scripts/selftest.sh
