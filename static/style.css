@@ -203,3 +203,34 @@ body.no-transcript .chat-panel details { display: none; }
   .top .icon-btn { padding: .3rem; }
   .top .logout { font-size: .85rem; padding: .35rem .45rem; }
 }
+
+/* ---------- iPhone safe areas and on-screen keyboard (ui-mobile) ----------
+   viewport-fit=cover is set in index.html, so the page runs under the notch and the home indicator: pad the edges.
+   --sat/--sab/--sal/--sar can override env() (screenshot emulation of an iPhone). --kb is the height of the
+   on-screen keyboard, set by app.js from visualViewport (0 when closed or unsupported). */
+:root { --safe-t: var(--sat, env(safe-area-inset-top, 0px)); --safe-b: var(--sab, env(safe-area-inset-bottom, 0px));
+  --safe-l: var(--sal, env(safe-area-inset-left, 0px)); --safe-r: var(--sar, env(safe-area-inset-right, 0px)); --kb: 0px; }
+.top { padding-top: calc(.5rem + var(--safe-t)); padding-left: calc(1rem + var(--safe-l));
+  padding-right: calc(1rem + var(--safe-r)); }
+.stage { padding-left: calc(1rem + var(--safe-l)); padding-right: calc(1rem + var(--safe-r)); }
+.privacy { padding-bottom: calc(.8rem + var(--safe-b)); }
+/* the settings dialog stays inside the safe area (it is full height on phones) */
+.settings { padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
+/* keyboard open (body.kb-open from app.js): keep the text field above the keyboard */
+body.kb-open .text-form { position: sticky; bottom: var(--kb); z-index: 20; background: var(--panel); padding-bottom: .3rem; }
+body.kb-open .privacy { display: none; }
+@media (max-width: 760px) {
+  .top { padding-top: calc(.45rem + var(--safe-t)); padding-left: calc(.6rem + var(--safe-l));
+    padding-right: calc(.6rem + var(--safe-r)); }
+  .stage { padding-left: calc(.6rem + var(--safe-l)); padding-right: calc(.6rem + var(--safe-r)); }
+  /* tap targets: at least 44 px on touch screens */
+  .top > .icon-btn, .top > button { min-width: 44px; min-height: 44px; justify-content: center; }
+  .new-chat, .text-form button, .msg .replay { min-height: 44px; }
+  .msg .replay { min-width: 44px; }
+  .text-form input { min-height: 44px; font-size: 16px; }   /* 16 px: iOS Safari does not zoom into the field */
+}
+@media (max-width: 480px) {
+  .top { gap: .15rem; }
+  .top .icon-btn { padding: .2rem; }
+  .top .now-playing .np-btn, .top .now-playing .np-title { min-height: 44px; min-width: 44px; }
+}

@@ -394,3 +394,11 @@ test("parsePlayerMessage: volume in infoDelivery / initialDelivery", () => {
   assert.equal(M.cleanVolume(0), 0);
   assert.equal(M.cleanVolume(Infinity), null);
 });
+
+test("queueFold: 3 on phones, 5 otherwise; works with queueVisible", () => {
+  assert.equal(M.queueFold(true), 3);
+  assert.equal(M.queueFold(false), 5);
+  assert.equal(M.queueVisible(10, 0, false, M.queueFold(true)), 3);
+  assert.equal(M.queueVisible(10, 6, false, M.queueFold(true)), 7);   // the current song stays visible
+  assert.equal(M.queueVisible(10, 0, true, M.queueFold(true)), 10);
+});

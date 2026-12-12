@@ -136,3 +136,36 @@
   .mc-btn { font-size: .84rem; padding: .4rem .7rem; }
   .mc-play { padding: .25rem .9rem .25rem .25rem; }
 }
+
+/* ---------- phone music list (B1, ui-mobile) ---------- */
+.mc-qdur-inline { display: none; }
+.mc-scrim { display: none; }
+@media (max-width: 480px) {
+  /* the card breaks out of the 88 % bubble: the whole chat width */
+  .msg:has(> .music-card) { width: 100%; max-width: 100%; padding: .45rem .5rem; }
+  /* compact sticky player: the 16:9 player stays visible while the queue scrolls in the chat */
+  .music-card.is-list .mc-media { position: sticky; top: 0; z-index: 2; }
+  /* queue rows: whole row is the tap target, at least 48 px; two-line titles; duration under the title */
+  .mc-qrow { min-height: 48px; padding: .3rem .35rem; gap: .5rem; }
+  .mc-qnum { display: none; }
+  .mc-qthumb { width: 2.8rem; }
+  .mc-qdur { display: none; }
+  .mc-qtitle { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    line-clamp: 2; overflow-wrap: anywhere; line-height: 1.25; }
+  .mc-qsub { display: flex; gap: .4rem; }
+  .mc-qdur-inline { display: inline; flex: none; font-variant-numeric: tabular-nums; }
+  .mc-qdur-inline:not(:first-child)::before { content: "· "; }
+  .mc-other { min-height: 48px; }
+  .mc-qmore { min-height: 44px; display: inline-flex; align-items: center; padding: .25rem .9rem; }
+  .mc-btn, .mc-icon { min-height: 44px; min-width: 44px; justify-content: center; }
+  /* "Show all" on phones: a full-height bottom sheet instead of a longer card inside the scrolling chat */
+  .mc-scrim { display: block; position: fixed; inset: 0; z-index: 60; background: #0006; }
+  .mc-queue.is-sheet { position: fixed; z-index: 61; left: 0; right: 0; bottom: 0; max-height: 85dvh; overflow-y: auto;
+    overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 16px 16px 0 0;
+    padding: .8rem max(.7rem, env(safe-area-inset-right)) calc(.8rem + var(--sab, env(safe-area-inset-bottom, 0px)))
+      max(.7rem, env(safe-area-inset-left));
+    box-shadow: 0 -8px 30px #0004; }
+  .mc-queue.is-sheet .mc-qmore { position: sticky; bottom: 0; background: var(--panel); width: 100%; justify-content: center;
+    margin: .4rem 0 0; border-radius: 12px; }
+}
+body.mc-sheet-open { overflow: hidden; }

@@ -604,6 +604,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
   if (text && settings.language !== "auto") setHeard("");
   const thumb = image ? URL.createObjectURL(image) : null;
   const userLi = addMsg("user", text || "…", { thumb });
+  if (thumb) photoCap.push({ url: thumb, li: userLi });   // ui-mobile: old previews are released
   let botLi = null, replyText = "", ok = false;
   const buffers = [];
   try {
@@ -666,6 +667,43 @@ async function send({ audio, audioName, text, image, rest = null }) {
     }
   }
 }
+// ---------------------------------------------------------------- ui-mobile: bounded chat media
+// Long phone sessions: decoded reply audio (replay buttons) and photo previews (object URLs) are capped; the
+// oldest are released (audio dropped and its button removed, the preview revoked and its image removed).
+const MOB = window.VVMobile;
+function releaseReplay(x) { x.buffers.length = 0; x.btn.remove(); }
+function releasePhoto(x) {
+  URL.revokeObjectURL(x.url);
+  const img = x.li.querySelector("img.thumb");
+  if (img) img.remove();
+}
+const replayCap = MOB ? MOB.makeCap(MOB.REPLAY_KEEP, releaseReplay) : { push() {}, clear() {} };
+const photoCap = MOB ? MOB.makeCap(MOB.PHOTO_KEEP, releasePhoto) : { push() {}, clear() {} };
+function releaseChatMedia() { replayCap.clear(); photoCap.clear(); }
+
+// ---------------------------------------------------------------- ui-mobile: on-screen keyboard (iOS)
+// iOS Safari does not shrink the layout viewport for the keyboard: visualViewport tells how much is covered.
+// --kb and body.kb-open keep the text field above the keyboard (style.css).
+(function watchKeyboard() {
+  const vv = window.visualViewport;
+  if (!vv || !MOB) return;
+  let raf = 0;
+  const update = () => {
+    raf = 0;
+    const kb = MOB.keyboardInset(window.innerHeight, vv.height, vv.offsetTop);
+    document.documentElement.style.setProperty("--kb", `${kb}px`);
+    const open = kb > 0;
+    if (document.body.classList.contains("kb-open") !== open) {
+      document.body.classList.toggle("kb-open", open);
+      const a = document.activeElement;
+      if (open && a && a.matches && a.matches("input, textarea")) a.scrollIntoView({ block: "nearest" });
+    }
+  };
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(update); };
+  vv.addEventListener("resize", schedule);
+  vv.addEventListener("scroll", schedule);
+})();
+
 function addMeta(li, t, buffers) {
   const meta = document.createElement("span");
   meta.className = "meta";
@@ -677,6 +715,7 @@ function addMeta(li, t, buffers) {
     b.type = "button"; b.className = "replay"; b.textContent = `▶ ${I.t("btn.replay")}`;
     b.addEventListener("click", () => { stopPlayback(); buffers.forEach(playBuffer); });
     li.appendChild(b);
+    replayCap.push({ btn: b, buffers });   // ui-mobile: only the last few turns keep their audio
   }
 }
 
@@ -684,6 +723,7 @@ els.reset.addEventListener("click", async () => {
   stopPlayback(); if (st.abort) st.abort.abort();
   st.pendingMusic = null; music.stop();
   try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
+  releaseChatMedia();
   els.log.replaceChildren(); setHeard(""); sys(I.t("sys.newChat"));
 });
 els.logout.addEventListener("click", async () => {
