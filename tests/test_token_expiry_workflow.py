@@ -1,10 +1,8 @@
 """.github/workflows/token-expiry.yml: YAML structure, and its check script run with a fake curl (no network)."""
 import datetime as dt
-import os
 import subprocess
 from pathlib import Path
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent

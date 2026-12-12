@@ -14,3 +14,4 @@ soundfile==0.14.0
 av==19.0.2
 opencc-python-reimplemented==0.1.7
 pytest==9.2.0
+pyyaml==6.0.4  # tests/test_endpoint_workflow.py, tests/test_token_expiry_workflow.py (ops-endpoint)
