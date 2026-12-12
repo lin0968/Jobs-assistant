@@ -259,6 +259,11 @@
     if (HT && HT.mountConversations && HT.mountMemory) {
       const mountHistory = () => { HT.mountConversations(S.panes.conversations, lang()); HT.mountMemory(S.panes.memory, lang()); };
       mountHistory();
+      // data-history: reload the list each time the tab is shown (turns and "remember …" change it meanwhile)
+      S.historyMounts = {
+        conversations: () => HT.mountConversations(S.panes.conversations, lang()),
+        memory: () => HT.mountMemory(S.panes.memory, lang()),
+      };
       S.langRenders.push(mountHistory);   // rebuild in the new interface language
     } else {
       buildSoon(S.panes.conversations, "vvp.conv.note");
@@ -321,6 +326,7 @@
     if (S.tab === "device") startDevice();
     if (S.tab === "user") fillUser();
     if (S.tab === "report") updatePreview();
+    if (S.historyMounts && S.historyMounts[S.tab]) S.historyMounts[S.tab]();
   }
 
   function stopLive() {
