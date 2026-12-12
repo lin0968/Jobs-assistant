@@ -92,8 +92,10 @@ class Config:
     tts_english_voice: int = int(_env("VV_TTS_EN_VOICE", "1"))
     # Spanish / Hindi reply voices. The installed Kokoro v1.1-zh (kokoro-multi-lang-v1_1) has NO Spanish or Hindi
     # speaker (103 voices: 3 English + 100 Chinese), so these replies are text-only by default. With the optional
-    # Kokoro v1.0 multi-lang model in models/tts/kokoro-multi-lang-v1_0 (not downloaded; Apache-2.0), set the
-    # speaker ids, e.g. 28 = ef_dora (Spanish), 31 = hf_alpha (Hindi); -1 = no voice (text only).
+    # Kokoro v1.0 multi-lang model in models/tts/kokoro-multi-lang-v1_0 (download_models.py tts-ml; Apache-2.0;
+    # ids verified from its metadata: 28 ef_dora, 29 em_alex, 53 em_santa, 31 hf_alpha, 32 hf_beta, 33 hm_omega,
+    # 34 hm_psi). Kept at -1 (text only): sherpa-onnx >= 2.0 no longer phonemizes with espeak-ng, and its lexicons
+    # are en/zh only, so es/hi words are dropped as OOV without an external phonemizer (docs/LANGUAGES_ES_HI.md).
     tts_es_voice: int = int(_env("VV_TTS_ES_VOICE", "-1"))
     tts_hi_voice: int = int(_env("VV_TTS_HI_VOICE", "-1"))
 

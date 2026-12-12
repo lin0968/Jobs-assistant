@@ -1,6 +1,7 @@
 """Download the pinned models into ./models (idempotent: verified models are skipped).
 
     .venv/bin/python scripts/download_models.py [llm] [asr] [tts] [kws]     (no argument = all four)
+    .venv/bin/python scripts/download_models.py --check [...]   (offline presence check, exit 0/1)
 
 - llm: Qwen/Qwen3.5-2B at a pinned revision (~4.3 GB)
 - asr: Whisper large-v3-turbo, CTranslate2 (deepdml), pinned revision (~1.6 GB)
@@ -19,8 +20,6 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from huggingface_hub import snapshot_download  # noqa: E402
-
 from vv.config import CONFIG  # noqa: E402
 
 TTS_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
@@ -30,6 +29,13 @@ TTS = {
                             CONFIG.tts_melo_path),
     "kokoro-multi-lang-v1_1": ("b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed", 364855331,
                                CONFIG.tts_kokoro_path),
+}
+# Optional, not in the default selection: Kokoro v1.0 multi-lang (Spanish/Hindi speakers, Apache-2.0, ~350 MB).
+# sherpa-onnx >= 2.0 no longer phonemizes with espeak-ng, so es/hi need an external phonemizer before this
+# model is useful (docs/LANGUAGES_ES_HI.md). Download explicitly with the "tts-ml" argument.
+TTS_OPTIONAL = {
+    "kokoro-multi-lang-v1_0": ("60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4", 349886476,
+                               CONFIG.tts_multilang_path),
 }
 KWS_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
            "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2")
@@ -54,9 +60,17 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def tts_present(target: Path) -> bool:
+    return present(target, ["tokens.txt", "model.onnx"])
+
+
+def kws_present() -> bool:
+    return present(CONFIG.kws_path, ["tokens.txt", "en.phone"])
+
+
 def get_tts(name: str) -> None:
-    digest, size, target = TTS[name]
-    if (target / "tokens.txt").is_file() and (target / "model.onnx").is_file():
+    digest, size, target = {**TTS, **TTS_OPTIONAL}[name]
+    if tts_present(target):
         print(f"tts {name}: present")
         return
     dl = CONFIG.models_dir / "tts" / ".download"
@@ -81,7 +95,7 @@ def get_tts(name: str) -> None:
 def get_kws() -> None:
     target = CONFIG.kws_path
     name = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
-    if (target / "tokens.txt").is_file() and (target / "en.phone").is_file():
+    if kws_present():
         print("kws: present")
         return
     if target.name != name:
@@ -110,8 +124,16 @@ def get_kws() -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("which", nargs="*", default=["llm", "asr", "tts", "kws"],
-                    help="llm | asr | tts | kws")
+                    help="llm | asr | tts | kws | tts-ml (optional Kokoro v1.0 es/hi, not in the default)")
+    ap.add_argument("--check", action="store_true",
+                    help="only verify that the selected model files are present (offline, no download); "
+                         "exit 0 if all are present, 1 and the missing names otherwise")
     a = ap.parse_args()
+    if a.check:
+        missing = check(a.which)
+        print("models: all present" if not missing else "models missing: " + ", ".join(missing))
+        raise SystemExit(1 if missing else 0)
+    from huggingface_hub import snapshot_download  # only for downloads (--check stays light)
     if "llm" in a.which:
         path, files = REQUIRED["llm"]
         if present(path, files):
@@ -131,6 +153,22 @@ def main() -> None:
             get_tts(name)
     if "kws" in a.which:
         get_kws()
+    if "tts-ml" in a.which:
+        for name in TTS_OPTIONAL:
+            get_tts(name)
+
+
+def check(which: list[str]) -> list[str]:
+    """Names of the selected models whose files are missing or empty (presence check only: the sha256 pins
+    are for the tarballs, not the extracted files). No network."""
+    missing = [k for k in ("llm", "asr") if k in which and not present(*REQUIRED[k])]
+    if "tts" in which:
+        missing += [n for n, (_, _, t) in TTS.items() if not tts_present(t)]
+    if "kws" in which and not kws_present():
+        missing.append("kws")
+    if "tts-ml" in which:
+        missing += [n for n, (_, _, t) in TTS_OPTIONAL.items() if not tts_present(t)]
+    return missing
 
 
 if __name__ == "__main__":

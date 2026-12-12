@@ -11,11 +11,16 @@
   100 Chinese. It has **no Spanish or Hindi voice**. `vits-melo-tts-zh_en` is zh/en only. The espeak-ng-data folder
   has es_dict/hi_dict, but those are phonemizer dictionaries, not voices. So es/hi replies are **text-only**
   (tts.synth returns no samples, `can_speak()` is False).
-  Option, not downloaded: sherpa-onnx `kokoro-multi-lang-v1_0` (Kokoro-82M v1.0, Apache-2.0, 53 speakers, including
-  ef_dora/em_alex/em_santa (es) and hf_alpha/hf_beta/hm_omega/hm_psi (hi)). The archive is a few hundred MB, so it needs
-  the user's OK. With it in `models/tts/kokoro-multi-lang-v1_0`, set `VV_TTS_ES_VOICE` / `VV_TTS_HI_VOICE` to the
-  speaker ids. Verify the ids against the model's voice list, and check whether the Kokoro `lang` setting
-  ("es"/"hi") must be set per language.
+  Optional model, verified 2026-12-12: sherpa-onnx `kokoro-multi-lang-v1_0.tar.bz2` (release tag `tts-models`,
+  349,886,476 bytes, sha256 `60703707…f7a4`, Apache-2.0 weights and voices). Pinned in `download_models.py` as the
+  optional `tts-ml` selection (not in the default) and present on the dev pod in `models/tts/kokoro-multi-lang-v1_0`.
+  Speaker ids from its metadata: 28 ef_dora, 29 em_alex, 53 em_santa (es); 31 hf_alpha, 32 hf_beta, 33 hm_omega,
+  34 hm_psi (hi). **Blocker**: the installed sherpa-onnx 2.0.3 no longer uses espeak-ng ("espeak-ng is no longer
+  used. Use lexicon, or GenerationConfig.phoneme_codepoints / tokens with an external phonemizer"); the `lang`
+  option is ignored, and the model's lexicons are en/zh only, so a Spanish sentence loses every non-English word
+  as OOV and Hindi gives no tokens. So VV_TTS_ES_VOICE / VV_TTS_HI_VOICE stay -1 (text-only). To enable: add an
+  external phonemizer (e.g. espeak-ng / misaki, licence check needed; espeak-ng is GPL-3.0) that feeds
+  `GenerationConfig.tokens`, then set the ids above.
 - **UI**: English / 繁體中文 / Español / हिन्दी. Every string in static/i18n.js has es and hi. The font stack includes
   Noto Sans Devanagari, Nirmala UI, Kohinoor Devanagari and Mangal.
 - **Music**: Spanish "pon / ponme / reproduce / quiero escuchar X" and Hindi "X चलाओ / बजाओ / सुनाओ / लगाओ (with a

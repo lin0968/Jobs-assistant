@@ -21,3 +21,13 @@ Models are downloaded by `scripts/download_models.py` into `models/` (not in git
 
 - `models/tts/vits-melo-tts-zh_en/lexicon.txt` (MIT, MeloTTS by MyShell.ai, sherpa-onnx export) is also read
   by `vv/wake.tokenize` to look up the pinyin of Chinese characters for wake phrases.
+
+## Kokoro v1.0 multi-lang (optional, Spanish/Hindi speakers): kokoro-multi-lang-v1_0
+
+- Use: optional es/hi reply voices (`vv/tts.py`, CPU); not in the default download (`download_models.py tts-ml`)
+  and not active by default (VV_TTS_ES_VOICE / VV_TTS_HI_VOICE = -1, see docs/LANGUAGES_ES_HI.md).
+- License: Apache-2.0 for the model weights and the voice embeddings (hexgrad/Kokoro-82M, HF licence field
+  `apache-2.0`; the voices are part of that repo); the sherpa-onnx export ships the Apache-2.0 LICENSE file.
+- Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
+- Revision: release tag `tts-models`; Kokoro-82M v1.0, 54 speakers (id 53 em_santa added by the export).
+- sha256 `60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4`, 349886476 bytes.
