@@ -255,8 +255,15 @@
     regroupSettings(form);
     buildDevice(S.panes.device);
     buildUser(S.panes.user);
-    buildSoon(S.panes.conversations, "vvp.conv.note");
-    buildSoon(S.panes.memory, "vvp.mem.note");
+    const HT = typeof window !== "undefined" ? window.VVHistoryTabs : null;
+    if (HT && HT.mountConversations && HT.mountMemory) {
+      const mountHistory = () => { HT.mountConversations(S.panes.conversations, lang()); HT.mountMemory(S.panes.memory, lang()); };
+      mountHistory();
+      S.langRenders.push(mountHistory);   // rebuild in the new interface language
+    } else {
+      buildSoon(S.panes.conversations, "vvp.conv.note");
+      buildSoon(S.panes.memory, "vvp.mem.note");
+    }
     buildReport(S.panes.report);
 
     renderTabLabels();

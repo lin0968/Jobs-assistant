@@ -57,6 +57,7 @@ PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "
                   "wake-worklet.js"}
 PRIVATE_STATIC |= {"panel.js", "panel.css", "devices.js", "clock.js"}  # settings-v4
 PRIVATE_STATIC |= {"mobile.js"}  # ui-mobile
+PRIVATE_STATIC |= {"history_tabs.js", "history_tabs.css"}  # data-history
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
