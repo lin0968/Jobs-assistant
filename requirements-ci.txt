@@ -9,7 +9,7 @@ python-multipart==0.0.34
 websockets==17.4
 numpy==2.3.5
 pillow==13.0.0
-bcrypt==5.0.0
+bcrypt==5.1.0
 soundfile==0.14.0
 av==19.0.2
 opencc-python-reimplemented==0.1.7
