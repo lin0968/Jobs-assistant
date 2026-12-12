@@ -1,0 +1,104 @@
+# Publishes the serving pod's current address to server.json (desktop apps) and docs/server.json (GitHub Pages link).
+# Plan 01 section 4.2 (option C). Runs in the PUBLIC releases repo: logs show only status codes and the URL.
+# No third-party actions are used (plain git and the preinstalled python3/gh), so there is nothing to pin.
+# A failed run emails the repo owner: no running pod named vv-serving, or /healthz not 200 three times.
+name: endpoint
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # endpoint check
+    - cron: '17 3 1 * *'     # monthly keep-alive (scheduled workflows stop after 60 days without commits)
+    - cron: '7 4 * * *'      # daily backup-freshness check (skipped until vars.BACKUP_REPO is set)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: endpoint
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/15 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VV_POD_NAME: ${{ vars.VV_POD_NAME || 'vv-serving' }}
+    steps:
+      - name: Get the repository (plain git, token not stored in .git/config)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c http.extraheader="$auth" clone --quiet --depth 1 --branch "${GITHUB_REF_NAME:-main}" \
+            "https://github.com/${GITHUB_REPOSITORY}.git" repo
+
+      - name: Find the running serving pod
+        id: select
+        working-directory: repo
+        env:
+          RUNPOD_RO_KEY: ${{ secrets.RUNPOD_RO_KEY }}
+          RUNPOD_API_URL: ${{ vars.RUNPOD_API_URL || 'https://rest.runpod.io/v1/pods' }}
+        run: python3 -I scripts/endpoint.py select
+
+      - name: Health check (GET /healthz, 3 tries)
+        working-directory: repo
+        env:
+          URL: ${{ steps.select.outputs.url }}
+        run: python3 -I scripts/endpoint.py healthz "$URL"
+
+      - name: Update server.json and docs/server.json
+        id: write
+        working-directory: repo
+        env:
+          URL: ${{ steps.select.outputs.url }}
+        run: python3 -I scripts/endpoint.py write "$URL"
+
+      - name: Commit and push
+        if: steps.write.outputs.changed == 'true'
+        working-directory: repo
+        env:
+          TOKEN: ${{ github.token }}
+          URL: ${{ steps.select.outputs.url }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add server.json docs/server.json
+          git commit --quiet -m "endpoint: $URL"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c http.extraheader="$auth" push --quiet origin "HEAD:${GITHUB_REF_NAME:-main}"
+          echo "published $URL"
+
+  keepalive:
+    if: github.event.schedule == '17 3 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow (resets the 60-day inactivity timer)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable endpoint.yml --repo "$GITHUB_REPOSITORY" && echo "enabled"
+
+  backup-freshness:
+    # Disabled until the backup repo exists: set repo variable BACKUP_REPO (owner/name) and secret BACKUP_READ_TOKEN
+    # (fine-grained, that repo only, Contents: read).
+    if: github.event.schedule == '7 4 * * *' && vars.BACKUP_REPO != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Last backup commit must be under 3 days old
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_READ_TOKEN }}
+          BACKUP_REPO: ${{ vars.BACKUP_REPO }}
+        run: |
+          date_str="$(gh api "repos/${BACKUP_REPO}/commits?per_page=1" --jq '.[0].commit.committer.date')"
+          age=$(( ($(date -u +%s) - $(date -u -d "$date_str" +%s)) / 86400 ))
+          echo "last backup: $age day(s) ago"
+          if [ "$age" -ge 3 ]; then echo "::error::backup is $age days old"; exit 1; fi
