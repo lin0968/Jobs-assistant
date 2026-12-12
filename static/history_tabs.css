@@ -1,0 +1,16 @@
+/* Conversations and Memory tabs of the settings panel (static/history_tabs.js). */
+.vvh { display: flex; flex-direction: column; gap: .6rem; }
+.vvh input[type="search"], .vvh-add input, .vvh-item input[type="text"] { flex: 1; min-width: 0; padding: .4rem .55rem;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.vvh-add { display: flex; gap: .4rem; }
+.vvh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
+.vvh-item { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .45rem .55rem;
+  border: 1px solid var(--line); border-radius: 10px; }
+.vvh-label { flex: 1; min-width: 10rem; overflow-wrap: anywhere; }
+.vvh-btns { display: flex; gap: .3rem; flex: none; }
+.vvh-actions { display: flex; gap: .6rem; align-items: center; justify-content: flex-end; }
+.vvh-viewer { border: 1px solid var(--line); border-radius: 10px; padding: .55rem; max-height: 50vh; overflow: auto; }
+.vvh-viewer-head { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
+.vvh-msgs { list-style: none; margin: .4rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .45rem; }
+.vvh-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vvh-user .vvh-text { color: var(--accent); }
