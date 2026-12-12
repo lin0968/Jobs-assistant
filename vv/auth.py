@@ -266,7 +266,7 @@ def client_address(direct: str, headers, trust_proxy: bool) -> str:
       missing or not public) the right-most public X-Forwarded-For entry: entries further left can be set
       by the client itself. Without either, the direct peer.
     - Forging: a client can only forge CF-Connecting-IP if it reaches the app without passing Cloudflare
-      (the pod's public TCP port mapping, if 7870 were exposed that way); docs/SECURITY_CI.md describes the
+      (the pod's public TCP port mapping, if 7870 were exposed that way); docs/handoff/sec-ci.md describes the
       check. Even then the per-username delay still applies.
     """
     if not trust_proxy:
