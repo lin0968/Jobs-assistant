@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from .account import data_dir_for, get_display_name, make_router  # settings-v4
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
 from .config import CONFIG
+from .health import make_health_router
 from .images import ImageError, make_image_source
 from .llm import Turn
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
@@ -109,7 +110,7 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 # blocked.
 # Music (UI v3): frame-src allows only the official embedded YouTube player from the cookie-less domain; img-src
 # adds YouTube's thumbnail host. No YouTube script runs in this page (the player is driven by postMessage) and the
-# search API is called by the server, so script-src and connect-src are unchanged. No Referrer-Policy header: the
+# search API is called by the server, so script-src and connect-src are unchanged. No no-referrer policy on "/": the
 # embedded player refuses to play without a referrer (the browser default sends only the origin cross-site).
 YT_EMBED_ORIGIN = "https://www.youtube-nocookie.com"
 YT_THUMB_ORIGIN = "https://i.ytimg.com"
@@ -150,6 +151,13 @@ async def headers(request: Request, call_next):
     resp.headers["Content-Security-Policy"] = CSP
     resp.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
     resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    # no-referrer everywhere except the page that embeds the YouTube player: it refuses to play without a
+    # referrer, so "/" keeps the browser default (only the origin is sent cross-site).
+    resp.headers["Referrer-Policy"] = ("strict-origin-when-cross-origin" if request.url.path == "/"
+                                       else "no-referrer")
     if request.url.path.startswith("/api/") or request.url.path in ("/", "/login"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -175,6 +183,15 @@ def require_session(request: Request) -> Session:
 # settings-v4: account endpoints (vv/account.py); stores are looked up per request (tests swap them).
 app.include_router(make_router(require_session, lambda: S.users, lambda: S.sessions, lambda: S.limiter,
                                lambda: S.users.path))
+
+
+# ops: /healthz and /internal/smoke (vv/health.py) and /robots.txt, no session.
+app.include_router(make_health_router(lambda: S))
+
+
+@app.get("/robots.txt")
+async def robots():
+    return Response("User-agent: *\nDisallow: /\n", media_type="text/plain")
 
 
 @app.exception_handler(HTTPException)

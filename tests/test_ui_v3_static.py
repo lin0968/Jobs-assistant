@@ -43,8 +43,10 @@ def test_csp_youtube_only_in_frame_and_img(app_client):
 def test_page_not_framable_and_no_referrer_policy_override(app_client):
     r = app_client.get("/login")
     assert r.headers["x-frame-options"] == "DENY"
+    login(app_client)
+    r = app_client.get("/")
     # the embedded player needs the browser's default referrer (origin only, cross-site)
-    assert "referrer-policy" not in r.headers
+    assert r.status_code == 200 and r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
 
 
 def test_new_static_files_need_session(app_client):

@@ -206,3 +206,15 @@ def test_mode_warning_on_ignoring_fs_logged_once(tmp_path, monkeypatch, caplog):
         s.names()
     msgs = [r.getMessage() for r in caplog.records]
     assert sum("ignores file modes" in m for m in msgs) == 1 and not any("run: chmod" in m for m in msgs)
+
+
+def test_modes_ignored_by_decodes_octal_escapes(tmp_path):
+    # /proc/mounts escapes '#' as \043 and space as \040 (real RunPod network volume line)
+    mounts = tmp_path / "mounts"
+    mounts.write_text("overlay / overlay rw 0 0\n"
+                      "mfs\\043euro.runpod.net:9421 /workspace fuse rw,nosuid 0 0\n"
+                      "tmpfs /mnt/my\\040disk tmpfs rw 0 0\n")
+    f = auth.modes_ignored_by
+    assert "MooseFS" in f("/workspace/vision-voice/data/users.json", str(mounts))
+    assert f("/mnt/my disk/users.json", str(mounts)) is None
+    assert auth._unescape_mount_field("a\\040b\\011c\\012d\\134e\\043") == "a b\tc\nd\\e#"

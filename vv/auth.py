@@ -33,6 +33,15 @@ def now() -> float:  # replaced in tests to control the clock
     return time.time()
 
 
+_OCTAL_ESC = re.compile(r"\\([0-7]{3})")
+
+
+def _unescape_mount_field(field: str) -> str:
+    """/proc/mounts writes space, tab, newline, '#' and backslash in a field as octal escapes (\\040, \\011,
+    \\012, \\043, \\134); decode them."""
+    return _OCTAL_ESC.sub(lambda m: chr(int(m.group(1), 8)), field)
+
+
 def modes_ignored_by(path: Path, mounts_file: str = "/proc/mounts") -> str | None:
     """Name of the filesystem holding `path` if it is known to ignore chmod (the RunPod network volume is a
     MooseFS FUSE mount, "mfs#..."), else None."""
@@ -44,7 +53,7 @@ def modes_ignored_by(path: Path, mounts_file: str = "/proc/mounts") -> str | Non
                 parts = line.split()
                 if len(parts) < 3:
                     continue
-                src, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
+                src, mnt, fstype = (_unescape_mount_field(p) for p in parts[:3])
                 if (target == mnt or target.startswith(mnt.rstrip("/") + "/")) and len(mnt) >= len(best[1]):
                     best = (src, mnt, fstype)
     except OSError:
