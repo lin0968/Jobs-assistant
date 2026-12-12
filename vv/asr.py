@@ -1,6 +1,6 @@
 """Speech recognition on the GPU (faster-whisper / CTranslate2).
 
-- 國語 (zh) and English (en): Whisper large-v3-turbo, fp16.
+- 國語 (zh), English (en), Spanish (es) and Hindi (hi): Whisper large-v3-turbo, fp16.
 - 台語 (nan): MediaTek Breeze-ASR-26 (Whisper large-v2 fine-tune), which hears Taiwanese Hokkien and writes
   Mandarin characters. Optional (VV_TAIGI=1).
 Chinese output is converted to Traditional Chinese with Taiwan usage (OpenCC s2twp).
@@ -22,7 +22,9 @@ from .textnorm import to_taiwan
 
 SAMPLE_RATE = 16000
 ZH_PROMPT = "以下是繁體中文的對話，使用台灣用語。"
-LANGUAGES = ("zh", "en", "nan")
+LANGUAGES = ("zh", "en", "nan", "es", "hi")
+# Languages Whisper large-v3-turbo transcribes directly (as a manual choice or picked by auto-detection).
+WHISPER_LANGUAGES = ("zh", "en", "es", "hi")
 # Breeze-ASR-26 separates phrases with spaces; remove spaces between CJK characters/punctuation.
 _CJK_SPACE = re.compile(r"(?<=[\u3000-\u303f\u3400-\u9fff\uff00-\uffef])\s+(?=[\u3000-\u303f\u3400-\u9fff\uff00-\uffef])")
 
@@ -45,18 +47,29 @@ def preload_cuda12_libs() -> str | None:
     return str(lib)
 
 
-def pick_language(probs: dict[str, float], zh_min: float) -> str:
-    """Auto mode: Mandarin or English from Whisper's language probabilities, English when unclear.
+def pick_language(probs: dict[str, float], zh_min: float, extra: tuple[str, ...] = (),
+                  extra_min: float = 0.5) -> str:
+    """Auto mode: Mandarin, English or one of `extra` (e.g. ("es", "hi")) from Whisper's language probabilities,
+    English when unclear.
     The Chinese score is zh + yue (Whisper often labels Taiwan Mandarin as Cantonese); "zh" only if that score
-    reaches zh_min and is higher than English, otherwise "en"."""
+    reaches zh_min and is higher than English (unchanged rule). Otherwise an extra language only if its own
+    probability reaches extra_min and beats English and Chinese; anything else is "en"."""
     chinese = probs.get("zh", 0.0) + probs.get("yue", 0.0)
-    return "zh" if chinese >= zh_min and chinese > probs.get("en", 0.0) else "en"
+    english = probs.get("en", 0.0)
+    if chinese >= zh_min and chinese > english:
+        return "zh"
+    best = max(extra, key=lambda k: probs.get(k, 0.0), default=None)
+    if best is not None:
+        p = probs.get(best, 0.0)
+        if p >= extra_min and p > english and p > chinese:
+            return best
+    return "en"
 
 
 @dataclass
 class Transcript:
     text: str
-    language: str  # "zh" | "en" | "nan"
+    language: str  # "zh" | "en" | "nan" | "es" | "hi"
     seconds_audio: float
     seconds_asr: float
 
@@ -102,22 +115,25 @@ class SpeechRecognizer:
         return np.concatenate(chunks).astype(np.float32) / 32768.0
 
     def transcribe(self, audio: np.ndarray, language: str | None = None) -> Transcript:
-        """language: "zh" (國語), "en", "nan" (台語) or None (auto: Mandarin or English, English when unclear)."""
+        """language: "zh" (國語), "en", "es", "hi", "nan" (台語) or None (auto: Mandarin, English, or a language
+        in cfg.lang_auto_extra such as Spanish/Hindi; English when unclear)."""
         assert self._model is not None, "call start() first"
         t0 = time.perf_counter()
         if language == "nan":
             return self._transcribe_taigi(audio, t0)
-        if language in ("zh", "en"):
+        if language in WHISPER_LANGUAGES:
             lang = language
-        else:  # auto: Mandarin or English; English unless Chinese is clearly more likely (pick_language)
+        else:  # auto: English unless another allowed language is clearly more likely (pick_language)
             _, _, probs = self._model.detect_language(audio)
-            lang = pick_language(dict(probs), self.cfg.lang_zh_min)
+            lang = pick_language(dict(probs), self.cfg.lang_zh_min, self.cfg.lang_auto_extra,
+                                 self.cfg.lang_extra_min)
         segments, _ = self._model.transcribe(
             audio, language=lang, beam_size=5, vad_filter=True,
             initial_prompt=ZH_PROMPT if lang == "zh" else None,
             condition_on_previous_text=False,
         )
         # Always convert: even with English selected, Mandarin speech may come out as (Simplified) Chinese.
+        # (OpenCC leaves Latin and Devanagari text untouched.)
         text = to_taiwan("".join(s.text for s in segments).strip())
         return Transcript(text, lang, len(audio) / SAMPLE_RATE, time.perf_counter() - t0)
 

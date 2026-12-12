@@ -143,24 +143,31 @@
   }
 
   // ---------------------------------------------------------------- language
-  const LANG_SETTINGS = ["auto", "zh", "nan", "en"];
-  const LANG_NAMES = { zh: "國語", nan: "台語", en: "English" };
+  const LANG_SETTINGS = ["auto", "zh", "nan", "en", "es", "hi"];
+  const LANG_NAMES = { zh: "國語", nan: "台語", en: "English", es: "Español", hi: "हिन्दी" };
   const CJK = /[㐀-鿿]/;
+  const DEVANAGARI = /[\u0900-\u097F]/;
+  // Spanish in typed text: a Spanish-only letter or sign, or a few very common words.
+  const SPANISH = /[ñ¿¡áéíóú]|(^|[^a-z])(el|la|que|hola|gracias|por favor)(?=$|[^a-z])/i;
 
-  // The `lang` field sent with a voice turn: "" = auto (the server detects 國語 or English).
+  // The `lang` field sent with a voice turn: "" = auto (the server detects the language).
   function speechLangParam(setting) {
     return setting === "auto" || !LANG_SETTINGS.includes(setting) ? "" : setting;
   }
 
-  // Reply language for typed text: the override wins (台語 replies in 國語), else detect from the text.
+  // Reply language for typed text: the override wins (台語 replies in 國語), else detect from the text
+  // (Devanagari -> hi, CJK -> zh, Spanish letters or common words -> es, else en).
   function textReplyLang(setting, text) {
-    if (setting === "en") return "en";
+    if (setting === "en" || setting === "es" || setting === "hi") return setting;
     if (setting === "zh" || setting === "nan") return "zh";
-    return CJK.test(text || "") ? "zh" : "en";
+    const s = text || "";
+    if (DEVANAGARI.test(s)) return "hi";
+    if (CJK.test(s)) return "zh";
+    return SPANISH.test(s) ? "es" : "en";
   }
 
   // The "Heard: English" / "聽到：國語" chip for the language the server reports, in the interface language
-  // (uiLang "en" | "zh"; default: the current i18n language). Language names stay as they are.
+  // (uiLang "en" | "zh" | "es" | "hi"; default: the current i18n language). Language names stay as they are.
   function heardTag(lang, uiLang) {
     return LANG_NAMES[lang] ? I18N.one("heard", uiLang, { lang: LANG_NAMES[lang] }) : "";
   }
@@ -178,7 +185,7 @@
     cameraId:   { def: "", ok: (v) => typeof v === "string" && v.length <= 200 },  // "" | "user" | "environment" | deviceId
     transcript: { def: true, ok: (v) => typeof v === "boolean" },
     autoPauseMin: { def: 0, ok: (v) => [0, 1, 2, 5].includes(v) },              // 0 = never (UI v4 default)
-    uiLang:     { def: "en", ok: (v) => v === "en" || v === "zh" },             // interface: English first / 中文 first
+    uiLang:     { def: "en", ok: (v) => ["en", "zh", "es", "hi"].includes(v) },             // interface: English first / 中文 first
     autoNext:   { def: true, ok: (v) => typeof v === "boolean" },              // song lists: play the next song by itself
     wakeEnabled: { def: true, ok: (v) => typeof v === "boolean" },             // wake word while music / speaking
     wakeWords:  { def: DEFAULT_WAKE_WORDS, ok: (v) => typeof v === "string" && v.length <= 200 && parseWakeWords(v).length > 0 },

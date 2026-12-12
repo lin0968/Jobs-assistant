@@ -82,6 +82,12 @@ class Config:
     # English replies use Kokoro v1.1 (Apache-2.0). Voice 1 = af_sol (American female): closest in pitch
     # and contour to the single MeloTTS female voice, so both sound like one assistant.
     tts_english_voice: int = int(_env("VV_TTS_EN_VOICE", "1"))
+    # Spanish / Hindi reply voices. The installed Kokoro v1.1-zh (kokoro-multi-lang-v1_1) has NO Spanish or Hindi
+    # speaker (103 voices: 3 English + 100 Chinese), so these replies are text-only by default. With the optional
+    # Kokoro v1.0 multi-lang model in models/tts/kokoro-multi-lang-v1_0 (not downloaded; Apache-2.0), set the
+    # speaker ids, e.g. 28 = ef_dora (Spanish), 31 = hf_alpha (Hindi); -1 = no voice (text only).
+    tts_es_voice: int = int(_env("VV_TTS_ES_VOICE", "-1"))
+    tts_hi_voice: int = int(_env("VV_TTS_HI_VOICE", "-1"))
 
     # --- wake word (server-side keyword spotting while the assistant is busy; see vv/wake.py, docs/WAKE_WORD.md) ---
     # sherpa-onnx KWS zipformer zh-en 3M (Apache-2.0), CPU only. Audio is never stored or logged.
@@ -105,6 +111,11 @@ class Config:
     # Automatic speech language: Mandarin only when the Chinese score (zh + yue) reaches this and beats English;
     # anything less clear is treated as English.
     lang_zh_min: float = float(_env("VV_LANG_ZH_MIN", "0.5"))
+    # Extra languages automatic detection may pick (comma-separated Whisper codes; "" = Mandarin/English only).
+    # Each is chosen only when its probability reaches lang_extra_min and beats English and Chinese.
+    lang_auto_extra: tuple = tuple(x.strip() for x in _env("VV_LANG_AUTO_EXTRA", "es,hi").split(",")
+                                   if x.strip() in ("es", "hi"))
+    lang_extra_min: float = float(_env("VV_LANG_EXTRA_MIN", "0.5"))
 
     # --- music (YouTube Data API v3, server-side search; the page embeds the official player) ---
     # Key file: one line with the key, created by the user outside the repo (0600). Path only here, never the key.
@@ -167,6 +178,10 @@ class Config:
     @property
     def tts_kokoro_path(self) -> Path:  # English reply voice (and test clips)
         return self.models_dir / "tts" / "kokoro-multi-lang-v1_1"
+
+    @property
+    def tts_multilang_path(self) -> Path:  # optional Kokoro v1.0 multi-lang (Spanish/Hindi voices), may be absent
+        return Path(_env("VV_TTS_MULTILANG_DIR", str(self.models_dir / "tts" / "kokoro-multi-lang-v1_0")))
 
     @property
     def kws_path(self) -> Path:  # wake-word keyword spotter

@@ -3,7 +3,7 @@
   --accent: #2459c9; --accent-text: #ffffff; --user: #e6eefc; --bot: #ffffff; --rec: #c62828;
   --ok: #17803f; --think: #7b4fd6; --speak: #0b8a8a; --mute: #7a828e;
   --radius: 14px;
-  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", "Mangal", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #12151b; --panel: #1b2029; --text: #e7eaf0; --muted: #a3adbb; --line: #2f3746;

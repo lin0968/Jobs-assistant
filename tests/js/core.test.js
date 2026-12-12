@@ -117,6 +117,37 @@ test("heard tag follows the interface language; language names stay", () => {
   assert.equal(C.heardTag("en"), "Heard: English", "default: the current i18n language (en)");
 });
 
+test("Spanish and Hindi: language settings, names, speech parameter", () => {
+  assert.ok(C.LANG_SETTINGS.includes("es") && C.LANG_SETTINGS.includes("hi"));
+  assert.deepEqual(C.LANG_SETTINGS.slice(0, 4), ["auto", "zh", "nan", "en"]);
+  assert.equal(C.LANG_NAMES.es, "Español");
+  assert.equal(C.LANG_NAMES.hi, "हिन्दी");
+  assert.equal(C.speechLangParam("es"), "es");
+  assert.equal(C.speechLangParam("hi"), "hi");
+  assert.equal(C.validate({ language: "hi" }).language, "hi");
+});
+
+test("typed text reply language: Spanish and Hindi overrides and detection", () => {
+  assert.equal(C.textReplyLang("es", "What is this?"), "es");
+  assert.equal(C.textReplyLang("hi", "今天"), "hi");
+  assert.equal(C.textReplyLang("auto", "यह क्या है?"), "hi");
+  assert.equal(C.textReplyLang("auto", "यह iPhone है"), "hi");
+  assert.equal(C.textReplyLang("auto", "¿Qué es esto?"), "es");
+  assert.equal(C.textReplyLang("auto", "Hola, ayúdame"), "es");
+  assert.equal(C.textReplyLang("auto", "dime lo que ves por favor"), "es");
+  assert.equal(C.textReplyLang("auto", "Gracias"), "es");
+  assert.equal(C.textReplyLang("auto", "Mira el perro"), "es");
+  assert.equal(C.textReplyLang("auto", "Please help me with the label"), "en", "words are matched whole");
+  assert.equal(C.textReplyLang("auto", "今天 hola"), "zh", "CJK before Spanish");
+});
+
+test("heard tag in Spanish and Hindi", () => {
+  assert.equal(C.heardTag("es", "es"), "Oído: Español");
+  assert.equal(C.heardTag("hi", "hi"), "सुना: हिन्दी");
+  assert.equal(C.heardTag("zh", "hi"), "सुना: 國語");
+  assert.equal(C.heardTag("hi", "en"), "Heard: हिन्दी");
+});
+
 test("settings: defaults, validation, unknown keys dropped", () => {
   const d = C.defaults();
   assert.equal(d.language, "auto"); assert.equal(d.inputMode, "handsfree"); assert.equal(d.silenceMs, 800);
