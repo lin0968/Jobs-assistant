@@ -4,7 +4,8 @@
 #
 #   bash -c 'bash /workspace/vision-voice/scripts/pod_autostart.sh; exec /start.sh'
 #
-# It never fails and never blocks: it only launches the supervisor (scripts/start_runpod.sh start) in the
+# It never fails and never blocks: it hands over to scripts/pod_bootstrap.sh (detached) when present, else
+# (or with VV_BOOTSTRAP=0) it only launches the supervisor (scripts/start_runpod.sh start) in the
 # background, so a broken setup can never stop SSH or the web terminal from coming up. It does nothing when
 # VV_AUTOSTART=0 is set (pod environment variable or runpod.env). When the setup is not finished yet (no .venv,
 # e.g. a volume still being prepared), a detached background poller waits for it (every VV_AUTOSTART_POLL_S,
@@ -48,6 +49,12 @@ if [[ "${VV_AUTOSTART:-1}" == 0 ]] || grep -qsE '^[[:space:]]*VV_AUTOSTART=0' "$
   finish "VV_AUTOSTART=0: not starting the app"
 fi
 ready() { [[ -n "${VV_APP_CMD:-}" || -x "$APP/.venv/bin/python" ]]; }
+if [[ "${1:-}" != "_wait" && -f "$APP/scripts/pod_bootstrap.sh" && "${VV_BOOTSTRAP:-1}" != 0 ]]; then
+  # Self-healing start (repair, start, wait for ready, maintenance loop); detached, so the pod start never waits.
+  # The bootstrap also installs a missing .venv, so this comes before the ".venv missing" branch.
+  setsid bash "$APP/scripts/pod_bootstrap.sh" >> "${LOG:-$TMPLOG}" 2>&1 < /dev/null &
+  finish "handed over to pod_bootstrap.sh (pid $!; progress: run/bootstrap.json); VV_BOOTSTRAP=0 = old start"
+fi
 if ! ready; then
   if [[ "${1:-}" == "_wait" ]]; then
     wait_s="${VV_AUTOSTART_WAIT_S:-21600}"; poll="${VV_AUTOSTART_POLL_S:-60}"; t0=$(date +%s)

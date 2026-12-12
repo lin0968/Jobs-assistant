@@ -57,7 +57,8 @@ S9 (in-browser wake): post `{"event":"detection"}` for detections made in the br
 The privacy line `vvp.privacy` in panel.js could add: "Conversation history and memory are off unless you turn
 them on; see the Conversations and Memory tabs."
 
-## 3. S3 (backups, maintenance loop)
+## 3. S3 (backups, maintenance loop) — APPLIED (integrate-dec12: backup_data.sh skips *.lock/*.tmp and covers data/history, memory, lists;
+pod_maintenance.sh `prune` runs daily, failures logged, not fatal; keep 14 archives < 90 days)
 
 - Backup list: add `data/history/` and `data/memory/` (exclude `*.lock`, `*.tmp`). Do not keep backups containing
   history for longer than 90 days.

@@ -34,7 +34,7 @@ Patch (in `main()`; `--check` = files present, no network, exit 0 ok / 1 missing
 (sha256 is only known for the tarballs, not for the extracted files, so the check is presence-based, like
 `present()` today. A test with a temp CONFIG path is advisable.)
 
-## 2. scripts/pod_autostart.sh: delegate to pod_bootstrap.sh
+## 2. scripts/pod_autostart.sh: delegate to pod_bootstrap.sh — APPLIED (integrate-dec12; tested in tests/test_deploy_update.sh)
 
 Why: pods still started with the old start command (`bash .../pod_autostart.sh; exec /start.sh`) should get the
 self-healing start too. Replace the `else` branch (the `timeout 60 bash start_runpod.sh start` line) with:
@@ -50,7 +50,7 @@ branch must come AFTER the bootstrap branch (the bootstrap installs the venv), i
 VV_AUTOSTART=0 -> bootstrap present -> .venv missing -> old start. tests/test_deploy_update.sh's autostart cases
 need `VV_BOOTSTRAP=0` (or VV_APP_CMD-aware equivalents) to keep testing the old path.
 
-## 3. scripts/start_runpod.sh `status`: show bootstrap, maintenance and backup state
+## 3. scripts/start_runpod.sh `status`: show bootstrap, maintenance and backup state — APPLIED (integrate-dec12; tested in tests/test_start_runpod.sh)
 
 Why: plan 01 §3.3. Append to the status output (before the `log:` line):
 ```bash
@@ -60,7 +60,7 @@ Why: plan 01 §3.3. Append to the status output (before the `log:` line):
   echo "last backup: $(cat "$RUN/last_backup" 2>/dev/null || echo never)"
 ```
 
-## 4. scripts/selftest.sh: run the new shell tests with the fast tests
+## 4. scripts/selftest.sh: run the new shell tests with the fast tests — APPLIED (integrate-dec12)
 
 After the `supervisor (start_runpod.sh)` line:
 ```bash
@@ -71,13 +71,16 @@ run_check "backup / restore" bash tests/test_backup_restore.sh
 (all use temp dirs only; test_pod_bootstrap.sh uses port 7875 — the integrator may want a port outside the
 live range assignment, e.g. 17891, once the parallel sessions are over: change `PORT=` at its top.)
 
-## 5. scripts/deploy_update.sh (optional): backup before every deploy
+## 5. scripts/deploy_update.sh (optional): backup before every deploy — NOT APPLIED (deploy_update.sh outside this integration's file set)
 
 Before the fast-forward:
 ```bash
 bash scripts/backup_data.sh >/dev/null 2>&1 || echo "warning: pre-deploy backup failed"
 ```
 Cheap (~KB) and gives a restore point if a deploy changes data formats.
+
+Also applied (user decision, integrate-dec12): pod_bootstrap.sh calls `setup_serving_pod.sh --skip-selftest`
+(not `setup_runpod.sh --skip-selftest`) when the venv is missing or stale.
 
 ## Deferred (not built in this hour)
 

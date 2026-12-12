@@ -110,6 +110,8 @@ echo "cu129 stale" > "$APPD/.venv/.vv-installed"
 VV_SETUP_CMD="echo broken >&2; false" bash "$BOOT"; rc=$?
 check "exit 1, phase error, reason logged" '[[ $rc == 1 && "$(phase)" == error ]] && grep -q "setup failed" "$T/boot.log"'
 bash "$BOOT" >/dev/null
+check "default setup command is setup_serving_pod.sh --skip-selftest" \
+  'grep -q "VV_SETUP_CMD:-bash scripts/setup_serving_pod.sh --skip-selftest" "$SRC/scripts/pod_bootstrap.sh"'
 
 echo "== app never ready"
 kill "$(cat "$T/srv.pid")"; rm -f "$T/srv.pid"; sleep 0.3

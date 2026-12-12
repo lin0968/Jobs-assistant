@@ -86,12 +86,12 @@ if [[ -n "${SSHCMD:-}" ]]; then
   git -C "$APP" config core.sshCommand "$SSHCMD"
 fi
 
-# 4b. Python environment (marker written by setup_runpod.sh: "<variant> <sha256(requirements.lock.txt)[:16]>")
+# 4b. Python environment via setup_serving_pod.sh (runpod.env defaults + setup_runpod.sh, which writes the marker: "<variant> <sha256(requirements.lock.txt)[:16]>")
 want="$(sha256sum "$APP/requirements.lock.txt" 2>/dev/null | cut -c1-16)"
 have="$(awk '{print $2}' "$APP/.venv/.vv-installed" 2>/dev/null)"
 if [[ ! -x "$APP/.venv/bin/python" || -z "$have" || "$have" != "$want" ]]; then
   state installing "venv missing or stale (have '${have:-none}', want '$want'); about 20-40 min"
-  ( cd "$APP" && eval "${VV_SETUP_CMD:-bash scripts/setup_runpod.sh --skip-selftest}" ) >> "$BOOTLOG" 2>&1 \
+  ( cd "$APP" && eval "${VV_SETUP_CMD:-bash scripts/setup_serving_pod.sh --skip-selftest}" ) >> "$BOOTLOG" 2>&1 \
     || fail "setup failed; see $BOOTLOG"
 fi
 PY="$APP/.venv/bin/python"

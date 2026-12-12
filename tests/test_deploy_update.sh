@@ -14,6 +14,7 @@ SRC_HEAD="$(git -C "$SRC" rev-parse HEAD)"
 export VV_RUN_DIR="$T/run" VV_LOG_DIR="$T/logs" VV_PORT=17891 VV_RESTART_BASE_S=1 VV_STOP_TIMEOUT_S=3 \
        VV_DEPLOY_READY_TIMEOUT_S=8 VV_DEPLOY_TEST_CMD='test ! -f fail_tests'
 export VV_DEPLOY_KEY_FILE=/nonexistent/key; unset VV_DEPLOY_KEY_B64   # never touch the real ~/.ssh
+export VV_BOOTSTRAP=0   # test the old autostart path (pod_bootstrap.sh has its own test)
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 W="$T/work"
 trap 'bash "$W/scripts/start_runpod.sh" stop >/dev/null 2>&1; rm -rf "$T"' EXIT
@@ -60,6 +61,12 @@ check "second autostart: still one app" 'grep -q "already running" "$VV_LOG_DIR/
 bash "$W/scripts/start_runpod.sh" stop >/dev/null
 VV_AUTOSTART=0 bash "$W/scripts/pod_autostart.sh"; rc=$?
 check "VV_AUTOSTART=0: exit 0, app not started" '[[ $rc == 0 ]] && sleep 1 && [[ -z "$(served)" ]]'
+# Bootstrap handoff: with pod_bootstrap.sh present (a fake here) and VV_BOOTSTRAP unset, autostart hands over.
+printf '#!/usr/bin/env bash\necho bootstrapped > "%s/boot_ran"\n' "$T" > "$W/scripts/pod_bootstrap.sh"
+env -u VV_BOOTSTRAP bash "$W/scripts/pod_autostart.sh"; rc=$?
+for _ in $(seq 1 30); do [[ -f "$T/boot_ran" ]] && break; sleep 0.1; done
+check "pod_bootstrap.sh present: handed over, exit 0" '[[ $rc == 0 && -f "$T/boot_ran" ]] && grep -q "handed over to pod_bootstrap.sh" "$VV_LOG_DIR/autostart.log"'
+rm -f "$W/scripts/pod_bootstrap.sh"
 VV_APP_CMD= VV_AUTOSTART_WAIT_S=0 bash "$W/scripts/pod_autostart.sh"; rc=$?
 check "no .venv: exit 0 with a hint" '[[ $rc == 0 ]] && grep -q "setup not finished" "$VV_LOG_DIR/autostart.log"'
 VV_APP_CMD= VV_AUTOSTART_WAIT_S=2 VV_AUTOSTART_POLL_S=1 bash "$W/scripts/pod_autostart.sh"; rc=$?

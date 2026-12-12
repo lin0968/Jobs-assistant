@@ -62,7 +62,8 @@ Secrets reach the pod as environment variables, so they never sit on the shared 
    `StrictHostKeyChecking=yes`), clones `VV_DEPLOY_BRANCH` if `/workspace/vision-voice` is missing, then runs
    `scripts/pod_bootstrap.sh` detached.
 2. `pod_bootstrap.sh` (single instance via `flock /tmp/vv-autostart.lock`) repeats the idempotent checks, then:
-   - runs `setup_runpod.sh --skip-selftest` when `.venv` is missing or `.venv/.vv-installed` does not match
+   - runs `setup_serving_pod.sh --skip-selftest` (runpod.env defaults such as `VV_PROFILE=small`, then
+     `setup_runpod.sh`) when `.venv` is missing or `.venv/.vv-installed` does not match
      `requirements.lock.txt` (20–40 min on a fresh volume);
    - runs `download_models.py --check` and downloads missing models (up to ~9.4 GB, unattended; the "ask before
      >1 GB" rule is for Claude sessions, not for the pod);

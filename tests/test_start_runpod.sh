@@ -57,6 +57,11 @@ check "stop -> stopped, no processes left" '[[ "$out" == stopped ]] && ! kill -0
 check "port is free" '! curl -s -o /dev/null "http://127.0.0.1:$VV_PORT/login"'
 out="$(bash $S stop)";   check "stop again -> not running" '[[ "$out" == "not running" ]]'
 out="$(bash $S status)"; check "status -> not running" '[[ "$out" == *"supervisor: not running"* ]]'
+check "status without bootstrap state: maintenance not running, backup never" '[[ "$out" == *"maintenance: not running"* && "$out" == *"last backup: never"* && "$out" != *"bootstrap:"* ]]'
+echo '{"phase": "ready", "time": "t", "commit": "c", "pod": "", "message": "app answers"}' > "$VV_RUN_DIR/bootstrap.json"
+echo 2026-12-12T19:00:00Z > "$VV_RUN_DIR/last_backup"; sleep 300 & mpid=$!; echo $mpid > "$VV_RUN_DIR/maintenance.pid"
+out="$(bash $S status)"; kill $mpid 2>/dev/null; rm -f "$VV_RUN_DIR"/{bootstrap.json,last_backup,maintenance.pid}
+check "status shows bootstrap phase, maintenance, last backup" '[[ "$out" == *"bootstrap:  ready app answers"* && "$out" == *"maintenance: running (pid $mpid)"* && "$out" == *"last backup: 2026-12-12T19:00:00Z"* ]]'
 
 echo "== app ignores SIGTERM -> killed after the timeout"
 export VV_APP_CMD="$PY $T/dummy.py stubborn"

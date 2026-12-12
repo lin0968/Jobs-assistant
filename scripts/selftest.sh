@@ -71,6 +71,9 @@ echo "== fast tests"
 run_check "pytest (auth, proxy, profiles, server smoke)" "$PY" -m pytest -q tests/
 run_check "users file / migration / Caddy scripts" bash tests/test_add_web_user.sh
 run_check "supervisor (start_runpod.sh)" bash tests/test_start_runpod.sh
+run_check "pod bootstrap / stub" bash tests/test_pod_bootstrap.sh
+run_check "maintenance loop" bash tests/test_pod_maintenance.sh
+run_check "backup / restore" bash tests/test_backup_restore.sh
 run_check "deploy_update.sh / pod_autostart.sh" bash tests/test_deploy_update.sh
 run_check "runpod.env loader (allow-list)" bash tests/test_runpod_env.sh
 run_check "selftest end-to-end guard" bash tests/test_selftest_guard.sh

@@ -2,16 +2,17 @@
 # Maintenance loop of the serving pod (RunPod images have no cron). Started detached by scripts/pod_bootstrap.sh.
 #
 #   bash scripts/pod_maintenance.sh loop      run forever: one pass every hour (single instance, own lock)
-#   bash scripts/pod_maintenance.sh once      one pass now: log size cap, then the daily backup if due
+#   bash scripts/pod_maintenance.sh once      one pass now: log size cap, daily history prune, daily backup if due
 #   bash scripts/pod_maintenance.sh logcap    only the log size cap
 #   bash scripts/pod_maintenance.sh backup    only the daily backup check
+#   bash scripts/pod_maintenance.sh prune     only the daily history prune check
 #
 # Log size cap: every logs/*.log above 20 MB is copied to .1 and truncated (copy-truncate, so open writers keep
 # working); .1-.4 shift up, 5 old files are kept. Daily backup: scripts/backup_data.sh once a day, at or after
 # 19:00 UTC (03:00 Taipei); a missed day is caught up on the next pass. No auto-deploy yet.
 # Log: logs/maintenance.log. Disable the loop with VV_MAINTENANCE=0 (environment or runpod.env).
 # Overrides (tests): VV_APP_DIR, VV_LOG_DIR, VV_RUN_DIR, VV_BACKUP_DIR, VV_LOG_CAP_BYTES, VV_LOG_KEEP,
-# VV_MAINT_INTERVAL_S, VV_MAINT_MAX_PASSES, VV_BACKUP_HOUR_UTC, VV_BACKUP_CMD.
+# VV_MAINT_INTERVAL_S, VV_MAINT_MAX_PASSES, VV_BACKUP_HOUR_UTC, VV_BACKUP_CMD, VV_PRUNE_CMD.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="${VV_APP_DIR:-$(dirname "$HERE")}"
@@ -60,7 +61,27 @@ backup() {
   fi
 }
 
-once() { logcap; backup; }
+# Daily history prune (each user's retention, vv.history.HistoryStore.prune_all); prints/logs only a count.
+# Errors are logged, never fatal. Once per UTC day (stamp: run/last_prune).
+prune_default() {
+  ( cd "$APP" && VV_USERS_FILE="${VV_USERS_FILE:-$APP/data/users.json}" "$APP/.venv/bin/python" -c \
+      "from vv.account import data_dir_for; from vv.history import HistoryStore; import os; print(HistoryStore(data_dir_for(os.environ['VV_USERS_FILE'])).prune_all())" )
+}
+PRUNE_CMD="${VV_PRUNE_CMD:-prune_default}"
+prune() {
+  local today out
+  today="$(date -u +%Y%m%d)"
+  [[ "$(cat "$RUN/last_prune" 2>/dev/null)" == "$today" ]] && return 0
+  if out="$(eval "$PRUNE_CMD" 2>&1)"; then
+    note "history prune ok: $(tail -1 <<<"$out") day file(s) removed"
+    echo "$today" > "$RUN/last_prune"
+  else
+    note "HISTORY PRUNE FAILED: $(tail -3 <<<"$out" | tr '\n' ' ')"
+  fi
+  return 0
+}
+
+once() { logcap; prune; backup; }
 
 disabled() { [[ "${VV_MAINTENANCE:-1}" == 0 ]] || grep -qsE '^[[:space:]]*VV_MAINTENANCE=0' "$APP/runpod.env"; }
 
@@ -86,5 +107,6 @@ case "${1:-}" in
   once)   once ;;
   logcap) logcap ;;
   backup) backup ;;
-  *) echo "usage: bash $0 loop|once|logcap|backup" >&2; exit 2 ;;
+  prune)  prune ;;
+  *) echo "usage: bash $0 loop|once|logcap|backup|prune" >&2; exit 2 ;;
 esac

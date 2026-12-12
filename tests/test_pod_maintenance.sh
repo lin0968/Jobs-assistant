@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test scripts/pod_maintenance.sh in temp folders only: log size cap (copy-truncate, keep 5), daily backup due /
-# not due / failure logged, loop single instance, VV_MAINTENANCE=0. Run: bash tests/test_pod_maintenance.sh
+# not due / failure logged, daily history prune (once a day, failure not fatal), loop single instance, VV_MAINTENANCE=0. Run: bash tests/test_pod_maintenance.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 T="$(mktemp -d)"; trap 'kill $lp 2>/dev/null; rm -rf "$T"' EXIT
@@ -40,6 +40,28 @@ check "already done today: not repeated" '[[ "$(stat -c %Y "$T/backups/vv-data-$
 rm -f "$T/backups"/*
 VV_BACKUP_HOUR_UTC=0 VV_BACKUP_CMD="echo boom >&2; false" bash $M backup
 check "failure logged loudly" 'grep -q "BACKUP FAILED: boom" "$T/logs/maintenance.log"'
+
+echo "== daily history prune"
+SRC="$PWD"
+if [[ -x "$SRC/.venv/bin/python" ]]; then
+  ln -s "$SRC/.venv" "$T/app/.venv"; ln -s "$SRC/vv" "$T/app/vv"
+  mkdir -p "$T/app/data/history/alice"
+  echo '{"version": 1, "enabled": true, "retention_days": 30}' > "$T/app/data/history/alice/settings.json"
+  echo '{"secret":"x"}' > "$T/app/data/history/alice/20200101.jsonl"
+  echo '{"secret":"y"}' > "$T/app/data/history/alice/$(date -u +%Y%m%d).jsonl"
+  bash $M prune
+  check "old day file pruned, today's kept" '[[ ! -f "$T/app/data/history/alice/20200101.jsonl" && -f "$T/app/data/history/alice/$(date -u +%Y%m%d).jsonl" ]]'
+  check "prune logged as a count, no content" 'grep -q "history prune ok: 1 day file" "$T/logs/maintenance.log" && ! grep -q secret "$T/logs/maintenance.log"'
+  check "prune stamp written" '[[ "$(cat "$T/run/last_prune")" == "$(date -u +%Y%m%d)" ]]'
+  VV_PRUNE_CMD="echo ran >> $T/prune_calls" bash $M prune
+  check "prune runs once per day" '[[ ! -f "$T/prune_calls" ]]'
+  rm -f "$T/app/.venv" "$T/app/vv"
+else
+  echo "  skip real prune (no .venv)"
+fi
+rm -f "$T/run/last_prune"
+VV_PRUNE_CMD="echo kaputt >&2; false" bash $M prune; rc=$?
+check "prune failure logged, not fatal" '[[ $rc == 0 ]] && grep -q "HISTORY PRUNE FAILED: kaputt" "$T/logs/maintenance.log" && [[ ! -f "$T/run/last_prune" ]]'
 
 echo "== loop"
 VV_BACKUP_HOUR_UTC=0 VV_MAINT_INTERVAL_S=0 VV_MAINT_MAX_PASSES=2 bash $M loop

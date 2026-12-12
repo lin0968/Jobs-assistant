@@ -13,12 +13,17 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 B=scripts/backup_data.sh; R=scripts/restore_backup.sh
 mkdir -p "$T/app/data/reports"
 echo '{"alice": "hash-a"}' > "$T/app/data/users.json"; echo '{"r":1}' > "$T/app/data/reports/r1.json"
+mkdir -p "$T/app/data/history/u1" "$T/app/data/memory" "$T/app/data/lists"
+echo '{"t":1}' > "$T/app/data/history/u1/c1.json"; echo '{}' > "$T/app/data/memory/u1.json"
+echo '[]' > "$T/app/data/lists/u1.json"; : > "$T/app/data/history/u1/.c1.lock"; : > "$T/app/data/memory/u1.json.tmp"
 echo 'VV_PROFILE=small' > "$T/app/runpod.env"
 
 echo "== backup"
 out="$(VV_BACKUP_STAMP=20261201 bash $B)"; rc=$?
 check "backup succeeds and prints the archive" '[[ $rc == 0 && "$out" == "$T/backups/vv-data-20261201.tgz" ]]'
 check "archive has data/ and runpod.env" 'tar -tzf "$out" | grep -qx data/users.json && tar -tzf "$out" | grep -qx runpod.env && tar -tzf "$out" | grep -qx data/reports/r1.json'
+check "archive has history/, memory/, lists/" 'tar -tzf "$out" | grep -qx data/history/u1/c1.json && tar -tzf "$out" | grep -qx data/memory/u1.json && tar -tzf "$out" | grep -qx data/lists/u1.json'
+check "archive skips *.lock and *.tmp" '! tar -tzf "$out" | grep -qE "\.(lock|tmp)$"'
 check "archive mode 600, folder 700" '[[ "$(stat -c %a "$out")" == 600 && "$(stat -c %a "$T/backups")" == 700 ]]'
 check "no temp files left" '[[ -z "$(ls -A "$T/backups" | grep "^\.")" ]]'
 for d in $(seq -w 2 20); do VV_BACKUP_STAMP=202612$d bash $B >/dev/null; done
@@ -38,6 +43,7 @@ check "nothing changed after the refusal" 'grep -q CHANGED "$T/app/data/users.js
 out="$(bash $R latest --force 2>&1)"; rc=$?
 check "restore --force succeeds" '[[ $rc == 0 && "$out" == *"restored into"* ]]'
 check "round trip: users.json and runpod.env back" 'grep -q hash-a "$T/app/data/users.json" && grep -q VV_PROFILE=small "$T/app/runpod.env" && [[ -f "$T/app/data/reports/r1.json" ]]'
+check "round trip: history/ memory/ lists/ back" '[[ -f "$T/app/data/history/u1/c1.json" && -f "$T/app/data/memory/u1.json" && -f "$T/app/data/lists/u1.json" ]]'
 check "users.json mode 600" '[[ "$(stat -c %a "$T/app/data/users.json")" == 600 ]]'
 check "old state moved aside, not deleted" 'ls "$T/app" | grep -q "^data.before-restore-" && grep -rqs CHANGED "$T/app"/data.before-restore-*/users.json'
 rm -rf "$T/fresh"; mkdir -p "$T/fresh"

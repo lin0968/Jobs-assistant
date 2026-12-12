@@ -189,6 +189,10 @@ cmd_status() {
   esac
   command -v nvidia-smi >/dev/null && echo "GPU:        $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | head -1)"
   [[ -n "${RUNPOD_POD_ID:-}" ]] && echo "public URL: https://${RUNPOD_POD_ID}-${PORT}.proxy.runpod.net/"
+  [[ -f "$RUN/bootstrap.json" ]] && echo "bootstrap:  $(sed -n 's/.*"phase": "\([a-z_]*\)".*"message": "\(.*\)"}/\1 \2/p' "$RUN/bootstrap.json")"
+  local mp; mp="$(cat "$RUN/maintenance.pid" 2>/dev/null)"
+  if [[ -n "$mp" ]] && kill -0 "$mp" 2>/dev/null; then echo "maintenance: running (pid $mp)"; else echo "maintenance: not running"; fi
+  echo "last backup: $(cat "$RUN/last_backup" 2>/dev/null || echo never)"
   echo "log:        $LOG"
   if [[ -f "$LOG" ]]; then echo "last supervisor note: $(grep '\[supervisor\]' "$LOG" | tail -1)"; fi
 }
