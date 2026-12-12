@@ -11,6 +11,7 @@ import bcrypt
 import pytest
 
 import vv.auth as auth
+import vv.server as server
 from conftest import PASSWORDS, login, wav_bytes, write_users
 
 PROTECTED_GET = ["/api/health", "/static/app.js"]
@@ -35,7 +36,7 @@ def test_protected_endpoints_without_session(app_client):
         assert c.post(path, data={"text": "hi"}).status_code == 401, path
     r = c.post("/api/turn", files={"audio": ("a.wav", wav_bytes(), "audio/wav")})
     assert r.status_code == 401  # voice/audio path too
-    c.cookies.set("vv_session", "forged-token-value", domain="testserver")
+    c.cookies.set("__Host-vv_session", "forged-token-value", domain="testserver")
     assert c.get("/api/health").status_code == 401
     assert c.get("/", follow_redirects=False).status_code == 303
 
@@ -45,17 +46,18 @@ def test_login_ok_cookie_flags_and_logout(app_client):
     r = login(c)
     assert r.status_code == 200 and r.json() == {"ok": True, "user": "alice"}
     sc = r.headers["set-cookie"].lower()
-    assert "vv_session=" in sc and "httponly" in sc and "secure" in sc and "samesite=strict" in sc and "path=/" in sc
+    assert sc.startswith("__host-vv_session=") and "domain=" not in sc  # __Host- rules: Secure, Path=/, no Domain
+    assert "__host-vv_session=" in sc and "httponly" in sc and "secure" in sc and "samesite=strict" in sc and "path=/" in sc
     # Persistent for the absolute session limit (the desktop app keeps the login across restarts until then).
     assert "max-age=43200" in sc
-    token = c.cookies.get("vv_session")
+    token = c.cookies.get("__Host-vv_session")
     assert len(token) >= 40
     assert c.get("/api/health").json()["user"] == "alice"
     assert c.get("/", follow_redirects=False).status_code == 200
     assert c.get("/login", follow_redirects=False).status_code == 303  # already logged in
     r = c.post("/api/logout")
     assert r.status_code == 200 and "max-age=0" in r.headers["set-cookie"].lower()
-    c.cookies.set("vv_session", token, domain="testserver")  # replaying the old token must fail
+    c.cookies.set("__Host-vv_session", token, domain="testserver")  # replaying the old token must fail
     assert c.get("/api/health").status_code == 401
 
 
@@ -64,7 +66,7 @@ def test_wrong_password_and_unknown_user(app_client):
     for user, pw in (("alice", "wrong-password"), ("nobody", "whatever-123"), ("bad name!", "x"), ("", "")):
         r = c.post("/api/login", json={"username": user, "password": pw})
         assert r.status_code == 401 and "Wrong username or password" in r.json()["error"]
-        assert "vv_session" not in r.headers.get("set-cookie", "")
+        assert "__Host-vv_session" not in r.headers.get("set-cookie", "")
     assert c.post("/api/login", content=b"not json", headers={"content-type": "application/json"}).status_code == 400
     assert c.get("/api/health").status_code == 401
 
@@ -89,6 +91,7 @@ def test_rate_limit(app_client, clock):
     c = app_client
     for _ in range(5):
         assert c.post("/api/login", json={"username": "alice", "password": "wrong-pass"}).status_code == 401
+        clock[0] += 61  # past the per-user delay (at most 60 s), so only the per-IP limit is tested
     r = c.post("/api/login", json={"username": "alice", "password": PASSWORDS["alice"]})
     assert r.status_code == 429 and "Too many attempts" in r.json()["error"]  # even the right password
     # another username from the same IP is limited too (per-IP key)
@@ -218,3 +221,34 @@ def test_modes_ignored_by_decodes_octal_escapes(tmp_path):
     assert "MooseFS" in f("/workspace/vision-voice/data/users.json", str(mounts))
     assert f("/mnt/my disk/users.json", str(mounts)) is None
     assert auth._unescape_mount_field("a\\040b\\011c\\012d\\134e\\043") == "a b\tc\nd\\e#"
+
+
+def test_user_backoff_is_exponential_not_a_lock(users_file, clock):
+    lim = auth.RateLimiter(5, 900)
+    assert [lim.backoff_s(n) for n in range(0, 10)] == [0, 0, 1, 2, 4, 8, 16, 32, 60, 60]
+    key = "user:alice"
+    lim.fail(key)
+    assert lim.blocked(key) == 0  # one typo is free
+    lim.fail(key)
+    assert lim.blocked(key) == pytest.approx(1.0)
+    clock[0] += 1.01
+    assert lim.blocked(key) == 0
+    for _ in range(20):  # many failures from many IPs: the account waits at most 60 s, never 15 min
+        lim.fail(key)
+    assert lim.blocked(key) == pytest.approx(60.0)
+    clock[0] += 60.01
+    assert lim.blocked(key) == 0
+    clock[0] += 901  # failures leave the window: back to free
+    lim.fail(key)
+    assert lim.blocked(key) == 0
+
+
+def test_login_backoff_then_success_from_other_ip(app_client, clock):
+    c = app_client
+    lim = server.S.limiter
+    for i in range(8):  # failures spread over IPs (so no per-IP limit applies)
+        lim.fail(f"ip:10.9.0.{i}", "user:alice")
+    r = c.post("/api/login", json={"username": "alice", "password": PASSWORDS["alice"]})
+    assert r.status_code == 429
+    clock[0] += 61
+    assert login(c).status_code == 200

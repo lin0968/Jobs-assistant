@@ -94,7 +94,7 @@ test('login, cookie kept across app restarts, Origin accepted, logout', async ()
     assert.ok(fake1.out.join('').includes(`POST /api/reset origin=${S1} status=200`), fake1.out.join(''));
     // Session cookie: HttpOnly, Secure, SameSite=Strict, persistent (expires with the server's 12 h limit).
     const cookies = await app.evaluate(async ({ session }) =>
-      (await session.fromPartition('persist:assistant').cookies.get({ name: 'vv_session' }))
+      (await session.fromPartition('persist:assistant').cookies.get({ name: '__Host-vv_session' }))
         .map((c) => ({ secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite, session: c.session, exp: c.expirationDate })));
     assert.equal(cookies.length, 1);
     assert.deepEqual({ ...cookies[0], exp: undefined }, { secure: true, httpOnly: true, sameSite: 'strict', session: false, exp: undefined });
@@ -114,7 +114,7 @@ test('login, cookie kept across app restarts, Origin accepted, logout', async ()
     ({ app, win } = await launch(dir)); // restart after logout: login form again
     await win.waitForURL(`${S1}/login`, { timeout: 20000 });
     const left = await app.evaluate(async ({ session }) =>
-      (await session.fromPartition('persist:assistant').cookies.get({ name: 'vv_session' })).length);
+      (await session.fromPartition('persist:assistant').cookies.get({ name: '__Host-vv_session' })).length);
     assert.equal(left, 0);
     const passwordFiles = fs.readdirSync(dir, { recursive: true }).filter((f) => /login data|password/i.test(String(f)));
     assert.deepEqual(passwordFiles, []); // Chromium's password store is not used
@@ -241,7 +241,7 @@ test('settings: change the server address (validated), old server cookies cleare
     await win.waitForURL(`${S2}/login`, { timeout: 20000 });
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { version: 2, server: S2 });
     const left = await app.evaluate(async ({ session }) =>
-      (await session.fromPartition('persist:assistant').cookies.get({ name: 'vv_session' })).length);
+      (await session.fromPartition('persist:assistant').cookies.get({ name: '__Host-vv_session' })).length);
     assert.equal(left, 0);
   } finally {
     await app.close().catch(() => {});

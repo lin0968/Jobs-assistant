@@ -205,7 +205,7 @@ def test_password_change(app_client, users_file):
 def test_password_wrong_old_then_rate_limited(app_client, users_file):
     login(app_client)
     before = users_file.read_bytes()
-    for _ in range(5):
+    for _ in range(2):  # the per-user delay (auth.RateLimiter) starts after the second failure
         r = app_client.post("/api/me/password", json=pw_body(old="wrong-password-x"))
         assert r.status_code == 403 and r.json()["error"]
     r = app_client.post("/api/me/password", json=pw_body())  # even the right one is blocked now

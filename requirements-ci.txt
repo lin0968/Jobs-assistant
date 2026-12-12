@@ -1,0 +1,16 @@
+# Minimal set for the fast test suite in CI (.github/workflows/ci.yml): no vllm, torch, CUDA or models.
+# The app imports vllm / faster-whisper / transformers lazily, and tests use fake models, so these suffice.
+# Versions match requirements.lock.txt; keep them in step (Dependabot watches this file).
+fastapi==0.136.3
+starlette==1.10.0
+uvicorn==0.54.0
+httpx==0.29.0
+python-multipart==0.0.34
+websockets==17.4
+numpy==2.3.5
+pillow==13.0.0
+bcrypt==5.0.0
+soundfile==0.14.0
+av==19.0.2
+opencc-python-reimplemented==0.1.7
+pytest==9.2.0

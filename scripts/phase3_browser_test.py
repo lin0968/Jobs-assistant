@@ -234,7 +234,7 @@ def auth_steps(page, hold, report):
     page.click("#reset")
     page.wait_for_url("**/login?expired=1", timeout=10000)
     report.append(f"  expired session + action -> {page.url.replace(URL, '/')} notice={page.inner_text('#notice')!r}")
-    cookies = [c for c in page.context.cookies() if c["name"] == "vv_session"]
+    cookies = [c for c in page.context.cookies() if c["name"] == "__Host-vv_session"]
     report.append(f"  cookie flags at login: httpOnly/secure/sameSite checked in tests/test_auth.py; "
                   f"after logout cookie present={bool(cookies)}")
 

@@ -70,8 +70,8 @@ def test_xff_rightmost_public_with_trust(app_client, cfg):
 def test_spoofed_xff_does_not_escape_rate_limit(app_client, cfg):
     cfg(trust_proxy=True)
     server.S.limiter._f.clear()
-    for i in range(5):  # attacker rotates the left-most (client-controlled) entry
-        app_client.post("/api/login", json={"username": "alice", "password": "wrong-pw-1"},
+    for i in range(5):  # attacker rotates the left-most (client-controlled) entry (and the username)
+        app_client.post("/api/login", json={"username": f"user{i}", "password": "wrong-pw-1"},
                         headers={"x-forwarded-for": f"1.1.1.{i}, 81.2.69.160"})
     r = app_client.post("/api/login", json={"username": "bob", "password": PASSWORDS["bob"]},
                         headers={"x-forwarded-for": "9.9.9.9, 81.2.69.160"})
@@ -122,3 +122,19 @@ def test_main_uses_bind_address(monkeypatch, cfg):
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))
     server.main()
     assert seen["host"] == "0.0.0.0" and seen["port"] == 7870
+
+
+def test_cf_connecting_ip_with_trust(app_client, cfg):
+    cfg(trust_proxy=True)
+    # Cloudflare sets CF-Connecting-IP to the real client (it overwrites a client-supplied one)
+    assert _ip_for(app_client, {"cf-connecting-ip": "81.2.69.160",
+                                "x-forwarded-for": "104.23.1.1, 172.69.2.2"}) == "81.2.69.160"
+    # missing, private or garbage: the X-Forwarded-For rule applies
+    assert _ip_for(app_client, {"cf-connecting-ip": "10.0.0.1", "x-forwarded-for": "77.88.8.8"}) == "77.88.8.8"
+    assert _ip_for(app_client, {"cf-connecting-ip": "nope", "x-forwarded-for": "77.88.8.8"}) == "77.88.8.8"
+    assert _ip_for(app_client, {"cf-connecting-ip": "2a00:1450:4001::1"}) == "2a00:1450:4001::1"
+
+
+def test_cf_connecting_ip_ignored_without_trust(app_client, cfg):
+    cfg(trust_proxy=False)
+    assert _ip_for(app_client, {"cf-connecting-ip": "81.2.69.160"}) == "testclient"

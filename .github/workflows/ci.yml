@@ -1,0 +1,58 @@
+# Fast checks on every push and pull request: Python tests (fake models, no GPU), JS unit tests (web page and
+# desktop app), ruff lint and a byte-compile check. Uses no secrets; the token is read-only.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VV_USERS_FILE: /tmp/vv-ci-users.json   # tests point it at their own temp file too
+      VV_MODELS_DIR: /tmp/vv-ci-no-models     # model-dependent tests skip cleanly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - name: Install the minimal test requirements
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libsndfile1
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-ci.txt ruff==0.14.0
+      - name: Ruff
+        run: ruff check --output-format=github .
+      - name: Byte-compile
+        run: python -m compileall -q vv scripts tests
+      - name: Pytest (fast suite)
+        run: python -m pytest -q tests/
+
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: Web page unit tests
+        run: node --test tests/js/
+      - name: Desktop app unit tests (no npm install needed)
+        working-directory: desktop
+        run: node --test test/unit/

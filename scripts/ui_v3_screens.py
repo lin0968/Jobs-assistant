@@ -578,10 +578,10 @@ def real_search_once() -> None:
     with httpx.Client(base_url=URL, timeout=30) as c:
         r = c.post("/api/login", json={"username": "tester", "password": PASSWORD})
         r.raise_for_status()
-        cookie = r.cookies.get("vv_session")  # Secure cookie: httpx will not send it over http, so set it by hand
+        cookie = r.cookies.get("__Host-vv_session")  # Secure cookie: httpx will not send it over http, so set it by hand
         t0 = time.perf_counter()
         resp = c.post("/api/turn", data={"text": REAL_SEARCH_TEXT, "speak": "0"},
-                      headers={"Cookie": f"vv_session={cookie}"})
+                      headers={"Cookie": f"__Host-vv_session={cookie}"})
         dt = time.perf_counter() - t0
     status, count = f"http {resp.status_code}", None
     for line in resp.text.splitlines():
