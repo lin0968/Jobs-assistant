@@ -16,6 +16,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -34,6 +35,8 @@ from .health import make_health_router
 from .limits import body_gate
 from .images import ImageError, make_image_source
 from .llm import Turn
+from .commands import Executor as CommandExecutor, parse as parse_command
+from .commands.lists import ListStore
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
@@ -57,6 +60,7 @@ PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "
                   "wake-worklet.js"}
 PRIVATE_STATIC |= {"panel.js", "panel.css", "devices.js", "clock.js"}  # settings-v4
 PRIVATE_STATIC |= {"mobile.js"}  # ui-mobile
+PRIVATE_STATIC |= {"commands.js"}  # assistant commands: timer/stopwatch badge and alert
 PRIVATE_STATIC |= {"history_tabs.js", "history_tabs.css"}  # data-history
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
@@ -79,6 +83,8 @@ class State:
     limiter = RateLimiter(CONFIG.login_fail_limit, CONFIG.login_fail_window_s)
     music = MusicService(None)  # replaced at start: the YouTube provider when an API key is configured
     music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
+    commands = CommandExecutor(lists=ListStore(data_dir_for(CONFIG.users_file)))  # vv/commands: timers, clock, calc, weather, lists
+    commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -435,7 +441,7 @@ async def turn(request: Request,
 
     async def events():
         t0 = time.perf_counter()
-        user_text, reply, intent, mem, asr_s = text, "", None, None, None
+        user_text, reply, intent, mem, asr_s, cmd = text, "", None, None, None, None
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
@@ -451,9 +457,15 @@ async def turn(request: Request,
                 reply_lang = "zh" if has_chinese(text) else "en"
             music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
             mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
-            intent = await _music_intent(a, user_text) if S.music_on and mem is None else None
+            if mem is None and S.commands_on:
+                cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
+            intent = await _music_intent(a, user_text) if S.music_on and mem is None and cmd is None else None
             if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
+            elif cmd is not None:
+                result = await S.commands.run(cmd, music_lang, sess.user)
+                yield _line(result.to_event())
+                gen = a.say(result.say, music_lang, speak=want_audio, t0=t0)
             elif intent is not None and intent.kind == "control":
                 say = spoken_control(intent.action, music_lang, music_active)
                 yield _line({"type": "music_control", "action": intent.action if music_active else "none", "say": say})
@@ -477,8 +489,9 @@ async def turn(request: Request,
                     reply = ev.text
                     tm = {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}
                     yield _line({"type": "done", "text": reply, "timings": tm})
-                    log.info("turn: lang=%s voice=%s image=%s music=%s in_chars=%d out_chars=%d timings=%s %s",
+                    log.info("turn: lang=%s voice=%s image=%s music=%s command=%s in_chars=%d out_chars=%d timings=%s %s",
                              lang or "auto", pcm is not None, frame is not None, intent is not None,
+                             cmd.kind if cmd is not None else "-",
                              len(user_text), len(reply), tm,
                              format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
         except asyncio.CancelledError:  # client went away
@@ -489,7 +502,7 @@ async def turn(request: Request,
         finally:
             if user_text and reply:
                 _remember(sess, user_text, reply)
-                if intent is None and mem is None:   # music and memory-command turns are not stored
+                if intent is None and mem is None and cmd is None:   # music, command and memory-command turns are not stored
                     record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})

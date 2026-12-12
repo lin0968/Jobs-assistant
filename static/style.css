@@ -234,3 +234,8 @@ body.kb-open .privacy { display: none; }
   .top .icon-btn { padding: .2rem; }
   .top .now-playing .np-btn, .top .now-playing .np-title { min-height: 44px; min-width: 44px; }
 }
+
+/* assistant commands (commands.js): timer/stopwatch badge */
+.vv-cmd-badge { position: fixed; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); padding: 6px 12px;
+  border-radius: 16px; background: var(--card, #222); color: var(--fg, #fff); font-variant-numeric: tabular-nums; z-index: 20; }
+.vv-cmd-badge.ringing { outline: 3px solid #e5484d; }

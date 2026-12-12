@@ -635,6 +635,8 @@ async function send({ audio, audioName, text, image, rest = null }) {
           const first = ev.status === "ok" ? VVMusic.cleanResults(ev)[0] : null;
           if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0, mode: ev.mode };
           els.log.scrollTop = els.log.scrollHeight;
+        } else if (ev.type === "command") {
+          if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
         } else if (ev.type === "music_control") {
           st.pendingControl = ev.action;   // carried out after the spoken "Next song." has finished
         } else if (ev.type === "delta") {
@@ -803,6 +805,9 @@ function onLangChange() {
 }
 I.onChange(onLangChange);
 I.onChange(() => { music.refreshTexts(); VVSections.refresh(); });
+
+// Assistant commands (commands.js): timer/stopwatch badge and alert in the page; nothing fires without an open page.
+const cmdPage = self.VVCommands ? VVCommands.mount(document.body, () => I.getLang()) : null;
 
 // ---------------------------------------------------------------- music (YouTube card and embedded player, music.js)
 // While a song plays the machine is in "music": voice detection is paused so the music cannot trigger it. Pausing
