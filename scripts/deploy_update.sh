@@ -15,22 +15,45 @@
 # scripts/convert_breeze.py) are not deployed here (a package install cannot be rolled back cleanly); the script
 # prints the maintenance steps instead (docs/SERVING_POD.md "Maintenance update").
 #
+#   bash scripts/deploy_update.sh --app DIR  deploy another checkout (default: the repo this script is in)
+#
+# After the restart, a smoke check (GET http://127.0.0.1:$PORT/internal/smoke: a 4-token LLM generation and a
+# 1-word TTS, loopback only) must answer 200, else the deploy is rolled back like a failed start. A rollback to
+# a version without /internal/smoke (404) only waits for /login.
+#
 # Testing only: VV_DEPLOY_BRANCH (default master), VV_DEPLOY_TEST_CMD (default: bash scripts/selftest.sh --quick),
 # VV_DEPLOY_READY_TIMEOUT_S (default 600), VV_PORT, VV_LOG_DIR (and the start_runpod.sh test variables).
 set -uo pipefail
 
 # Run from a temporary copy: "git reset" may rewrite this very file while bash is still reading it.
-if [[ -z "${_VV_DEPLOY_COPY:-}" ]]; then
-  APP="$(cd "$(dirname "$0")/.." && pwd)"
+# The copy's path and the app directory are passed as ARGUMENTS (never exported variables): an exported marker
+# leaked into the test command, so a nested deploy_update.sh run (tests/test_deploy_update.sh inside the deploy
+# gate) acted on the live repo instead of its scratch clone.
+unset _VV_DEPLOY_COPY VV_DEPLOY_APP
+if [[ "${1:-}" != "--_from-copy" ]]; then
+  SELF_APP="$(cd "$(dirname "$0")/.." && pwd)"
+  APP="$SELF_APP"; EXPLICIT_APP=0; args=()
+  while (( $# )); do
+    case "$1" in
+      --app) [[ -n "${2:-}" ]] || { echo "usage: $0 [--check] [--app DIR]" >&2; exit 2; }
+             APP="$(cd "$2" && pwd)" || exit 2; EXPLICIT_APP=1; shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  # Guard: without --app, only ever deploy the repo this script belongs to.
+  if (( ! EXPLICIT_APP )) && [[ "$APP" != "$SELF_APP" ]]; then
+    echo "error: app dir $APP is not this script's repo $SELF_APP (use --app DIR)" >&2; exit 2
+  fi
   tmp="$(mktemp)"; cp "$0" "$tmp"
-  _VV_DEPLOY_COPY="$tmp" VV_DEPLOY_APP="$APP" exec bash "$tmp" "$@"
+  exec bash "$tmp" --_from-copy "$tmp" "$APP" "${args[@]}"
 fi
-trap 'rm -f "$_VV_DEPLOY_COPY"' EXIT
-APP="$VV_DEPLOY_APP"
+COPY="$2"; APP="$3"; shift 3
+trap 'rm -f "$COPY"' EXIT
+[[ -d "$APP/.git" || -f "$APP/.git" ]] || { echo "error: $APP is not a git work tree" >&2; exit 2; }
 cd "$APP"
 CHECK=0
 for a in "$@"; do
-  case "$a" in --check) CHECK=1 ;; *) echo "usage: $0 [--check]" >&2; exit 2 ;; esac
+  case "$a" in --check) CHECK=1 ;; *) echo "usage: $0 [--check] [--app DIR]" >&2; exit 2 ;; esac
 done
 BRANCH="${VV_DEPLOY_BRANCH:-master}"
 TEST_CMD="${VV_DEPLOY_TEST_CMD:-bash scripts/selftest.sh --quick}"
@@ -43,6 +66,17 @@ say() { echo "==> $*"; }
 record() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >> "$DLOG"; }
 die() { echo "error: $*" >&2; record "ERROR $*"; exit 1; }
 short() { git rev-parse --short "$1"; }
+SMOKE_TIMEOUT="${VV_DEPLOY_SMOKE_TIMEOUT_S:-120}"
+
+# 0 = smoke check passed; 1 = failed. A 404 (older version without the endpoint) counts as passed only if
+# allow404=1 (used after a rollback).
+smoke() {
+  local allow404="${1:-0}" code
+  code="$(curl -s -o "$LOGDIR/deploy_smoke.json" -m "$SMOKE_TIMEOUT" -w '%{http_code}' "http://127.0.0.1:$PORT/internal/smoke")"
+  if [[ "$code" == 200 ]]; then echo "smoke check passed: $(head -c 200 "$LOGDIR/deploy_smoke.json")"; return 0; fi
+  if [[ "$code" == 404 ]] && (( allow404 )); then echo "smoke check: endpoint not in this version (skipped)"; return 0; fi
+  echo "smoke check FAILED (HTTP $code): $(head -c 200 "$LOGDIR/deploy_smoke.json" 2>/dev/null)"; return 1
+}
 
 wait_ready() {
   local t0 st; t0=$(date +%s)
@@ -103,18 +137,18 @@ echo "tests passed"
 # ---------------------------------------------------------------- restart
 say "restart the app"
 bash scripts/start_runpod.sh restart
-if wait_ready; then
+if wait_ready && smoke 0; then
   record "OK $(short "$PREV") -> $(short "$NEW")"
   echo "deployed $(short "$NEW")"; exit 0
 fi
 
 # ---------------------------------------------------------------- roll back
-say "start FAILED: rolling back to $(short "$PREV")"
+say "start or smoke check FAILED: rolling back to $(short "$PREV")"
 tail -30 "$LOGDIR/app.log" 2>/dev/null | sed 's/^/  | /'
 git reset --quiet --hard "$PREV"
 bash scripts/start_runpod.sh restart
-if wait_ready; then
-  record "ROLLBACK $(short "$NEW") -> $(short "$PREV"): start failed; previous version running"
+if wait_ready && smoke 1; then
+  record "ROLLBACK $(short "$NEW") -> $(short "$PREV"): start or smoke check failed; previous version running"
   echo "rolled back: $(short "$PREV") is running again. Fix the problem and push a new commit."; exit 1
 fi
 record "ROLLBACK $(short "$NEW") -> $(short "$PREV"): start failed; previous version ALSO did not start"

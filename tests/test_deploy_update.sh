@@ -5,8 +5,12 @@
 # rollback + restart of the previous version; package change -> not deployed; local changes -> refused;
 # autostart starts the app, respects VV_AUTOSTART=0, and never fails. Port 17891. Run: bash tests/test_deploy_update.sh
 set -uo pipefail
+# Defence in depth: never inherit a deploy marker from an outer deploy_update.sh run (the deploy gate runs this
+# very test), or the script under test could act on the live repo.
+unset _VV_DEPLOY_COPY VV_DEPLOY_APP VV_DEPLOY_BRANCH
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"
+SRC_HEAD="$(git -C "$SRC" rev-parse HEAD)"
 export VV_RUN_DIR="$T/run" VV_LOG_DIR="$T/logs" VV_PORT=17891 VV_RESTART_BASE_S=1 VV_STOP_TIMEOUT_S=3 \
        VV_DEPLOY_READY_TIMEOUT_S=8 VV_DEPLOY_TEST_CMD='test ! -f fail_tests'
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -31,6 +35,8 @@ if os.path.exists("crash"):
 body = open("version").read().strip().encode()
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/internal/smoke" and os.path.exists("smoke_fail"):
+            self.send_response(503); self.end_headers(); self.wfile.write(b'{"ok": false}'); return
         self.send_response(200); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
@@ -88,6 +94,30 @@ echo "local edit" >> "$W/version"
 D; rc=$?
 check "local changes: refused" '[[ $rc == 1 ]] && grep -q "local changes" "$T/out"'
 git -C "$W" checkout -q -- version
+
+push 'echo pinned==1 > requirements.lock.txt; echo v6 > version; touch smoke_fail' "v6 smoke fails"
+D; rc=$?
+check "smoke check fails: exit 1, rolled back to v2" '[[ $rc == 1 ]] && [[ "$(served)" == v2 ]] && grep -q "smoke check FAILED" "$T/out"'
+
+echo "== environment leak (nested run)"
+# An outer deploy whose test command runs deploy_update.sh in ANOTHER clone (as the deploy gate runs this test):
+# the inner run must act on its own clone only, and markers in the environment must be ignored.
+L="$T/live"; git clone -q "$T/origin.git" "$L"; git -C "$L" reset -q --hard "$(git -C "$W" rev-parse HEAD)"
+live_head="$(git -C "$L" rev-parse HEAD)"; w_head="$(git -C "$W" rev-parse HEAD)"
+_VV_DEPLOY_COPY="$T/nonexistent" VV_DEPLOY_APP="$L" bash "$W/scripts/deploy_update.sh" --check > "$T/out" 2>&1
+check "leaked env markers ignored: live clone untouched" '[[ "$(git -C "$L" rev-parse HEAD)" == "$live_head" ]]'
+N="$T/nested"; git clone -q "$T/origin.git" "$N"; git -C "$N" reset -q --hard "$live_head"
+# inner: a real deploy of N whose tests fail (N rolls back, nothing restarted); outer: a real deploy of L whose
+# test command is the inner run followed by a failure (L rolls back). With the old exported markers the inner
+# run acted on L instead of N.
+inner="cd '$N' && VV_DEPLOY_TEST_CMD=false VV_LOG_DIR='$T/logs2' bash scripts/deploy_update.sh"
+(cd "$L" && VV_DEPLOY_TEST_CMD="$inner; false" VV_DEPLOY_APP="$N" VV_LOG_DIR="$T/logs3" bash scripts/deploy_update.sh) > "$T/out" 2>&1
+check "nested run: inner deploy acted on its own clone" 'grep -q "ROLLBACK.*fast tests failed" "$T/logs2/deploy.log"'
+check "nested run: live clone back where it was" '[[ "$(git -C "$L" rev-parse HEAD)" == "$live_head" ]]'
+check "nested run: inner clone back where it was" '[[ "$(git -C "$N" rev-parse HEAD)" == "$live_head" ]]'
+check "nested run: work clone did not move" '[[ "$(git -C "$W" rev-parse HEAD)" == "$w_head" ]]'
+check "--app with a non-repo dir: refused" '! bash "$W/scripts/deploy_update.sh" --check --app "$T/run" >/dev/null 2>&1'
+check "source repo HEAD did not move" '[[ "$(git -C "$SRC" rev-parse HEAD)" == "$SRC_HEAD" ]]'
 
 echo; echo "passed $pass, failed $fail"
 (( fail == 0 ))
