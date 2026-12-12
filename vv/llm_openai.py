@@ -94,8 +94,8 @@ class OpenAICompatLLM:
 
     # --- request building ---
     def build_messages(self, text: str, history: list[Turn], image: Image.Image | None,
-                       language: str | None = None) -> list[dict]:
-        msgs: list[dict] = [{"role": "system", "content": build_system(language)}]
+                       language: str | None = None, memory: str = "") -> list[dict]:
+        msgs: list[dict] = [{"role": "system", "content": build_system(language, memory)}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": t.text})
         if image is not None:
@@ -155,9 +155,10 @@ class OpenAICompatLLM:
 
     # --- the VisionLLM interface ---
     async def stream(self, text: str, image: Image.Image | None = None,
-                     history: list[Turn] | None = None, language: str | None = None) -> AsyncIterator[str]:
+                     history: list[Turn] | None = None, language: str | None = None,
+                     memory: str = "") -> AsyncIterator[str]:
         """Yield text deltas (already converted to Taiwan Traditional where Chinese), like VisionLLM.stream."""
-        body = self._body(self.build_messages(text, history or [], image, language),
+        body = self._body(self.build_messages(text, history or [], image, language, memory),
                           self.cfg.llm_max_new_tokens, self.cfg.llm_temperature, stream=True, chat=True)
         raw, sent, full = "", "", ""
         async for piece in self._sse(body):

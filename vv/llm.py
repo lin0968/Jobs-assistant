@@ -50,11 +50,14 @@ def reply_language_instruction(language: str | None) -> str:
     return LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT)
 
 
-def build_system(language: str | None = None) -> str:
+def build_system(language: str | None = None, memory: str = "") -> str:
     """The full system prompt of a chat turn, shared by every backend (local and openai): the base prompt,
     the reply-language instruction and the server's current Taiwan date and time (vv/clock.py).
     Keep all reply-language logic here so both backends stay in step."""
-    return SYSTEM_PROMPT + reply_language_instruction(language) + time_context()
+    system = SYSTEM_PROMPT + reply_language_instruction(language) + time_context()
+    if memory:   # data-history: the user's explicit memory items, capped at ~800 tokens (vv/memory.py)
+        system += "\n\n" + memory
+    return system
 
 
 @dataclass
@@ -103,9 +106,10 @@ class VisionLLM:
             finally:
                 self._engine = None
 
-    def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
+    def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None,
+                     memory: str = "") -> str:
         # The server's current Taiwan date and time, on every call (vv/clock.py).
-        system = build_system(language)
+        system = build_system(language, memory)
         msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
@@ -120,12 +124,13 @@ class VisionLLM:
         )
 
     async def stream(self, text: str, image: Image.Image | None = None,
-                     history: list[Turn] | None = None, language: str | None = None) -> AsyncIterator[str]:
+                     history: list[Turn] | None = None, language: str | None = None,
+                     memory: str = "") -> AsyncIterator[str]:
         """Yield text deltas (already converted to Taiwan Traditional where Chinese)."""
         from vllm import SamplingParams
 
         assert self._engine is not None, "call start() first"
-        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None, language)}
+        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None, language, memory)}
         if image is not None:
             prompt["multi_modal_data"] = {"image": prepare_image(image, self.cfg.image_max_side)}
         params = SamplingParams(

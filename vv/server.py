@@ -25,6 +25,9 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from .account import data_dir_for, get_display_name, make_router  # settings-v4
+from .metrics import WAKE, audio_fmt, client_kind, format_fields, turn_fields  # data-history
+from .routes_history import (make_history_router, memory_command_reply, memory_prompt,  # data-history
+                             record_turn, reset_conv)
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore, client_address
 from .config import CONFIG
 from .health import make_health_router
@@ -191,6 +194,8 @@ def require_session(request: Request) -> Session:
 # settings-v4: account endpoints (vv/account.py); stores are looked up per request (tests swap them).
 app.include_router(make_router(require_session, lambda: S.users, lambda: S.sessions, lambda: S.limiter,
                                lambda: S.users.path))
+# data-history: Conversations + Memory API (vv/routes_history.py), per-user only.
+app.include_router(make_history_router(require_session, lambda: data_dir_for(S.users.path)))
 
 
 # ops: /healthz and /internal/smoke (vv/health.py) and /robots.txt, no session.
@@ -324,6 +329,7 @@ async def health(request: Request):
 async def reset(request: Request):
     s = require_session(request)
     s.history.clear()
+    reset_conv(s)  # data-history: New chat starts a new stored conversation
     return {"ok": True}
 
 
@@ -420,16 +426,20 @@ async def turn(request: Request,
 
     a = S.assistant
     history = list(sess.history)
+    data_dir = data_dir_for(S.users.path)                                         # data-history
+    fmt = audio_fmt(audio.content_type if audio is not None else None, audio_b)   # content-free metrics
+    client = client_kind(request.headers.get("user-agent"), request.headers.get("x-vv-client"))
     want_audio = speak == "1"
     music_active = music == "1"   # the page has a song playing or paused (for "next song", 「下一首」, …)
 
     async def events():
         t0 = time.perf_counter()
-        user_text, reply, intent = text, "", None
+        user_text, reply, intent, mem, asr_s = text, "", None, None, None
         try:
             if pcm is not None:
+                WAKE.utterance(id(sess))
                 tr = await a.transcribe(pcm, lang or None)
-                user_text = tr.text
+                user_text, asr_s = tr.text, tr.seconds_asr
                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
                 if not tr.text:
                     yield _line({"type": "error", "message": "No speech was recognised. Please try again."})
@@ -439,8 +449,11 @@ async def turn(request: Request,
                 # typed text: Chinese characters -> reply in Chinese, otherwise English
                 reply_lang = "zh" if has_chinese(text) else "en"
             music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
-            intent = await _music_intent(a, user_text) if S.music_on else None
-            if intent is not None and intent.kind == "control":
+            mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
+            intent = await _music_intent(a, user_text) if S.music_on and mem is None else None
+            if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
+                gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
+            elif intent is not None and intent.kind == "control":
                 say = spoken_control(intent.action, music_lang, music_active)
                 yield _line({"type": "music_control", "action": intent.action if music_active else "none", "say": say})
                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)
@@ -450,7 +463,9 @@ async def turn(request: Request,
                 yield _line({**outcome.to_event(), "say": say})
                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)
             else:
-                gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang)
+                block = await asyncio.to_thread(memory_prompt, data_dir, sess.user)
+                gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang,
+                              **({"memory": block} if block else {}))
             async for ev in gen:
                 if ev.kind == "text":
                     yield _line({"type": "delta", "text": ev.text})
@@ -461,9 +476,10 @@ async def turn(request: Request,
                     reply = ev.text
                     tm = {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}
                     yield _line({"type": "done", "text": reply, "timings": tm})
-                    log.info("turn: lang=%s voice=%s image=%s music=%s in_chars=%d out_chars=%d timings=%s",
+                    log.info("turn: lang=%s voice=%s image=%s music=%s in_chars=%d out_chars=%d timings=%s %s",
                              lang or "auto", pcm is not None, frame is not None, intent is not None,
-                             len(user_text), len(reply), tm)
+                             len(user_text), len(reply), tm,
+                             format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
         except asyncio.CancelledError:  # client went away
             raise
         except Exception:  # noqa: BLE001
@@ -472,6 +488,8 @@ async def turn(request: Request,
         finally:
             if user_text and reply:
                 _remember(sess, user_text, reply)
+                if intent is None and mem is None:   # music and memory-command turns are not stored
+                    record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
 
@@ -547,6 +565,7 @@ async def wake_ws(ws: WebSocket):
                 found = await asyncio.to_thread(session.accept, data)
                 del data
                 for phrase in found:
+                    WAKE.detection(id(s))   # data-history: content-free counter
                     await ws.send_json({"type": "wake", "phrase": phrase})
                 continue
             if over_pace:  # a text flood: dropped unparsed
@@ -578,6 +597,7 @@ async def wake_ws(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
+        log.info("wake: closed %s", format_fields(WAKE.snapshot()))   # counts only (data-history)
         S.wake_conns -= 1
         S.wake_users[s.user] -= 1
         if not S.wake_users[s.user]:

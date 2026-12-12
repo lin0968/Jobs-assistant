@@ -53,7 +53,7 @@ class Assistant:
 
     async def reply(self, text: str, image: Image.Image | None, history: list[Turn],
                     speak: bool = True, t0: float | None = None,
-                    language: str | None = None) -> AsyncIterator[Event]:
+                    language: str | None = None, memory: str = "") -> AsyncIterator[Event]:
         """Stream the LLM reply; synthesize each finished sentence while generation continues."""
         t0 = t0 or time.perf_counter()
         timings: dict = {}
@@ -86,7 +86,8 @@ class Assistant:
                     timings["first_audio_s"] = time.perf_counter() - t0
                 yield Event("audio", audio=samples, sample_rate=sr)
 
-        async for delta in self.llm.stream(text, image, history, language):
+        async for delta in self.llm.stream(text, image, history, language,
+                                           **({"memory": memory} if memory else {})):
             if "first_token_s" not in timings:
                 timings["first_token_s"] = time.perf_counter() - t0
             full += delta
