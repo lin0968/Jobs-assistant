@@ -13,6 +13,7 @@ T="$(mktemp -d)"
 SRC_HEAD="$(git -C "$SRC" rev-parse HEAD)"
 export VV_RUN_DIR="$T/run" VV_LOG_DIR="$T/logs" VV_PORT=17891 VV_RESTART_BASE_S=1 VV_STOP_TIMEOUT_S=3 \
        VV_DEPLOY_READY_TIMEOUT_S=8 VV_DEPLOY_TEST_CMD='test ! -f fail_tests'
+export VV_DEPLOY_KEY_FILE=/nonexistent/key; unset VV_DEPLOY_KEY_B64   # never touch the real ~/.ssh
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 W="$T/work"
 trap 'bash "$W/scripts/start_runpod.sh" stop >/dev/null 2>&1; rm -rf "$T"' EXIT
@@ -59,8 +60,18 @@ check "second autostart: still one app" 'grep -q "already running" "$VV_LOG_DIR/
 bash "$W/scripts/start_runpod.sh" stop >/dev/null
 VV_AUTOSTART=0 bash "$W/scripts/pod_autostart.sh"; rc=$?
 check "VV_AUTOSTART=0: exit 0, app not started" '[[ $rc == 0 ]] && sleep 1 && [[ -z "$(served)" ]]'
-VV_APP_CMD= bash "$W/scripts/pod_autostart.sh"; rc=$?
+VV_APP_CMD= VV_AUTOSTART_WAIT_S=0 bash "$W/scripts/pod_autostart.sh"; rc=$?
 check "no .venv: exit 0 with a hint" '[[ $rc == 0 ]] && grep -q "setup not finished" "$VV_LOG_DIR/autostart.log"'
+VV_APP_CMD= VV_AUTOSTART_WAIT_S=2 VV_AUTOSTART_POLL_S=1 bash "$W/scripts/pod_autostart.sh"; rc=$?
+check "no .venv: background wait started, script returns at once" '[[ $rc == 0 ]] && grep -q "waiting in the background" "$VV_LOG_DIR/autostart.log"'
+for _ in $(seq 1 60); do grep -q "gave up after 2 s" "$VV_LOG_DIR/autostart.log" && break; sleep 0.1; done
+check "background wait: gives up with a logged reason" 'grep -q "exit: gave up after 2 s" "$VV_LOG_DIR/autostart.log"'
+check "every run logs its exit reason" '[[ $(grep -c "\[autostart\] pod start" "$VV_LOG_DIR/autostart.log") -le $(grep -c "\[autostart\] exit:" "$VV_LOG_DIR/autostart.log") ]]'
+mkdir -p "$T/home"; printf 'KEYDATA' > "$T/keysrc"
+HOME="$T/home" VV_AUTOSTART=0 VV_DEPLOY_KEY_FILE="$T/keysrc" bash "$W/scripts/pod_autostart.sh"
+check "deploy key copied to ~/.ssh with mode 600" '[[ "$(cat "$T/home/.ssh/vv_deploy_key")" == KEYDATA && "$(stat -c %a "$T/home/.ssh/vv_deploy_key")" == 600 ]]'
+HOME="$T/home" VV_AUTOSTART=0 VV_DEPLOY_KEY_B64="$(printf 'B64KEY' | base64)" bash "$W/scripts/pod_autostart.sh"
+check "deploy key from VV_DEPLOY_KEY_B64, never logged" '[[ "$(cat "$T/home/.ssh/vv_deploy_key")" == B64KEY ]] && ! grep -q B64KEY "$VV_LOG_DIR/autostart.log"'
 bash "$W/scripts/pod_autostart.sh"; for _ in $(seq 1 50); do [[ -n "$(served)" ]] && break; sleep 0.1; done
 
 echo "== deploy_update"
