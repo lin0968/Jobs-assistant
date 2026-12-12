@@ -51,6 +51,13 @@
   const MAX_SINGLE = 3;   // results kept on a single-song card
   const MAX_LIST = 10;    // results kept on a song-list card
   const QUEUE_FOLD = 5;   // queue rows shown before "Show all"
+  const QUEUE_FOLD_PHONE = 3;   // on phones (<= 480 px) the queue folds to 3; "Show all" opens a bottom sheet
+  const PHONE_QUERY = "(max-width: 480px)";
+  // Queue fold for the current window width (pure: pass the matchMedia result for tests).
+  function queueFold(isPhone) { return isPhone ? QUEUE_FOLD_PHONE : QUEUE_FOLD; }
+  function isPhoneWidth() {
+    try { return !!(root && root.matchMedia && root.matchMedia(PHONE_QUERY).matches); } catch { return false; }
+  }
   const FALLBACK_KEY = { no_key: "music.noKey", error: "music.error", quota: "music.quota",
     rate_limited: "music.rateLimited", empty: "music.empty" };
 
@@ -414,10 +421,14 @@
     // The numbered queue of a song-list card: every result, the current one highlighted, tap to jump.
     function renderQueue(c, st) {
       const cur = indexOf(st, st.current);
-      const box = el("div", "mc-queue");
+      const phone = isPhoneWidth();
+      const fold = queueFold(phone);
+      const sheet = phone && st.expanded;   // phones: the full list is a bottom sheet, not a longer card
+      const box = el("div", "mc-queue" + (sheet ? " is-sheet" : ""));
+      if (sheet) { box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); }
       box.appendChild(label(el("div", "mc-others-h"), "music.queue"));
       const ol = el("ol", "mc-qlist");
-      const shown = queueVisible(st.results.length, cur, st.expanded);
+      const shown = queueVisible(st.results.length, cur, st.expanded, fold);
       st.results.slice(0, shown).forEach((o, i) => {
         const li = el("li");
         const b = el("button", "mc-qrow");
@@ -427,19 +438,24 @@
         if (bad) b.classList.add("is-unavailable");
         b.appendChild(el("span", "mc-qnum", String(i + 1)));
         b.appendChild(thumbImg(o.id, "", "mc-qthumb"));
-        const txt = el("span", "mc-otext");
-        txt.appendChild(el("span", "mc-otitle", o.title));
-        if (bad) txt.appendChild(label(el("span", "mc-osub mc-qbad"), "music.unavailable"));
-        else if (o.channel) txt.appendChild(el("span", "mc-osub", o.channel));
-        b.appendChild(txt);
+        // queue rows have their own classes (mc-q*); mc-otext/mc-otitle stay for older selectors and tests
+        const txt = el("span", "mc-otext mc-qtext");
+        txt.appendChild(el("span", "mc-otitle mc-qtitle", o.title));
         const d = formatDuration(o.duration_s);
+        if (bad) txt.appendChild(label(el("span", "mc-osub mc-qsub mc-qbad"), "music.unavailable"));
+        else if (o.channel || d) {
+          const sub = el("span", "mc-osub mc-qsub", o.channel || "");
+          if (d) sub.appendChild(el("span", "mc-qdur-inline", d));   // shown under the title on phones
+          txt.appendChild(sub);
+        }
+        b.appendChild(txt);
         if (d) b.appendChild(el("span", "mc-qdur", d));
-        b.addEventListener("click", () => play(o, c));
+        b.addEventListener("click", () => { if (sheet) closeSheet(c, st); play(o, c); });
         li.appendChild(b);
         ol.appendChild(li);
       });
       box.appendChild(ol);
-      if (shown < st.results.length || (st.expanded && st.results.length > QUEUE_FOLD)) {
+      if (shown < st.results.length || (st.expanded && st.results.length > fold)) {
         const more = el("button", "mc-qmore");
         more.type = "button";
         more.setAttribute("aria-expanded", st.expanded ? "true" : "false");
@@ -447,15 +463,30 @@
         else label(more, "music.showAll", { n: st.results.length });
         more.addEventListener("click", () => {
           st.expanded = !st.expanded;
-          const old = c.querySelector(".mc-queue");
-          if (old) old.remove();
-          renderQueue(c, st);
+          rerenderQueue(c, st);
           const btn = c.querySelector(".mc-qmore");
           if (btn) btn.focus();
         });
         box.appendChild(more);
       }
+      if (sheet) {
+        box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeSheet(c, st); } });
+        const scrim = el("div", "mc-scrim");
+        scrim.addEventListener("click", () => closeSheet(c, st));
+        c.appendChild(scrim);
+      }
+      if (root.document && root.document.body) root.document.body.classList.toggle("mc-sheet-open", sheet);
       c.appendChild(box);
+    }
+    function rerenderQueue(c, st) {
+      for (const x of c.querySelectorAll(".mc-queue, .mc-scrim")) x.remove();
+      renderQueue(c, st);
+    }
+    function closeSheet(c, st) {
+      st.expanded = false;
+      rerenderQueue(c, st);
+      const btn = c.querySelector(".mc-qmore");
+      if (btn) btn.focus();
     }
 
     function indexOf(st, r) { return r ? st.results.findIndex((x) => x.id === r.id) : -1; }
@@ -770,7 +801,7 @@
   return {
     EMBED_ORIGIN, THUMB_ORIGIN, STRINGS,
     isValidVideoId, formatDuration, embedUrl, thumbUrl, watchUrl, searchUrl, safeSearchUrl, cleanResults, isListMode,
-    queueNext, queuePrev, queueVisible, afterStop,
+    queueNext, queuePrev, queueVisible, queueFold, afterStop,
     parsePlayerMessage, commandMessage, listeningMessage, cleanVolume, create,
   };
 });
