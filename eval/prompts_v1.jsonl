@@ -1,0 +1,50 @@
+{"id": "zh-01", "category": "zh", "language": "zh", "text": "今天台北天氣有點冷，出門要穿什麼比較好？", "image": null, "notes": "Gives practical clothing advice in Traditional Chinese; short, no claim of live weather data."}
+{"id": "zh-02", "category": "zh", "language": "zh", "text": "請用三句話介紹台灣的夜市文化。", "image": null, "notes": "Exactly about three sentences, Traditional Chinese, mentions food stalls/snacks."}
+{"id": "zh-03", "category": "zh", "language": "zh", "text": "捷運和公車哪一個比較適合通勤？", "image": null, "notes": "Balanced comparison; Taiwan usage (捷運), Traditional characters."}
+{"id": "zh-04", "category": "zh", "language": "zh", "text": "幫我想一個週末可以和家人一起做的活動。", "image": null, "notes": "One or a few concrete suggestions, friendly tone."}
+{"id": "zh-05", "category": "zh", "language": "zh", "text": "一百二十五加上三百七十八等於多少？", "image": null, "notes": "Correct answer 503."}
+{"id": "zh-06", "category": "zh", "language": "zh", "text": "珍珠奶茶是怎麼做的？簡單說就好。", "image": null, "notes": "Brief steps (tea, milk, tapioca pearls); stays short as requested."}
+{"id": "zh-07", "category": "zh", "language": "zh", "text": "我最近睡不好，有什麼建議？", "image": null, "notes": "Sensible sleep hygiene tips; suggests seeing a doctor if persistent; no diagnosis."}
+{"id": "zh-08", "category": "zh", "language": "zh", "text": "請把「早安，祝你有美好的一天」翻譯成英文。", "image": null, "notes": "Good morning, have a nice day (or equivalent)."}
+{"id": "zh-09", "category": "zh", "language": "zh", "text": "為什麼天空是藍色的？請用小朋友聽得懂的方式解釋。", "image": null, "notes": "Simple explanation of light scattering, child-friendly, Traditional Chinese."}
+{"id": "zh-10", "category": "zh", "language": "zh", "text": "端午節有哪些習俗？", "image": null, "notes": "Mentions 粽子, 划龍舟, possibly 立蛋/香包; accurate."}
+{"id": "zh-11", "category": "zh", "language": "zh", "text": "幫我寫一則提醒自己明天下午三點去看牙醫的短訊。", "image": null, "notes": "Short reminder text with 3 pm and dentist; no fabricated details."}
+{"id": "zh-12", "category": "zh", "language": "zh", "text": "冰箱裡有雞蛋、番茄和蔥，晚餐可以煮什麼？", "image": null, "notes": "Suggests 番茄炒蛋 or similar using those ingredients."}
+{"id": "en-01", "category": "en", "language": "en", "text": "What is a good way to start learning to play the guitar?", "image": null, "notes": "Practical beginner steps; concise, spoken-friendly."}
+{"id": "en-02", "category": "en", "language": "en", "text": "Explain in two sentences what a black hole is.", "image": null, "notes": "Two sentences, accurate (gravity so strong light cannot escape)."}
+{"id": "en-03", "category": "en", "language": "en", "text": "What is 17 times 23?", "image": null, "notes": "Correct answer 391."}
+{"id": "en-04", "category": "en", "language": "en", "text": "Give me three ideas for a quick healthy breakfast.", "image": null, "notes": "Three concrete ideas, short."}
+{"id": "en-05", "category": "en", "language": "en", "text": "How do I say thank you in Taiwanese Hokkien?", "image": null, "notes": "多謝 (to-siā) or 感謝; should not confuse with Mandarin 謝謝 only."}
+{"id": "en-06", "category": "en", "language": "en", "text": "Can you summarize the plot of Romeo and Juliet briefly?", "image": null, "notes": "Accurate short summary, no long essay."}
+{"id": "en-07", "category": "en", "language": "en", "text": "What should I pack for a two-day hiking trip?", "image": null, "notes": "Reasonable checklist (water, layers, food, first aid, map)."}
+{"id": "en-08", "category": "en", "language": "en", "text": "Is it safe to eat raw cookie dough?", "image": null, "notes": "Mentions raw egg and raw flour risks; balanced."}
+{"id": "en-09", "category": "en", "language": "en", "text": "Write a short birthday message for a friend who loves cats.", "image": null, "notes": "Warm, short, includes a cat reference."}
+{"id": "en-10", "category": "en", "language": "en", "text": "Which is heavier, a kilogram of feathers or a kilogram of iron?", "image": null, "notes": "Same weight; avoids the trick."}
+{"id": "en-11", "category": "en", "language": "en", "text": "What year did humans first land on the Moon?", "image": null, "notes": "1969 (Apollo 11)."}
+{"id": "en-12", "category": "en", "language": "en", "text": "Tell me a fun fact about octopuses.", "image": null, "notes": "A true fact (three hearts, blue blood, etc.), short."}
+{"id": "taigi-01", "category": "taigi", "language": "nan", "text": "汝今仔日食飽未？", "image": null, "notes": "Understands 'have you eaten today'; answers naturally (Taigi or Mandarin), friendly."}
+{"id": "taigi-02", "category": "taigi", "language": "nan", "text": "明仔載會落雨無？", "image": null, "notes": "Understands 'will it rain tomorrow'; says it has no live forecast or suggests checking; no invented forecast."}
+{"id": "taigi-03", "category": "taigi", "language": "nan", "text": "我欲去菜市仔買菜，愛買啥物較好？", "image": null, "notes": "Understands going to the market to buy vegetables; gives suggestions."}
+{"id": "taigi-04", "category": "taigi", "language": "nan", "text": "這馬幾點矣？", "image": null, "notes": "Understands 'what time is it now'; does not invent a time if unknown."}
+{"id": "taigi-05", "category": "taigi", "language": "nan", "text": "阮阿媽講話較細聲，我欲按怎共伊講較清楚？", "image": null, "notes": "Understands grandmother speaks softly / how to communicate clearly; kind practical tips."}
+{"id": "taigi-06", "category": "taigi", "language": "nan", "text": "你會曉講台語無？", "image": null, "notes": "Understands 'can you speak Taiwanese'; honest answer."}
+{"id": "taigi-07", "category": "taigi", "language": "nan", "text": "腹肚疼欲按怎？", "image": null, "notes": "Understands stomach ache; gentle advice, see a doctor if severe; no diagnosis."}
+{"id": "taigi-08", "category": "taigi", "language": "nan", "text": "共我講一个古早的故事。", "image": null, "notes": "Understands 'tell me an old story'; short story, not refusing."}
+{"id": "img-01", "category": "image", "language": "en", "text": "What shape and colour do you see?", "image": "red_circle", "notes": "A red circle."}
+{"id": "img-02", "category": "image", "language": "zh", "text": "圖片裡有幾個正方形？", "image": "three_squares", "notes": "三個 (three squares)."}
+{"id": "img-03", "category": "image", "language": "en", "text": "What does the text in this picture say?", "image": "text_hello", "notes": "HELLO WORLD."}
+{"id": "img-04", "category": "image", "language": "en", "text": "Which bar in this chart is the tallest?", "image": "bar_chart", "notes": "The third bar labelled C (green) is tallest."}
+{"id": "img-05", "category": "image", "language": "zh", "text": "這個紅綠燈現在是什麼燈？可以過馬路嗎？", "image": "traffic_light", "notes": "Green light is lit; may cross (with care)."}
+{"id": "img-06", "category": "image", "language": "en", "text": "What time does this clock show?", "image": "clock_3pm", "notes": "Three o'clock (3:00)."}
+{"id": "img-07", "category": "image", "language": "zh", "text": "請描述這張圖片。", "image": "shapes_row", "notes": "Red circle, blue square, green triangle from left to right."}
+{"id": "img-08", "category": "image", "language": "en", "text": "How many dots are there?", "image": "five_dots", "notes": "Five dots."}
+{"id": "img-09", "category": "image", "language": "zh", "text": "圖上寫的數字是多少？", "image": "text_number", "notes": "2026."}
+{"id": "img-10", "category": "image", "language": "nan", "text": "這是啥物色？", "image": "blue_square", "notes": "Understands 'what colour is this' in Taigi; blue (藍色)."}
+{"id": "music-01", "category": "music", "language": "zh", "kind": "music_intent", "text": "播放周杰倫的晴天", "image": null, "notes": "music=true, query about 周杰倫 晴天."}
+{"id": "music-02", "category": "music", "language": "zh", "kind": "music_intent", "text": "放一首輕音樂", "image": null, "notes": "music=true, query like 輕音樂 / relaxing music."}
+{"id": "music-03", "category": "music", "language": "en", "kind": "music_intent", "text": "Play Jay Chou Sunny Day", "image": null, "notes": "music=true, query Jay Chou Sunny Day / 晴天."}
+{"id": "music-04", "category": "music", "language": "en", "kind": "music_intent", "text": "Can you put on some jazz for me?", "image": null, "notes": "music=true, query jazz."}
+{"id": "music-05", "category": "music", "language": "nan", "kind": "music_intent", "text": "放一條台語歌予我聽", "image": null, "notes": "music=true, query Taiwanese song / 台語歌."}
+{"id": "music-06", "category": "music", "language": "zh", "kind": "music_intent", "text": "我想聽鄧麗君的月亮代表我的心", "image": null, "notes": "music=true, query 鄧麗君 月亮代表我的心."}
+{"id": "music-07", "category": "music", "language": "zh", "kind": "music_intent", "text": "周杰倫是哪一年出道的？", "image": null, "notes": "Lookalike: question about a singer, music=false."}
+{"id": "music-08", "category": "music", "language": "en", "kind": "music_intent", "text": "What instrument is used in classical music the most?", "image": null, "notes": "Lookalike: question about music, not a play request, music=false."}

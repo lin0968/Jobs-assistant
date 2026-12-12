@@ -1,0 +1,3 @@
+# Eval run outputs (answers, timings, rating sheets) stay local; never committed.
+*
+!.gitignore

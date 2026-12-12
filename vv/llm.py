@@ -50,6 +50,13 @@ def reply_language_instruction(language: str | None) -> str:
     return LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT)
 
 
+def build_system(language: str | None = None) -> str:
+    """The full system prompt of a chat turn, shared by every backend (local and openai): the base prompt,
+    the reply-language instruction and the server's current Taiwan date and time (vv/clock.py).
+    Keep all reply-language logic here so both backends stay in step."""
+    return SYSTEM_PROMPT + reply_language_instruction(language) + time_context()
+
+
 @dataclass
 class Turn:
     role: str  # "user" | "assistant"
@@ -98,7 +105,7 @@ class VisionLLM:
 
     def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
         # The server's current Taiwan date and time, on every call (vv/clock.py).
-        system = SYSTEM_PROMPT + reply_language_instruction(language) + time_context()
+        system = build_system(language)
         msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
@@ -168,6 +175,19 @@ class VisionLLM:
             parts.append(d)
         total = time.perf_counter() - t0
         return "".join(parts).strip(), {"first_token_s": first, "total_s": total}
+
+
+def make_llm(cfg: Config = CONFIG):
+    """The LLM for cfg.llm_backend: "local" -> VisionLLM (in-process vLLM), "openai" -> OpenAICompatLLM
+    (remote OpenAI-compatible server; nothing is loaded on this GPU). Both have start/shutdown/stream/
+    complete/answer with the same signatures."""
+    backend = (cfg.llm_backend or "local").lower()
+    if backend == "local":
+        return VisionLLM(cfg)
+    if backend == "openai":
+        from .llm_openai import OpenAICompatLLM
+        return OpenAICompatLLM(cfg)
+    raise ValueError(f"unknown VV_LLM_BACKEND {cfg.llm_backend!r}; choose local or openai")
 
 
 def run_sync(coro):
