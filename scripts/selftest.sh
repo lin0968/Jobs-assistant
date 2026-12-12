@@ -8,18 +8,37 @@
 # Checks: GPU/CUDA, imports, model files, fast tests (pytest + shell tests), and end to end: a temporary instance
 # on 127.0.0.1:7871 with a throwaway login, four real voice turns (國語, English, 台語, auto) over HTTP, logout,
 # a real idle timeout, then a clean stop with the GPU memory released.
-# The end-to-end part refuses to run while the app is running on port 7870 (two copies need ~24 GB), unless
-# --allow-busy-gpu is given (with smaller memory settings in the environment).
+# The end-to-end part refuses to run while the app is running (port 7870 answers OR the supervisor lock in run/
+# is held, e.g. while the app is still loading; two copies do not fit on the GPU), unless --allow-busy-gpu is
+# given (with smaller memory settings in the environment). It runs on the same Python as the app
+# (start_runpod.sh _python: the container-disk venv copy when enabled, not the slow network volume).
+# The fast tests include the JavaScript unit tests (tests/js, node from PATH or Playwright's bundled node).
 set -uo pipefail
 
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP"
 # shellcheck source=scripts/runpod_env.sh
 source scripts/runpod_env.sh
-QUICK=0; ALLOW_BUSY=0
+QUICK=0; ALLOW_BUSY=0; BUSY_ONLY=0
 for a in "$@"; do
-  case "$a" in --quick) QUICK=1 ;; --allow-busy-gpu) ALLOW_BUSY=1 ;; *) echo "usage: $0 [--quick] [--allow-busy-gpu]" >&2; exit 2 ;; esac
+  case "$a" in --quick) QUICK=1 ;; --allow-busy-gpu) ALLOW_BUSY=1 ;; --_busy) BUSY_ONLY=1 ;; *) echo "usage: $0 [--quick] [--allow-busy-gpu]" >&2; exit 2 ;; esac
 done
+# Node for the JS unit tests: node on PATH, else the one bundled with Playwright in the venv.
+find_node() {
+  command -v node 2>/dev/null && return 0
+  local n; for n in "$APP"/.venv/lib/python3*/site-packages/playwright/driver/node; do [[ -x "$n" ]] && { echo "$n"; return 0; }; done
+  return 1
+}
+# The live app: :7870 answers, or a supervisor holds run/supervisor.lock (also while the models still load).
+app_busy() {
+  curl -s -o /dev/null -m 2 http://127.0.0.1:7870/login && return 0
+  local lock="${VV_RUN_DIR:-$APP/run}/supervisor.lock"
+  [[ -f "$lock" ]] && ! flock -n "$lock" true 2>/dev/null
+}
+
+# testing: only report whether the end-to-end guard would refuse
+if (( BUSY_ONLY )); then if app_busy; then echo busy; else echo free; fi; exit 0; fi
+
 PY="$APP/.venv/bin/python"
 results=()
 pass() { results+=("ok    $1"); echo "  ok   $1"; }
@@ -53,13 +72,21 @@ run_check "pytest (auth, proxy, profiles, server smoke)" "$PY" -m pytest -q test
 run_check "users file / migration / Caddy scripts" bash tests/test_add_web_user.sh
 run_check "supervisor (start_runpod.sh)" bash tests/test_start_runpod.sh
 run_check "deploy_update.sh / pod_autostart.sh" bash tests/test_deploy_update.sh
+run_check "runpod.env loader (allow-list)" bash tests/test_runpod_env.sh
+run_check "selftest end-to-end guard" bash tests/test_selftest_guard.sh
+if [[ -d tests/js ]]; then
+  if NODE="$(find_node)"; then run_check "JS unit tests (node --test tests/js)" "$NODE" --test tests/js/
+  else fail "JS unit tests: no node found (PATH or the venv's Playwright driver)"; fi
+fi
 run_check "Caddy retirement script (skipped without caddy)" bash tests/test_gcloud_remove_vision_block.sh
 
 if (( ! QUICK )); then
   echo "== end to end (temporary instance on 127.0.0.1:7871)"
-  if (( ! ALLOW_BUSY )) && curl -s -o /dev/null -m 2 http://127.0.0.1:7870/login; then
-    fail "end to end: the app is running on port 7870; stop it first (start_runpod.sh stop) or use --quick"
+  if (( ! ALLOW_BUSY )) && app_busy; then
+    fail "end to end: the app is running (port 7870 or supervisor lock); stop it first (start_runpod.sh stop) or use --quick"
   else
+    PY="$(bash scripts/start_runpod.sh _python 2>/dev/null)"; [[ -x "$PY" ]] || PY="$APP/.venv/bin/python"
+    echo "       python: $PY"
     user="selftest"; pw="st-$(head -c 12 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
     printf '%s' "$pw" | VV_USERS_FILE="$TMP/users.json" "$PY" -I scripts/users_cli.py set "$user" >/dev/null
     gpu0="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)"
