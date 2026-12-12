@@ -48,7 +48,11 @@ def client_kind(user_agent: str | None, header: str | None = None) -> str:
 
 def turn_fields(timings: dict, asr_s: float | None, fmt: str, client: str, music: bool) -> dict:
     """The extra key=value fields for the turn log line (content-free)."""
-    tts = timings.get("tts_first_s", timings.get("first_audio_s"))
+    # TTS share of the first audio: first audio minus first token (the gap in 04 A2), unless given directly.
+    tts = timings.get("tts_first_s")
+    fa, ft = timings.get("first_audio_s"), timings.get("first_token_s")
+    if tts is None and isinstance(fa, (int, float)) and isinstance(ft, (int, float)):
+        tts = max(0.0, fa - ft)
     return {"asr_s": None if asr_s is None else round(float(asr_s), 2),
             "tts_first_s": None if not isinstance(tts, (int, float)) else round(float(tts), 2),
             "audio_fmt": fmt, "client": client if client in CLIENTS else "web", "music": 1 if music else 0}
@@ -71,7 +75,7 @@ class WakeCounters:
         self._lock = threading.Lock()
         self._detections: deque[float] = deque()
         self._quick_stops: deque[float] = deque()
-        self._last_detection: dict[int, float] = {}   # per connection id -> last detection time
+        self._last_detection: dict = {}   # per key (connection or session, in memory only) -> last time
         self.next_utterance_s: deque[float] = deque(maxlen=200)
 
     def _trim(self, t: float) -> None:
@@ -79,14 +83,14 @@ class WakeCounters:
             while q and t - q[0] > self.KEEP_S:
                 q.popleft()
 
-    def detection(self, conn: int = 0) -> None:
+    def detection(self, conn=0) -> None:
         with self._lock:
             t = self._clock()
             self._detections.append(t)
             self._last_detection[conn] = t
             self._trim(t)
 
-    def stop(self, conn: int = 0) -> bool:
+    def stop(self, conn=0) -> bool:
         """A stop/cancel arrived; returns True when it counts as a quick stop (likely false trigger)."""
         with self._lock:
             t = self._clock()
@@ -96,14 +100,14 @@ class WakeCounters:
                 return True
             return False
 
-    def utterance(self, conn: int = 0) -> None:
+    def utterance(self, conn=0) -> None:
         """The user's next utterance after a detection (time from detection to speech)."""
         with self._lock:
             last = self._last_detection.pop(conn, None)
             if last is not None:
                 self.next_utterance_s.append(self._clock() - last)
 
-    def forget(self, conn: int) -> None:
+    def forget(self, conn) -> None:
         with self._lock:
             self._last_detection.pop(conn, None)
 

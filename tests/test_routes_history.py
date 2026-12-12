@@ -95,3 +95,41 @@ def test_no_route_takes_a_user_name():
         path = getattr(route, "path", "")
         if path.startswith("/api/"):
             assert "user" not in path.lower()
+
+
+def test_turn_hooks(tmp_path, caplog):
+    from vv import routes_history as R
+    from vv.memory import MemoryStore
+    sess = SimpleNamespace(user="alice", history=[])
+    assert R.record_turn(tmp_path, sess, "hi", "hello", "en", False) is False   # history off
+    HistoryStore(tmp_path).set_settings("alice", enabled=True)
+    assert R.record_turn(tmp_path, sess, "look", "a cup", "en", True) is True
+    rows = HistoryStore(tmp_path).get_conversation("alice", sess.conv_id)
+    assert rows[0]["text"] == "[image] look"
+    R.reset_conv(sess)
+    R.record_turn(tmp_path, sess, "again", "ok", "en", False)
+    assert len(HistoryStore(tmp_path).list_conversations("alice")) == 2
+    assert R.memory_command_reply(tmp_path, "alice", "what time is it") is None
+    say, lang = R.memory_command_reply(tmp_path, "alice", "記住我喜歡茶")
+    assert lang == "zh" and "記憶" in say                      # memory off: tells the user where to enable it
+    MemoryStore(tmp_path).set_enabled("alice", True)
+    assert R.memory_command_reply(tmp_path, "alice", "記住我喜歡茶")[0].startswith("好的")
+    assert "我喜歡茶" in R.memory_prompt(tmp_path, "alice")
+    assert R.memory_prompt(tmp_path, "../bad") == ""
+    bad = SimpleNamespace(user="../bad", history=[])
+    with caplog.at_level("WARNING"):
+        assert R.record_turn(tmp_path, bad, "secret text", "r", "en", False) is False
+    assert "secret text" not in caplog.text
+
+
+def test_wake_metric_route(env, monkeypatch):
+    from vv import metrics, routes_history
+    t = [100.0]
+    w = metrics.WakeCounters(clock=lambda: t[0])
+    monkeypatch.setattr(routes_history, "WAKE", w)
+    assert env.c.post("/api/metrics/wake", json={"event": "bogus"}).status_code == 400
+    assert env.c.post("/api/metrics/wake", json={"event": "detection"}).json() == {"ok": True}
+    t[0] += 1
+    assert env.c.post("/api/metrics/wake", json={"event": "stop"}).json() == {"ok": True, "quick": True}
+    assert env.c.post("/api/metrics/wake", json={"event": "stop"}).json()["quick"] is False
+    assert w.snapshot()["quick_stops_1h"] == 1

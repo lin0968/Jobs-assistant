@@ -23,7 +23,8 @@ def test_client_kind():
 
 def test_turn_fields_and_format():
     f = X.turn_fields({"first_token_s": 0.5, "first_audio_s": 1.234}, 0.456, "webm", "web", True)
-    assert f == {"asr_s": 0.46, "tts_first_s": 1.23, "audio_fmt": "webm", "client": "web", "music": 1}
+    assert f == {"asr_s": 0.46, "tts_first_s": 0.73, "audio_fmt": "webm", "client": "web", "music": 1}
+    assert X.turn_fields({"tts_first_s": 0.3}, 0.1, "wav", "mobile", False)["tts_first_s"] == 0.3
     g = X.turn_fields({}, None, "none", "bogus", False)
     assert X.format_fields(g) == "asr_s=- tts_first_s=- audio_fmt=none client=web music=0"
 

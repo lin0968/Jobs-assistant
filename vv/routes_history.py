@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from .history import CONTINUE_TURNS, HistoryStore, valid_conv_id
 from .memory import MAX_CHARS, MAX_ITEMS, MemoryStore
+from .metrics import WAKE
 
 
 def make_history_router(get_session: Callable, get_data_dir: Callable) -> APIRouter:
@@ -143,4 +144,60 @@ def make_history_router(get_session: Callable, get_data_dir: Callable) -> APIRou
         s = get_session(request)
         return {"ok": True, "deleted": ms().delete_all(s.user)}
 
+    # ------------------------------------------------------------ content-free wake metrics from the page
+    @r.post("/api/metrics/wake")
+    async def wake_metric(request: Request):
+        """{"event": "stop"} when the user stops/cancels right after a wake detection (counted as a quick stop if
+        within 2 s), {"event": "detection"} for detections made in the browser (server-side ones are counted in
+        /api/wake). Only counts and times are kept, in memory, keyed by the session (never logged)."""
+        s = get_session(request)
+        b = await body(request)
+        ev = b.get("event")
+        if ev == "detection":
+            WAKE.detection(id(s))
+            return {"ok": True}
+        if ev == "stop":
+            return {"ok": True, "quick": WAKE.stop(id(s))}
+        raise HTTPException(400, "Unknown event.")
+
     return r
+
+
+# ---------------------------------------------------------------- turn-path hooks (called from vv/server.py)
+# Small wrappers so the server patch stays a few lines. They never log text; a storage error only logs its type.
+import logging  # noqa: E402
+
+from .history import reset_conv, session_conv_id  # noqa: E402,F401  (reset_conv: re-exported for /api/reset)
+from .memory import parse_command, run_command  # noqa: E402
+
+log = logging.getLogger("vv.history")
+
+
+def memory_command_reply(data_dir, user: str, text: str) -> tuple[str, str] | None:
+    """(spoken reply, "zh"|"en") when `text` is an explicit memory command, else None."""
+    cmd = parse_command(text)
+    if cmd is None:
+        return None
+    try:
+        return run_command(MemoryStore(data_dir), user, cmd), cmd.lang
+    except Exception as e:  # noqa: BLE001
+        log.warning("memory command failed (%s)", type(e).__name__)
+        return ("記憶功能暫時無法使用。" if cmd.lang == "zh" else "Memory is not available right now."), cmd.lang
+
+
+def memory_prompt(data_dir, user: str) -> str:
+    """The capped "Things the user asked you to remember" block, or "" (memory off, empty or unreadable)."""
+    try:
+        return MemoryStore(data_dir).prompt_block(user)
+    except Exception as e:  # noqa: BLE001
+        log.warning("memory prompt failed (%s)", type(e).__name__)
+        return ""
+
+
+def record_turn(data_dir, sess, user_text: str, reply: str, lang: str, image: bool) -> bool:
+    """Store a finished turn in the user's history when they opted in (music turns and errors are not passed)."""
+    try:
+        return HistoryStore(data_dir).append_turn(sess.user, session_conv_id(sess), user_text, reply, lang, image)
+    except Exception as e:  # noqa: BLE001
+        log.warning("history write failed (%s)", type(e).__name__)
+        return False
