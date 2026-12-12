@@ -78,10 +78,13 @@ class FakeOpenAI(BaseHTTPRequestHandler):
 
 @pytest.fixture(scope="module")
 def server():
-    httpd = ThreadingHTTPServer(("127.0.0.1", PORT), FakeOpenAI)
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", PORT), FakeOpenAI)
+    except OSError:  # S8 range is 7885-7886; the other one if a parallel run holds the first
+        httpd = ThreadingHTTPServer(("127.0.0.1", PORT + 1), FakeOpenAI)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
-    yield f"http://127.0.0.1:{PORT}/v1"
+    yield f"http://127.0.0.1:{httpd.server_address[1]}/v1"
     httpd.shutdown()
     httpd.server_close()
 
@@ -215,7 +218,7 @@ def test_http_error_and_bad_key(server, key_file, tmp_path):
 
 
 def test_unreachable_server(key_file):
-    m = make_llm(dataclasses.replace(CONFIG, llm_backend="openai", llm_base_url="http://127.0.0.1:7886/v1",
+    m = make_llm(dataclasses.replace(CONFIG, llm_backend="openai", llm_base_url="http://127.0.0.1:9/v1",
                                      llm_api_key_file=key_file, llm_model="x", llm_timeout_s=2))
     m.start()
     with pytest.raises(LLMBackendError, match="request failed"):
