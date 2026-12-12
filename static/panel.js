@@ -292,7 +292,7 @@
   }
 
   function renderTabLabels() {
-    const L = lang(), other = L === "zh" ? "en" : "zh";
+    const L = lang(), other = L === "en" ? "zh" : "en";   // es/hi pair with English
     for (const t of TABS) {
       const k = `vvp.tab.${t}`, b = S.tabs[t];
       b.querySelector(".vvp-t1").textContent = I ? I.one(k, L) : k;

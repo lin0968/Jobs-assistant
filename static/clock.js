@@ -40,11 +40,19 @@
       return [{ cls: "y", text: `${p.year}年` }, { cls: "", text: `${p.month}月${p.day}日` },
         { cls: "d", text: ` ${WD_ZH[p.weekday]}` }, { cls: "", text: ` ${time}` }];
     }
+    if (lang === "es" || lang === "hi") {
+      // Spanish / Hindi: weekday and day-month names from Intl (es-ES, hi-IN), same pieces as English.
+      const loc = lang === "hi" ? "hi-IN" : "es-ES";
+      const wd = date.toLocaleDateString(loc, { timeZone: TZ, weekday: "short" });
+      const dm = date.toLocaleDateString(loc, { timeZone: TZ, day: "numeric", month: "short" });
+      return [{ cls: "d", text: `${wd} ` }, { cls: "", text: dm }, { cls: "y", text: ` ${p.year}` },
+        { cls: "", text: ` ${time}` }];
+    }
     return [{ cls: "d", text: `${WD_EN[p.weekday]} ` }, { cls: "", text: `${p.day} ${MON_EN[p.month - 1]}` },
       { cls: "y", text: ` ${p.year}` }, { cls: "", text: ` ${time}` }];
   }
 
-  // en "Tue 8 Dec 2026 09:15", zh "2026年12月8日 星期二 09:15" (Asia/Taipei, 24-hour).
+  // en "Tue 8 Dec 2026 09:15", zh "2026年12月8日 星期二 09:15", es/hi via Intl es-ES / hi-IN (Asia/Taipei, 24-hour).
   function format(date, lang) { return pieces(date, lang).map((x) => x.text).join(""); }
 
   // ISO 8601 with the Taipei offset for the <time datetime> attribute, e.g. "2026-12-08T09:15+08:00".
@@ -59,7 +67,10 @@
   function currentLang() {
     const I = typeof window !== "undefined" ? window.VVI18n : null;
     if (I && typeof I.getLang === "function") return I.getLang();
-    try { return JSON.parse(localStorage.getItem("vv.settings.v1") || "{}").uiLang === "zh" ? "zh" : "en"; }
+    try {
+      const l = JSON.parse(localStorage.getItem("vv.settings.v1") || "{}").uiLang;
+      return ["zh", "es", "hi"].includes(l) ? l : "en";
+    }
     catch { return "en"; }
   }
 

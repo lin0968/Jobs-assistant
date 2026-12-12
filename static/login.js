@@ -11,7 +11,7 @@ const notice = document.getElementById("notice");
 function storedUiLang() {
   try {
     const s = JSON.parse(window.localStorage.getItem("vv.settings.v1") || "null");
-    return s && typeof s === "object" && s.uiLang === "zh" ? "zh" : "en";
+    return s && typeof s === "object" && ["zh", "es", "hi"].includes(s.uiLang) ? s.uiLang : "en";
   } catch {
     return "en";   // storage blocked or corrupt
   }

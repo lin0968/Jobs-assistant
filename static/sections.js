@@ -53,11 +53,13 @@
   function localT(key, lang) {
     const s = STRINGS[key];
     if (!s) return key;
+    if (lang === "es" || lang === "hi") return s[lang] ? `${s[lang]} ${s.en}` : s.en;
     return lang === "zh" ? `${s.zh} ${s.en}` : `${s.en} ${s.zh}`;
   }
   function localOne(key, lang) {
     const s = STRINGS[key];
     if (!s) return key;
+    if (lang === "es" || lang === "hi") return s[lang] || s.en;
     return lang === "zh" ? s.zh : s.en;
   }
 
@@ -124,8 +126,10 @@
   function lang() {
     let l = "en";
     try { l = (opts && opts.getLang && opts.getLang()) || (i18n() && typeof i18n().getLang === "function" && i18n().getLang()) || "en"; } catch (_) { /* keep en */ }
-    return l === "zh" ? "zh" : "en";
+    return ["zh", "es", "hi"].includes(l) ? l : "en";
   }
+  // Second language shown under the first: en <-> zh; es/hi pair with English.
+  function otherLang(l) { return l === "en" ? "zh" : "en"; }
   function t(key, l) {
     l = l || lang();
     let v = key;
@@ -142,9 +146,10 @@
   // {en, zh} -> [first, second] in the interface language
   function pair(obj, l) {
     const en = (obj && obj.en) || "", zh = (obj && obj.zh) || "";
+    if (l === "es" || l === "hi") { const own = (obj && obj[l]) || ""; return own ? [own, en] : [en || zh, ""]; }
     return l === "zh" ? [zh || en, en] : [en || zh, zh];
   }
-  function pairKey(key, l) { return [one(key, l), one(key, l === "zh" ? "en" : "zh")]; }
+  function pairKey(key, l) { return [one(key, l), one(key, otherLang(l))]; }
 
   function el(tag, cls, text) {
     const e = win.document.createElement(tag);
@@ -152,11 +157,11 @@
     if (text != null) e.textContent = text;
     return e;
   }
-  function langAttr(e, l) { e.lang = l === "zh" ? "zh-Hant-TW" : "en"; return e; }
+  function langAttr(e, l) { e.lang = l === "zh" ? "zh-Hant-TW" : (l === "es" || l === "hi" ? l : "en"); return e; }
   // big label + small second line
   function labels(cls, first, second, l) {
     const box = el("span", cls);
-    box.append(langAttr(el("span", "vs-l1", first), l), langAttr(el("span", "vs-l2", second), l === "zh" ? "en" : "zh"));
+    box.append(langAttr(el("span", "vs-l1", first), l), langAttr(el("span", "vs-l2", second), otherLang(l)));
     return box;
   }
   function svgIcon(markup) {
@@ -193,7 +198,7 @@
     const h = el("h2", "vs-title");
     h.tabIndex = -1;
     const [t1, t2] = pairKey("sections.title", l);
-    h.append(langAttr(el("span", "vs-t1", t1), l), langAttr(el("span", "vs-t2", t2), l === "zh" ? "en" : "zh"));
+    h.append(langAttr(el("span", "vs-t1", t1), l), langAttr(el("span", "vs-t2", t2), otherLang(l)));
     head.append(h, langAttr(el("p", "vs-sub", one("sections.subtitle", l)), l));
     wrap.append(head);
 
@@ -231,12 +236,12 @@
     const [p1, p2] = pair(def.title, l);
     const h = el("h2", "vs-page-title");
     h.tabIndex = -1;
-    h.append(langAttr(el("span", "vs-t1", p1), l), langAttr(el("span", "vs-t2", p2), l === "zh" ? "en" : "zh"));
+    h.append(langAttr(el("span", "vs-t1", p1), l), langAttr(el("span", "vs-t2", p2), otherLang(l)));
     const badge = el("span", "vs-badge", t("sections.soon", l));
     const [d1, d2] = pair(def.desc, l);
     const desc = el("p", "vs-desc");
     desc.append(langAttr(el("span", "vs-d1", d1), l));
-    if (d2) desc.append(langAttr(el("span", "vs-d2", d2), l === "zh" ? "en" : "zh"));
+    if (d2) desc.append(langAttr(el("span", "vs-d2", d2), otherLang(l)));
     hero.append(h, badge, desc);
     body.append(hero);
   }

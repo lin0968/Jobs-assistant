@@ -83,7 +83,8 @@ function renderState(state) {
     const cjk = words.find((w) => /[\u3400-\u9fff]/.test(w)), latin = words.find((w) => !/[\u3400-\u9fff]/.test(w));
     const key = state === "music" ? "state.musicWake" : "state.speakingWake", lang = I.getLang();
     const part = (l) => I.one(key, l, { wake: (l === "zh" ? cjk || latin : latin || cjk) });
-    els.stateLabel.textContent = `${part(lang)} ${part(lang === "zh" ? "en" : "zh")}`;
+    // es/hi: own language first, English second; en/zh pair with each other.
+    els.stateLabel.textContent = `${part(lang)} ${part(lang === "en" ? "zh" : "en")}`;
   } else setStateLabel(st.stateKey || C.stateLabelKey(state, settings.inputMode));
   els.orb.setAttribute("aria-label", `${I.t("aria.assistant")}: ${I.t(C.STATE_KEYS[state])}`);
 }

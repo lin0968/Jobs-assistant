@@ -16,6 +16,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import os
 import time
 from contextlib import asynccontextmanager
@@ -453,9 +454,9 @@ async def turn(request: Request,
                     return
                 reply_lang = tr.language
             else:
-                # typed text: Chinese characters -> reply in Chinese, otherwise English
-                reply_lang = "zh" if has_chinese(text) else "en"
-            music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
+                # typed text: Chinese characters -> Chinese, Devanagari -> Hindi, otherwise English
+                reply_lang = "zh" if has_chinese(text) else ("hi" if re.search(r"[\u0900-\u097f]", text) else "en")
+            music_lang = "zh" if reply_lang in ("zh", "nan") else "en"   # 台語 in Mandarin; es/hi fixed lines in English
             mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
             if mem is None and S.commands_on:
                 cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
