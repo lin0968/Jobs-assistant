@@ -216,7 +216,6 @@ body.no-transcript .chat-panel details { display: none; }
 .privacy { padding-bottom: calc(.8rem + var(--safe-b)); }
 /* the settings dialog stays inside the safe area (it is full height on phones) */
 .settings { padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
-html, body { max-width: 100%; overflow-x: hidden; }
 /* keyboard open (body.kb-open from app.js): keep the text field above the keyboard */
 body.kb-open .text-form { position: sticky; bottom: var(--kb); z-index: 20; background: var(--panel); padding-bottom: .3rem; }
 body.kb-open .privacy { display: none; }
