@@ -1,0 +1,42 @@
+# Monthly check that RELEASES_TOKEN (fine-grained PAT used by desktop-release.yml) is not about to expire.
+# Plan 03 section 6/7. A failed run emails the repo owner. Prints only the HTTP status and the days left.
+# If RELEASES_TOKEN moves into the `release` environment (02 H2), add `environment: release` to the job; with
+# required reviewers that needs a monthly approval, so keeping a repo-level copy for this check is an option.
+name: token-expiry
+
+on:
+  schedule:
+    - cron: '23 5 2 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      WARN_DAYS: '30'
+      RELEASES_REPO: ${{ vars.RELEASES_REPO || 'lin0968/Jobs-assistant-releases' }}
+    steps:
+      - name: Days until RELEASES_TOKEN expires
+        env:
+          TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN:-}" ]; then echo "::error::RELEASES_TOKEN is not set"; exit 1; fi
+          headers="$(curl -sS -o /dev/null -D - -H "Authorization: Bearer $TOKEN" \
+            -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${RELEASES_REPO}" | tr -d '\r')"
+          status="$(printf '%s\n' "$headers" | head -n1 | awk '{print $2}')"
+          echo "GitHub API: HTTP $status"
+          if [ "$status" != "200" ]; then echo "::error::RELEASES_TOKEN was rejected (HTTP $status)"; exit 1; fi
+          exp="$(printf '%s\n' "$headers" | grep -i '^github-authentication-token-expiration:' \
+            | cut -d: -f2- | sed 's/^ *//' || true)"
+          if [ -z "$exp" ]; then echo "no expiry header (token without expiry)"; exit 0; fi
+          days=$(( ($(date -u -d "$exp" +%s) - $(date -u +%s)) / 86400 ))
+          echo "RELEASES_TOKEN expires in $days day(s)"
+          if [ "$days" -lt "$WARN_DAYS" ]; then
+            echo "::error::RELEASES_TOKEN expires in $days day(s); renew it (docs/ENDPOINT.md, plan 03 section 7)"
+            exit 1
+          fi
