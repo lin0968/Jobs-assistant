@@ -1,0 +1,174 @@
+diff --git a/vv/llm.py b/vv/llm.py
+index 8d2ded8..e9bfa83 100644
+--- a/vv/llm.py
++++ b/vv/llm.py
+@@ -87,9 +87,12 @@ class VisionLLM:
+             finally:
+                 self._engine = None
+ 
+-    def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
++    def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None,
++                     memory: str = "") -> str:
+         # The server's current Taiwan date and time, on every call (vv/clock.py).
+         system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT) + time_context()
++        if memory:   # data-history: the user's explicit memory items, capped at ~800 tokens (vv/memory.py)
++            system += "\n\n" + memory
+         msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
+         for t in history[-2 * self.cfg.history_turns:]:
+             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
+@@ -104,12 +107,13 @@ class VisionLLM:
+         )
+ 
+     async def stream(self, text: str, image: Image.Image | None = None,
+-                     history: list[Turn] | None = None, language: str | None = None) -> AsyncIterator[str]:
++                     history: list[Turn] | None = None, language: str | None = None,
++                     memory: str = "") -> AsyncIterator[str]:
+         """Yield text deltas (already converted to Taiwan Traditional where Chinese)."""
+         from vllm import SamplingParams
+ 
+         assert self._engine is not None, "call start() first"
+-        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None, language)}
++        prompt: dict = {"prompt": self.build_prompt(text, history or [], image is not None, language, memory)}
+         if image is not None:
+             prompt["multi_modal_data"] = {"image": prepare_image(image, self.cfg.image_max_side)}
+         params = SamplingParams(
+diff --git a/vv/pipeline.py b/vv/pipeline.py
+index b57959a..e94c61d 100644
+--- a/vv/pipeline.py
++++ b/vv/pipeline.py
+@@ -53,7 +53,7 @@ class Assistant:
+ 
+     async def reply(self, text: str, image: Image.Image | None, history: list[Turn],
+                     speak: bool = True, t0: float | None = None,
+-                    language: str | None = None) -> AsyncIterator[Event]:
++                    language: str | None = None, memory: str = "") -> AsyncIterator[Event]:
+         """Stream the LLM reply; synthesize each finished sentence while generation continues."""
+         t0 = t0 or time.perf_counter()
+         timings: dict = {}
+@@ -82,7 +82,8 @@ class Assistant:
+                     timings["first_audio_s"] = time.perf_counter() - t0
+                 yield Event("audio", audio=samples, sample_rate=sr)
+ 
+-        async for delta in self.llm.stream(text, image, history, language):
++        async for delta in self.llm.stream(text, image, history, language,
++                                           **({"memory": memory} if memory else {})):
+             if "first_token_s" not in timings:
+                 timings["first_token_s"] = time.perf_counter() - t0
+             full += delta
+diff --git a/vv/server.py b/vv/server.py
+index 7ca2475..d581b40 100644
+--- a/vv/server.py
++++ b/vv/server.py
+@@ -26,6 +26,9 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
+ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+ 
+ from .account import data_dir_for, get_display_name, make_router  # settings-v4
++from .metrics import WAKE, audio_fmt, client_kind, format_fields, turn_fields  # data-history
++from .routes_history import (make_history_router, memory_command_reply, memory_prompt,  # data-history
++                             record_turn, reset_conv)
+ from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore
+ from .config import CONFIG
+ from .images import ImageError, make_image_source
+@@ -175,6 +178,8 @@ def require_session(request: Request) -> Session:
+ # settings-v4: account endpoints (vv/account.py); stores are looked up per request (tests swap them).
+ app.include_router(make_router(require_session, lambda: S.users, lambda: S.sessions, lambda: S.limiter,
+                                lambda: S.users.path))
++# data-history: Conversations + Memory API (vv/routes_history.py), per-user only.
++app.include_router(make_history_router(require_session, lambda: data_dir_for(S.users.path)))
+ 
+ 
+ @app.exception_handler(HTTPException)
+@@ -309,6 +314,7 @@ async def health(request: Request):
+ async def reset(request: Request):
+     s = require_session(request)
+     s.history.clear()
++    reset_conv(s)  # data-history: New chat starts a new stored conversation
+     return {"ok": True}
+ 
+ 
+@@ -405,16 +411,20 @@ async def turn(request: Request,
+ 
+     a = S.assistant
+     history = list(sess.history)
++    data_dir = data_dir_for(S.users.path)                                         # data-history
++    fmt = audio_fmt(audio.content_type if audio is not None else None, audio_b)   # content-free metrics
++    client = client_kind(request.headers.get("user-agent"), request.headers.get("x-vv-client"))
+     want_audio = speak == "1"
+     music_active = music == "1"   # the page has a song playing or paused (for "next song", 「下一首」, …)
+ 
+     async def events():
+         t0 = time.perf_counter()
+-        user_text, reply, intent = text, "", None
++        user_text, reply, intent, mem, asr_s = text, "", None, None, None
+         try:
+             if pcm is not None:
++                WAKE.utterance(id(sess))
+                 tr = await a.transcribe(pcm, lang or None)
+-                user_text = tr.text
++                user_text, asr_s = tr.text, tr.seconds_asr
+                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
+                 if not tr.text:
+                     yield _line({"type": "error", "message": "No speech was recognised. Please try again."})
+@@ -424,8 +434,11 @@ async def turn(request: Request,
+                 # typed text: Chinese characters -> reply in Chinese, otherwise English
+                 reply_lang = "zh" if has_chinese(text) else "en"
+             music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
+-            intent = await _music_intent(a, user_text) if S.music_on else None
+-            if intent is not None and intent.kind == "control":
++            mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
++            intent = await _music_intent(a, user_text) if S.music_on and mem is None else None
++            if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
++                gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
++            elif intent is not None and intent.kind == "control":
+                 say = spoken_control(intent.action, music_lang, music_active)
+                 yield _line({"type": "music_control", "action": intent.action if music_active else "none", "say": say})
+                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)
+@@ -435,7 +448,9 @@ async def turn(request: Request,
+                 yield _line({**outcome.to_event(), "say": say})
+                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)
+             else:
+-                gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang)
++                block = await asyncio.to_thread(memory_prompt, data_dir, sess.user)
++                gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang,
++                              **({"memory": block} if block else {}))
+             async for ev in gen:
+                 if ev.kind == "text":
+                     yield _line({"type": "delta", "text": ev.text})
+@@ -446,9 +461,10 @@ async def turn(request: Request,
+                     reply = ev.text
+                     tm = {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}
+                     yield _line({"type": "done", "text": reply, "timings": tm})
+-                    log.info("turn: lang=%s voice=%s image=%s music=%s in_chars=%d out_chars=%d timings=%s",
++                    log.info("turn: lang=%s voice=%s image=%s music=%s in_chars=%d out_chars=%d timings=%s %s",
+                              lang or "auto", pcm is not None, frame is not None, intent is not None,
+-                             len(user_text), len(reply), tm)
++                             len(user_text), len(reply), tm,
++                             format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
+         except asyncio.CancelledError:  # client went away
+             raise
+         except Exception:  # noqa: BLE001
+@@ -457,6 +473,8 @@ async def turn(request: Request,
+         finally:
+             if user_text and reply:
+                 _remember(sess, user_text, reply)
++                if intent is None and mem is None:   # music and memory-command turns are not stored
++                    record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
+ 
+     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
+ 
+@@ -511,6 +529,7 @@ async def wake_ws(ws: WebSocket):
+                 found = await asyncio.to_thread(session.accept, data)
+                 del data
+                 for phrase in found:
++                    WAKE.detection(id(s))   # data-history: content-free counter
+                     await ws.send_json({"type": "wake", "phrase": phrase})
+                 continue
+             try:
+@@ -533,6 +552,7 @@ async def wake_ws(ws: WebSocket):
+     except WebSocketDisconnect:
+         pass
+     finally:
++        log.info("wake: closed %s", format_fields(WAKE.snapshot()))   # counts only (data-history)
+         S.wake_conns -= 1
+         S.wake_users[s.user] -= 1
+         if not S.wake_users[s.user]:
