@@ -2,6 +2,8 @@
 
 - Chinese and mixed Chinese/English sentences: MeloTTS zh_en (MIT), single female voice (mainland accent).
 - English replies: Kokoro v1.1 (Apache-2.0), female voice chosen to match MeloTTS (see config).
+- Spanish / Hindi replies: only with the optional Kokoro v1.0 multi-lang model and a configured speaker
+  (cfg.tts_es_voice / cfg.tts_hi_voice); otherwise text only (synth returns no samples, see voice_for).
 Replies are split into sentences so the first sentence can play while the rest is still being made.
 """
 from __future__ import annotations
@@ -80,6 +82,29 @@ def has_chinese(text: str) -> bool:
     return bool(_CJK.search(text))
 
 
+_DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+# Reply languages that need the optional multi-lang voice model.
+MULTILANG = ("es", "hi")
+
+
+def has_devanagari(text: str) -> bool:
+    return bool(_DEVANAGARI.search(text))
+
+
+def voice_for(language: str | None, cfg: Config = CONFIG, multilang_loaded: bool = False) -> str | None:
+    """Which voice speaks a reply in `language`: "en" (Kokoro English), "zh" (MeloTTS, also 台語 replies),
+    "es"/"hi" (Kokoro v1.0 multi-lang speaker) or None = text-only (no voice installed for that language).
+    Unknown/None language -> "auto" (decided per sentence, as before)."""
+    if language == "en":
+        return "en"
+    if language in ("zh", "nan"):
+        return "zh"
+    if language in MULTILANG:
+        sid = cfg.tts_es_voice if language == "es" else cfg.tts_hi_voice
+        return language if (multilang_loaded and sid >= 0) else None
+    return "auto"
+
+
 class SpeechSynthesizer:
     """synth(text, english=...) -> (samples, sample_rate). The two engines have different sample rates
     (MeloTTS 44.1 kHz, Kokoro 24 kHz); each chunk carries its own rate."""
@@ -88,6 +113,11 @@ class SpeechSynthesizer:
         self.cfg = cfg
         self._tts = None
         self._en = None
+        self._ml = None  # optional Kokoro v1.0 multi-lang (Spanish/Hindi), only if installed and configured
+
+    def can_speak(self, language: str | None) -> bool:
+        """False when replies in this language must be text-only (no voice installed)."""
+        return voice_for(language, self.cfg, self._ml is not None) is not None
 
     def start(self) -> None:
         import sherpa_onnx
@@ -107,13 +137,25 @@ class SpeechSynthesizer:
         )
         self._en = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
             model=sherpa_onnx.OfflineTtsModelConfig(kokoro=kok, num_threads=self.cfg.tts_threads, provider="cpu")))
+        m = self.cfg.tts_multilang_path
+        if (self.cfg.tts_es_voice >= 0 or self.cfg.tts_hi_voice >= 0) and (m / "model.onnx").exists():
+            ml = sherpa_onnx.OfflineTtsKokoroModelConfig(
+                model=str(m / "model.onnx"), voices=str(m / "voices.bin"), tokens=str(m / "tokens.txt"),
+                data_dir=str(m / "espeak-ng-data"))
+            self._ml = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
+                model=sherpa_onnx.OfflineTtsModelConfig(kokoro=ml, num_threads=self.cfg.tts_threads, provider="cpu")))
 
     def shutdown(self) -> None:
         self._tts = None
         self._en = None
+        self._ml = None
 
-    def synth(self, text: str, english: bool = False) -> tuple[np.ndarray, int]:
+    def synth(self, text: str, english: bool = False, language: str | None = None) -> tuple[np.ndarray, int]:
         """Return (float32 mono samples, sample rate).
+
+        language "es"/"hi": the multi-lang Kokoro speaker if installed and configured, else no samples
+        (text-only fallback). Devanagari text without a Hindi voice also gives no samples (neither MeloTTS nor
+        Kokoro English can say it).
 
         english=True uses the Kokoro English voice, unless the sentence contains Chinese characters
         (Kokoro's English voice cannot say them), in which case MeloTTS is used.
@@ -121,6 +163,15 @@ class SpeechSynthesizer:
         (word segmentation, polyphones) is built for Simplified text."""
         assert self._tts is not None, "call start() first"
         text = clean_for_speech(text)
+        if language is None and has_devanagari(text):
+            language = "hi"
+        if language in MULTILANG:
+            voice = voice_for(language, self.cfg, self._ml is not None)
+            if voice is None or not text:
+                return np.zeros(0, dtype=np.float32), self._tts.sample_rate  # text-only: no voice installed
+            sid = self.cfg.tts_es_voice if language == "es" else self.cfg.tts_hi_voice
+            audio = self._ml.generate(text, sid=sid, speed=self.cfg.tts_speed)
+            return np.asarray(audio.samples, dtype=np.float32), audio.sample_rate
         if english and not has_chinese(text):
             if not text:
                 return np.zeros(0, dtype=np.float32), self._en.sample_rate

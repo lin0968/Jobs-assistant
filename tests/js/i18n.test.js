@@ -137,3 +137,63 @@ test("setLang with a document applies it and sets <html lang>", () => {
     I.setLang("en");
   }
 });
+
+test("languages: en, zh, es, hi with html lang and native names", () => {
+  assert.deepEqual(I.LANGS, ["en", "zh", "es", "hi"]);
+  assert.equal(I.HTML_LANG.es, "es");
+  assert.equal(I.HTML_LANG.hi, "hi");
+  assert.equal(I.HTML_LANG.zh, "zh-Hant-TW");
+  assert.deepEqual(I.LANG_LABELS, { en: "English", zh: "繁體中文", es: "Español", hi: "हिन्दी" });
+});
+
+test("es / hi: one gives the chosen language, t gives it followed by English; en / zh unchanged", () => {
+  assert.equal(I.one("btn.settings", "es"), "Ajustes");
+  assert.equal(I.one("btn.settings", "hi"), "सेटिंग्स");
+  assert.equal(I.t("btn.settings", "es"), "Ajustes Settings");
+  assert.equal(I.t("btn.settings", "hi"), "सेटिंग्स Settings");
+  assert.equal(I.t("btn.settings", "en"), "Settings 設定");
+  assert.equal(I.t("btn.settings", "zh"), "設定 Settings");
+  assert.equal(I.t("conn.error", "es"), "Error", "same text shown once");
+  assert.equal(I.one("heard", "es", { lang: "Español" }), "Oído: Español");
+  assert.equal(I.t("sys.errorStatus", "hi", { status: 500 }), "त्रुटि 500 Error 500");
+});
+
+test("add: es / hi optional, missing ones fall back to English", () => {
+  I.add({ "test.two": { en: "Stop", zh: "停止" }, "test.four": { en: "Next", zh: "下一首", es: "Siguiente", hi: "अगला" } });
+  assert.equal(I.one("test.two", "es"), "Stop");
+  assert.equal(I.t("test.two", "hi"), "Stop");
+  assert.equal(I.t("test.two", "en"), "Stop 停止");
+  assert.equal(I.one("test.four", "es"), "Siguiente");
+  assert.equal(I.t("test.four", "hi"), "अगला Next");
+});
+
+test("setLang accepts es and hi", () => {
+  assert.equal(I.setLang("hi"), "hi");
+  assert.equal(I.one("btn.send"), "भेजें");
+  assert.equal(I.setLang("es"), "es");
+  assert.equal(I.setLang("fr"), "en");
+  assert.equal(I.getLang(), "en");
+});
+
+test("every base key in i18n.js has es and hi translations (hi in Devanagari)", () => {
+  const src = fs.readFileSync(path.join(STATIC, "i18n.js"), "utf8");
+  const base = src.slice(src.indexOf("base strings"));
+  const keys = [...base.matchAll(/^\s*"([a-zA-Z.0-9]+)": \{/gm)].map((m) => m[1]);
+  assert.ok(keys.length > 100, String(keys.length));
+  const fresh = require("node:vm");
+  const ctx = { self: {} };
+  fresh.runInNewContext(src, ctx);
+  const J = ctx.self.VVI18n;
+  let deva = 0;
+  for (const k of keys) {
+    const e = J.entry(k);
+    assert.ok(e.es && e.es.trim(), `${k} es`);
+    assert.ok(e.hi && e.hi.trim(), `${k} hi`);
+    if (/[\u0900-\u097F]/.test(e.hi)) deva++;
+    assert.deepEqual(e.es.match(/\{\w+\}/g), e.en.match(/\{\w+\}/g), `${k} es placeholders`);
+    assert.deepEqual(e.hi.match(/\{\w+\}/g), e.en.match(/\{\w+\}/g), `${k} hi placeholders`);
+  }
+  assert.ok(deva >= keys.length - 2, `${deva}/${keys.length} hi strings in Devanagari`);
+  const esSame = keys.filter((k) => J.entry(k).es === J.entry(k).en);
+  assert.ok(esSame.length <= 10, esSame.join(","));
+});

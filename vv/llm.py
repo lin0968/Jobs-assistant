@@ -38,7 +38,16 @@ LANGUAGE_HINT = {
     "nan": " The user is speaking Taiwanese Hokkien (台語). Their words were transcribed automatically into "
            "Mandarin characters and may contain errors or Taiwanese expressions. Reply in Mandarin, in "
            "Traditional Chinese (Taiwan usage). If the meaning is unclear, ask them to say it again.",
+    "es": " The user is speaking Spanish: reply in Spanish (español).",
+    "hi": " The user is speaking Hindi: reply in Hindi written in Devanagari script (हिन्दी), not in "
+          "Latin letters and not in English.",
 }
+
+
+def reply_language_instruction(language: str | None) -> str:
+    """The reply-language part of the system prompt: the ONE place that decides which language the model
+    answers in ("zh" | "en" | "nan" | "es" | "hi"; anything else or None -> the user's language, else English)."""
+    return LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT)
 
 
 @dataclass
@@ -89,7 +98,7 @@ class VisionLLM:
 
     def build_prompt(self, text: str, history: list[Turn], has_image: bool, language: str | None = None) -> str:
         # The server's current Taiwan date and time, on every call (vv/clock.py).
-        system = SYSTEM_PROMPT + LANGUAGE_HINT.get(language or "", UNKNOWN_LANGUAGE_HINT) + time_context()
+        system = SYSTEM_PROMPT + reply_language_instruction(language) + time_context()
         msgs: list[dict] = [{"role": "system", "content": [{"type": "text", "text": system}]}]
         for t in history[-2 * self.cfg.history_turns:]:
             msgs.append({"role": t.role, "content": [{"type": "text", "text": t.text}]})
