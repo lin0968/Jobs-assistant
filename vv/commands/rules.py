@@ -47,6 +47,8 @@ def parse_duration(t: str) -> int | None:
         u = m.group(3)
         total += n * (3600 if u.startswith("h") else 60 if u.startswith("m") else 1)
         found = True
+    if re.search(r"hours?\s+and\s+a\s+quarter", tl):
+        total += 900
     if re.search(r"half\s+an?\s+hour", tl):
         total += 1800
         found = True
@@ -63,10 +65,12 @@ _TIMER_ZH = r"計時|倒數|定時|鬧鐘|提醒我"
 
 
 def _timer(t: str, tl: str) -> Command | None:
-    stopwatch = _has(tl, r"stop ?watch") or _has(t, r"碼錶|馬錶|秒錶|碼表|馬表")
+    stopwatch = _has(tl, r"stop ?watch|^start timing(?: me)?(?: now)?$") or _has(t, r"碼錶|馬錶|秒錶|碼表|馬表")
     timer = _has(tl, _TIMER_EN) or _has(t, _TIMER_ZH)
+    if not timer and _has(tl, r"\b(?:remind|wake|ping|call) me (?:up )?in\b|\bcounting down\b") or _has(t, r"\d+(?:個)?(?:半)?(?:小時|分鐘|分|秒)後(?:叫|提醒|通知)"):
+        timer = True
     if stopwatch:
-        if _has(tl, r"\breset\b|\bclear\b") or _has(t, r"歸零|歸0|重置|重設|清除"):
+        if _has(tl, r"\breset\b|\bclear\b|\b0 out\b") or _has(t, r"歸零|歸0|重置|重設|清除"):
             return Command("stopwatch_reset")
         if _has(tl, r"\bstop\b|\bpause\b|\bend\b|how (?:long|much time)|\bcheck\b") or _has(t, r"停|暫停|結束|多久|幾秒|按停"):
             return Command("stopwatch_stop")
@@ -75,9 +79,9 @@ def _timer(t: str, tl: str) -> Command | None:
         return None   # an alarm at a clock time: not supported (only countdown timers)
     if not timer and not _has(t, r"還剩|還有多久|剩下?多久|剩幾") and not _has(tl, r"time (?:is )?left|how (?:long|much time) (?:is )?left|remaining"):
         return None
-    if _has(tl, r"\bcancel\b|\bdelete\b|\bremove\b|\bstop\b|\bturn off\b|\bclear\b|\bkill\b|\bend\b") or _has(t, r"取消|關掉|關閉|刪除|停止|不要|停掉|結束"):
+    if _has(tl, r"\bcancel\b|get rid of|never ?mind|\bdelete\b|\bremove\b|\bstop\b|\bturn off\b|\bclear\b|\bkill\b|\bend\b") or _has(t, r"取消|關掉|關閉|刪除|停止|不要|停掉|結束"):
         return Command("timer_cancel") if timer else None
-    if _has(tl, r"\bresume\b|\bcontinue\b|\bunpause\b|\brestart\b|\bstart .* again\b") or _has(t, r"繼續|恢復|重新開始"):
+    if _has(tl, r"\bresume\b|\bkeep (?:counting|going)\b|\bcontinue\b|\bunpause\b|\brestart\b|\bstart .* again\b") or _has(t, r"繼續|恢復|重新開始"):
         return Command("timer_resume")
     if _has(tl, r"\bpause\b|\bhold\b") or _has(t, r"暫停|停一下"):
         return Command("timer_pause")
@@ -88,7 +92,7 @@ def _timer(t: str, tl: str) -> Command | None:
         return Command("timer_start", {"seconds": secs})
     if _has(tl, r"left|remaining|how (?:long|much)|status|check") or _has(t, r"剩|多久|還有|幾分|幾秒|看一下|查"):
         return Command("timer_left")
-    if _has(t, r"^(?:幫我|請)?(?:開始)?計時(?:開始)?$") or _has(tl, r"^start (?:the )?timing$"):
+    if _has(t, r"^(?:幫我|請)?(?:開始)?計時(?:開始)?$") or _has(tl, r"^start (?:the )?timing(?: me)?(?: now)?$"):
         return Command("stopwatch_start")
     return None
 
@@ -116,9 +120,12 @@ def _world_clock(t: str, tl: str) -> Command | None:
 
 # --- weather --------------------------------------------------------------------------------------------------
 def _weather(t: str, tl: str) -> Command | None:
-    sun = _has(tl, r"sun ?rise|sun ?set|sun (?:come up|go down|rise|set)|dawn|dusk") or _has(t, r"日出|日落|太陽.*(?:出來|下山|升起)|天亮|天黑")
-    uv = _has(tl, r"\buv\b|ultraviolet|sunscreen|sun ?burn") or _has(t, r"紫外線|防曬|曬傷|UV")
-    wx = _has(tl, r"weather|forecast|\brain|\bsnow|temperature|\bhot\b|\bcold\b|umbrella|\bsunny\b|degrees|\bwindy\b|humid") \
+    if _has(tl, r"\bsounds?\b|\bplay\b") or _has(t, r"聲音|播放|放.*歌"):
+        return None
+    ask = _has(tl, r"\bwhen\b|what time|\btime\b|how (?:long|late|early)|\?") or _has(t, r"幾點|什麼時候|時間|多久|嗎|呢|看一下|查")
+    sun = ask and (_has(tl, r"sun ?rise|sun ?set|sun (?:come up|go down|rise|set)|dawn|dusk") or _has(t, r"日出|日落|太陽.*(?:出來|下山|升起)|天亮|天黑"))
+    uv = _has(tl, r"\buv\b|ultraviolet|sunscreen|sun ?burn") or _has(t, r"紫外線|防曬|曬傷|UV|很曬|曬不曬|太陽很大|太陽大不大")
+    wx = _has(tl, r"weather|forecast|\brain|\bsnow|temperature|\bhot\b|\bcold\b|umbrella|\bsunny\b|degrees|\bwindy\b|humid|nice out|weekend.*\bnice\b") \
         or _has(t, r"天氣|下雨|會雨|氣溫|溫度|幾度|帶傘|雨傘|冷不冷|熱不熱|很冷|很熱|降雨|颱風|晴天|天氣預報")
     if sun:
         return Command("sun", {"day": "tomorrow" if _has(tl, r"tomorrow") or "明天" in t else "today"})
@@ -144,7 +151,7 @@ def _briefing(t: str, tl: str) -> Command | None:
                 r"|morning (?:briefing|brief|update)|brief me|what'?s (?:on |happening )?(?:for )?today\??$|what do i have today"
                 r"|catch me up|give me (?:my|the|a) (?:rundown|update)"):
         return Command("briefing")
-    if _has(t, r"今天有什麼|今天有啥|今日簡報|每日簡報|早安簡報|今天的簡報|我的簡報|我的更新|今天的更新|今天.*行程|今天的摘要|今天概況|今日概況|今天要做什麼|晨間簡報"):
+    if _has(t, r"今天有什麼|今天有啥|今日簡報|每日簡報|早安簡報|今天的簡報|我的簡報|我的更新|今天的更新|今天.*行程|今天的摘要|今天的重點|今日重點|今天概況|今日概況|今天要做什麼|晨間簡報"):
         if not _has(t, r"新聞|好吃|好玩|電影|節目"):
             return Command("briefing")
     return None
@@ -169,7 +176,7 @@ def _calc(t: str, tl: str) -> Command | None:
         elif len(nums) == 1:
             return Command("tip", {"bill": nums[0], "percent": 15.0, "people": None})
     # split
-    if _has(tl, r"\bsplit\b|\bdivide\b.*\b(?:between|among)\b|\bshare\b|per person|each person|each pay|each owe") \
+    if _has(tl, r"\bsplit\b|\bdivide\b.*\b(?:between|among)\b|\bshare\b|per person|each person|each pay|each owe|each of us") \
             or _has(t, r"平分|均分|分攤|攤|每個人|每人|個人分|人分|AA"):
         people = re.search(NUM + r"\s*(?:people|persons|ways|of us|friends|guys)", tl) or re.search(r"(?:between|among|by)\s+" + NUM, tl) \
             or re.search(NUM + r"\s*(?:個人|位|人)", t)

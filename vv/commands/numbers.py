@@ -52,7 +52,12 @@ def normalize_numbers(text: str) -> str:
     「一下」「一點」-style words are left alone where they are not numbers in practice."""
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = text.replace("一下", "\u0000").replace("百分之", "\u0001")   # 等一下: not a number; 百分之 is a word
+    # 「一千八五個人」: the short form 一千八 (1800) followed by a new number (5)
+    text = re.sub(r"([百千萬万][一二兩三四五六七八九])(?=[一二兩三四五六七八九])", r"\1 ", text)
     text = _CN_RUN.sub(_cn_run_to_str, text)
+    tens = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+    text = re.sub(rf"\b({tens})[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b",
+                  lambda m: str(_EN_WORDS[m.group(1).lower()] + _EN_WORDS[m.group(2).lower()]), text, flags=re.IGNORECASE)
     text = re.sub(r"\b(" + "|".join(_EN_WORDS) + r")\b", lambda m: str(_EN_WORDS[m.group(1).lower()]), text,
                   flags=re.IGNORECASE)
     return text.replace("\u0000", "一下").replace("\u0001", "百分之")

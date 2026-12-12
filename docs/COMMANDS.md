@@ -67,4 +67,11 @@ L, mL, gallons, cups; km/h, mph; °C, °F, K.
   minutes" (English number words), "30 degrees Celsius in Fahrenheit" (taken as weather), 「碼錶歸零」 (零 was read
   as a digit), 「百分之…」 (百 was read as a number, which also broke two tip phrasings), and
   「華氏一百度是攝氏幾度」 (unit before the number). Because the set was then used for tuning, it is now a
-  regression set: a new blind set is needed to measure accuracy again.
+  regression set.
+- `tests/commands_data/commands_blind2.json`: a second, harder held-out set (70 phrasings, 35 en, 35 zh) from
+  another separate agent, written after the first round of fixes. **First-attempt score: 56/70 (80 %) on kinds, and
+  18/21 numeric values correct among the matched cases.** Misses were indirect timers ("remind me in 10 minutes",
+  「一個半小時後叫我」), "an hour and a quarter", "seventeen times twenty three", 「一千八五個人分」,
+  「外面會不會很曬」, 「今天的重點」 and false positives (「放一點下雨的聲音」, 「我好喜歡看日落」). After fixes: 69/70.
+  The remaining miss, "give me a minute and a half", is left to the chat model on purpose (xfail).
+- Next step: a third blind set to measure accuracy again, since both sets have now been used for tuning.
