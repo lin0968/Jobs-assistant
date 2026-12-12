@@ -14,6 +14,7 @@ Modules: `vv/history.py`, `vv/memory.py`, `vv/metrics.py`, `vv/routes_history.py
 - **Only you can see it.** There is no admin page, no API and no command-line tool that shows another user's
   history or memory, including for the server operator. The files are stored on the server disk (not encrypted);
   whoever administers the machine could technically open them, as with any server-side file.
+  Decision (2026-12-12): unencrypted storage at rest is accepted for now; per-user encryption may come later.
 - You can open, continue, export, delete one conversation, or delete everything at any time.
 - Music requests, memory commands and failed turns are not saved in the history.
 - **Memory is explicit only.** The assistant only remembers what you ask it to ("remember …", 「記住…」) or what

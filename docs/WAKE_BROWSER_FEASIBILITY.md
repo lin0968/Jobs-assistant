@@ -179,7 +179,8 @@ mic (existing getUserMedia stream, echoCancellation on)
   change rebuilds the stream, as on the server.
 - **Setting "Wake word on this device"** (`wakeLocal` in `core.js` settings, a checkbox in the panel's hands-free
   group, applied through a handoff to the settings-panel owner):
-  - Default: on when `WebAssembly` and `AudioWorklet` are present and the files load.
+  - Default: **off (opt-in)**, decided 2026-12-12; when switched on, used only if `WebAssembly` and `AudioWorklet`
+    are present and the files load.
   - **Fallback to the server path,** automatically and with one system line: when the WASM or `.data` fails to
     load, the worker throws, or init takes more than 10 s. A failure is remembered for the session.
   - When the setting is off, today's server path is used unchanged.
@@ -227,8 +228,7 @@ bound.
 
 1. **The toolchain.** May I install emsdk 4.0.23 on the dev pod's `/workspace` (option A: about 356 MB download,
    about 1.2 to 1.5 GB on disk)? Or should the build run in GitHub Actions (option B)?
-2. **The default.** Should "Wake word on this device" default to on where supported (as B2 proposes), or start
-   opt-in for one release?
+2. **The default.** Decided 2026-12-12: "Wake word on this device" is opt-in (off by default).
 3. **Idle listening.** Should the local spotter also listen while idle (true hands-free without the VAD), or only
    while busy, as the server path does today?
 

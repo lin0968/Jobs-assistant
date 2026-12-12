@@ -53,7 +53,7 @@ L, mL, gallons, cups; km/h, mph; °C, °F, K.
 - **Timers and the stopwatch** live in memory per user (`timers.TimerBook`). They are gone after a restart. The
   page runs the countdown and plays the alert: three beeps, plus a browser notification if the user has allowed
   notifications. **Nothing fires when no page is open.**
-- **Weather** comes from Open-Meteo (free, no key). Only the fixed place (Taipei by default, `DEFAULT_PLACE`) is
+- **Weather** comes from Open-Meteo (free, no key). Decided 2026-12-12: Taipei is the default location. Only the fixed place (Taipei by default, `DEFAULT_PLACE`) is
   sent, never user data. Results are cached for 10 minutes. If the service is down, the user hears a short apology.
   The HTTP fetch can be injected, so the tests use canned JSON and never touch the network.
 - **Reminders and lists** (shopping, to-do, reminders) are stored as text only, per user, in

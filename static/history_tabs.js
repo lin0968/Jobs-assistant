@@ -11,8 +11,8 @@
   const MEM_MAX = 200, LABEL_MAX = 60;
 
   const STRINGS = {
-    "conv.privacy": { en: "History is OFF by default. When on, only the text is kept (images are stored only as \"[image]\", audio never) for 7, 30 or 90 days. Only you can see it: the server operator has no viewer.",
-      zh: "對話紀錄預設為關閉。開啟後只保存文字（圖片只記為「[image]」，從不保存語音），保留 7、30 或 90 天。只有你看得到：伺服器管理者沒有檢視工具。" },
+    "conv.privacy": { en: "History is OFF by default. When on, only the text is kept (images are stored only as \"[image]\", audio never) for 7, 30 or 90 days. Only you can see it: the server operator has no viewer. The files are not encrypted on the server disk.",
+      zh: "對話紀錄預設為關閉。開啟後只保存文字（圖片只記為「[image]」，從不保存語音），保留 7、30 或 90 天。只有你看得到：伺服器管理者沒有檢視工具。檔案在伺服器磁碟上未加密。" },
     "conv.enable": { en: "Keep my conversation history", zh: "保存我的對話紀錄" },
     "conv.retention": { en: "Keep for", zh: "保留" },
     "conv.days": { en: "{n} days", zh: "{n} 天" },
