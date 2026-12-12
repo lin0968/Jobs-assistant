@@ -20,7 +20,7 @@ CATALOGUE: dict[str, dict] = {
     "percent": {"data": "percent, of", "examples": ["15 percent of 80", "八十的百分之十五"], "runs": "code"},
     "percent_of": {"data": "part, whole", "examples": ["what percent is 30 of 120"], "runs": "code"},
     "tip": {"data": "bill, percent, people", "examples": ["15% tip on 60 dollars", "一千二的小費百分之十"], "runs": "code"},
-    "split": {"data": "total, people", "examples": ["split 1200 between 4 people", "一千二四個人平分"], "runs": "code"},
+    "split": {"data": "total, people", "examples": ["split 1200 between 4 people", "一千二百元四個人平分"], "runs": "code"},
     "convert": {"data": "value, from, to", "examples": ["10 miles in km", "三十坪是幾平方公尺"], "runs": "unit table"},
     "weather_today": {"data": "-", "examples": ["what's the weather", "今天天氣如何"], "runs": "Open-Meteo"},
     "weather_tomorrow": {"data": "-", "examples": ["will it rain tomorrow", "明天會下雨嗎"], "runs": "Open-Meteo"},

@@ -163,6 +163,8 @@ class Executor:
     # --- calculations ---
     async def _calc(self, cmd, lang, user):
         v = cmd.args["value"]
+        if v is None:
+            return CommandResult("calc", self._z(lang, "不能除以零。", "You can't divide by zero."), data={"value": None})
         return CommandResult("calc", self._z(lang, f"答案是{fmt_num(v)}。", f"That's {fmt_num(v)}."), data={"value": v})
 
     async def _percent(self, cmd, lang, user):

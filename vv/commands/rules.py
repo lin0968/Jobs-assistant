@@ -39,13 +39,12 @@ def parse_duration(t: str) -> int | None:
         total += 1800
         found = True
     tl = t.lower()
-    for m in re.finditer(r"(\d+(?:\.\d+)?|an?|one)\s*(?:-\s*)?(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b"
+    for m in re.finditer(r"(?:(\d+(?:\.\d+)?)\s*(?:-\s*)?|\b(an?|one)\s+)(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b"
                          r"(\s+and\s+a\s+half)?", tl):
-        q = m.group(1)
-        n = 1.0 if q in ("a", "an", "one") else float(q)
-        if m.group(3):
+        n = float(m.group(1)) if m.group(1) else 1.0
+        if m.group(4):
             n += 0.5
-        u = m.group(2)
+        u = m.group(3)
         total += n * (3600 if u.startswith("h") else 60 if u.startswith("m") else 1)
         found = True
     if re.search(r"half\s+an?\s+hour", tl):
@@ -72,6 +71,8 @@ def _timer(t: str, tl: str) -> Command | None:
         if _has(tl, r"\bstop\b|\bpause\b|\bend\b|how (?:long|much time)|\bcheck\b") or _has(t, r"停|暫停|結束|多久|幾秒|按停"):
             return Command("stopwatch_stop")
         return Command("stopwatch_start")
+    if _has(tl, r"\b\d+(?::\d\d)?\s*(?:am|pm|a\.m\.|p\.m\.|o'?clock)\b") or _has(t, r"(?:早上|上午|下午|晚上|凌晨)?\d+點(?!\d*分鐘)"):
+        return None   # an alarm at a clock time: not supported (only countdown timers)
     if not timer and not _has(t, r"還剩|還有多久|剩下?多久|剩幾") and not _has(tl, r"time (?:is )?left|how (?:long|much time) (?:is )?left|remaining"):
         return None
     if _has(tl, r"\bcancel\b|\bdelete\b|\bremove\b|\bstop\b|\bturn off\b|\bclear\b|\bkill\b|\bend\b") or _has(t, r"取消|關掉|關閉|刪除|停止|不要|停掉|結束"):
@@ -202,7 +203,9 @@ def _calc(t: str, tl: str) -> Command | None:
     if expr:
         try:
             value = safe_eval(expr)
-        except CalcError:
+        except CalcError as e:
+            if str(e) == "division by zero":
+                return Command("calc", {"expression": expr, "value": None, "error": "division by zero"})
             return None
         return Command("calc", {"expression": expr, "value": value})
     return None

@@ -47,7 +47,7 @@ ALIASES = {
     "gallons": "gal", "gallon": "gal", "加侖": "gal", "cups": "cup", "cup": "cup",
     "km/h": "kmh", "kph": "kmh", "公里每小時": "kmh", "時速": "kmh", "mph": "mph", "miles per hour": "mph",
     "celsius": "c", "centigrade": "c", "°c": "c", "攝氏": "c", "度c": "c",
-    "fahrenheit": "f", "°f": "f", "華氏": "f", "kelvin": "k",
+    "f": "f", "c": "c", "fahrenheit": "f", "°f": "f", "華氏": "f", "kelvin": "k",
 }
 _ALIAS_RE = "|".join(sorted((re.escape(a) for a in ALIASES), key=len, reverse=True))
 _NUM = r"(-?\d+(?:\.\d+)?)"

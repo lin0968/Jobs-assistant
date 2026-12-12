@@ -212,3 +212,15 @@ def test_briefing():
     ex2, _ = make_executor(fail=True)
     r = run(ex2.run(parse("今天有什麼"), "zh", "u"))
     assert r.say.startswith("今天是12月12日星期六") and "查不到天氣" in r.say
+
+
+def test_edge_phrasings():
+    assert parse("set an alarm for 7 am") is None          # clock-time alarms are not supported: not a 60 s timer
+    assert parse("明天早上7點叫我") is None
+    assert parse("I bought 5 m of cable") is None
+    assert parse("70 F to C").args == {"value": 70.0, "from": "f", "to": "c"}
+    assert parse("一千二百元四個人平分").args == {"total": 1200.0, "people": 4.0}
+    assert parse("提醒我五分鐘後關火").args["seconds"] == 300
+    ex, _ = make_executor()
+    r = run(ex.run(parse("100 divided by 0"), "en", "u"))
+    assert r.say == "You can't divide by zero."

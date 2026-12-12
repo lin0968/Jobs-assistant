@@ -34,7 +34,7 @@ borderline phrasings could use it later. Today only the rules are used.
 | calc | "what's 12 times 7", 「兩百乘以三等於多少」, "square root of 144" | safe evaluator |
 | percent / percent_of | "15 percent of 80", 「八百的百分之十五」, "what percent is 30 of 120" | code |
 | tip | "20% tip on 50 dollars", 「一千五小費百分之十」 | code |
-| split | "split 1200 between 4 people", 「一千二四個人平分」 | code |
+| split | "split 1200 between 4 people", 「一千二百元四個人平分」 | code |
 | convert | "10 miles in km", "70 F to C", 「三十坪是幾平方公尺」, 「華氏一百度是攝氏幾度」 | unit table |
 | weather_today / _tomorrow / _hourly / _weekend | "what's the weather", 「明天會下雨嗎」, 「接下來幾個小時天氣」, 「週末天氣」 | Open-Meteo |
 | sun | "when is sunset", 「明天幾點日出」 | Open-Meteo |
