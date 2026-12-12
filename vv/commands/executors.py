@@ -44,7 +44,7 @@ def fmt_date(d: dt.date, lang: str) -> str:
 
 def fmt_time(t: dt.datetime, lang: str) -> str:
     if lang == "zh":
-        part = "上午" if t.hour < 12 else "下午"
+        part = "凌晨" if t.hour < 5 else "上午" if t.hour < 12 else "下午" if t.hour < 18 else "晚上"
         h = t.hour % 12 or 12
         return f"{part}{h}點{t.minute:02d}分" if t.minute else f"{part}{h}點"
     return f"{t.hour % 12 or 12}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
