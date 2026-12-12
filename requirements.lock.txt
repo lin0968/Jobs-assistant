@@ -85,7 +85,7 @@ mpmath==1.3.0
 msgspec==0.22.0
 multidict==7.2.1
 nccl-extensions==0.2.0
-nccl4py==0.6.0
+nccl4py==0.7.0
 networkx==3.7
 ninja==1.13.2
 numba==0.65.0
