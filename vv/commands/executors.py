@@ -52,18 +52,23 @@ def fmt_time(t: dt.datetime, lang: str) -> str:
 
 class Executor:
     def __init__(self, weather: WeatherService | None = None, timers: TimerBook | None = None,
-                 now=None, place: dict | None = None, reminders=None):
+                 now=None, place: dict | None = None, reminders=None, lists=None):
         self.weather = weather or WeatherService()
         self.timers = timers or TimerBook()
         self.now = now or (lambda: dt.datetime.now(dt.timezone.utc))
         self.place = place or DEFAULT_PLACE
-        self.reminders = reminders   # optional callable(user) -> list[str]; reminders are not built yet
+        self.lists = lists           # ListStore or None (then list commands answer that lists are off)
+        if reminders is None and lists is not None:
+            reminders = lambda user: lists.items(user, "reminders")  # noqa: E731
+        self.reminders = reminders   # callable(user) -> list[str], read out in the briefing
 
     async def run(self, cmd: Command, lang: str, user: str = "") -> CommandResult:
         lang = "zh" if lang != "en" else "en"
         fn = getattr(self, "_" + cmd.kind)
         try:
             return await fn(cmd, lang, user)
+        except LookupError:
+            return CommandResult(cmd.kind, self._z(lang, "這台伺服器沒有開啟清單功能。", "Lists are not enabled on this server."))
         except Exception:  # noqa: BLE001 - weather outages etc.: a short spoken apology, never a crash
             if cmd.kind.startswith(("weather", "sun", "uv", "briefing")):
                 say = "抱歉，目前查不到天氣資料。" if lang == "zh" else "Sorry, I can't get the weather right now."
@@ -143,6 +148,44 @@ class Executor:
         self.timers.sw_reset(user)
         return CommandResult("stopwatch_reset", self._z(lang, "碼錶歸零。", "Stopwatch reset."),
                              {"type": "stopwatch", "op": "reset"})
+
+    # --- reminders and lists ---
+    _LNAMES = {"reminders": ("提醒事項", "reminders"), "shopping": ("購物清單", "shopping list"), "todo": ("待辦清單", "to-do list")}
+
+    def _store(self, lang):
+        if self.lists is None:
+            raise LookupError("lists are not enabled")
+        return self.lists
+
+    async def _reminder_add(self, cmd, lang, user):
+        self._store(lang).add(user, "reminders", cmd.args["item"])
+        return CommandResult("reminder_add", self._z(lang, f"好的，我記下了：{cmd.args['item']}。", f"OK, I'll remind you to {cmd.args['item']}."),
+                             data={"note": "shown in the briefing; nothing fires on its own"})
+
+    async def _list_add(self, cmd, lang, user):
+        zh, en = self._LNAMES[cmd.args["list"]]
+        self._store(lang).add(user, cmd.args["list"], cmd.args["item"])
+        return CommandResult("list_add", self._z(lang, f"已把{cmd.args['item']}加到{zh}。", f"Added {cmd.args['item']} to your {en}."))
+
+    async def _list_remove(self, cmd, lang, user):
+        zh, en = self._LNAMES[cmd.args["list"]]
+        ok = self._store(lang).remove(user, cmd.args["list"], cmd.args["item"])
+        if not ok:
+            return CommandResult("list_remove", self._z(lang, f"{zh}裡沒有{cmd.args['item']}。", f"{cmd.args['item']} isn't on your {en}."))
+        return CommandResult("list_remove", self._z(lang, f"已從{zh}刪除{cmd.args['item']}。", f"Removed {cmd.args['item']} from your {en}."))
+
+    async def _list_clear(self, cmd, lang, user):
+        zh, en = self._LNAMES[cmd.args["list"]]
+        self._store(lang).clear(user, cmd.args["list"])
+        return CommandResult("list_clear", self._z(lang, f"{zh}已清空。", f"Your {en} is now empty."))
+
+    async def _list_show(self, cmd, lang, user):
+        zh, en = self._LNAMES[cmd.args["list"]]
+        items = self._store(lang).items(user, cmd.args["list"])
+        if not items:
+            return CommandResult("list_show", self._z(lang, f"{zh}是空的。", f"Your {en} is empty."), data={"items": []})
+        return CommandResult("list_show", self._z(lang, f"{zh}：" + "、".join(items) + "。", f"Your {en}: " + ", ".join(items) + "."),
+                             data={"items": items})
 
     # --- clock ---
     async def _world_clock(self, cmd, lang, user):

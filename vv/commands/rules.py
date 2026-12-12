@@ -249,6 +249,51 @@ def to_expression(t: str, tl: str) -> str | None:
     return None
 
 
+# --- reminders and lists (per user) ----------------------------------------------------------------------------
+_LIST_EN = r"(shopping|grocery|groceries|to-?do|todo|packing)\s+list|\blist\b"
+_LIST_ZH = r"(購物|買菜|待辦|代辦|行李)?(?:清單|列表)"
+
+
+def _list_name(m_en, m_zh) -> str:
+    word = (m_en.group(1) if m_en and m_en.group(1) else "") or (m_zh.group(1) if m_zh and m_zh.group(1) else "")
+    return "todo" if word and re.match(r"to-?do|todo|待辦|代辦", word) else "shopping" if word else "shopping"
+
+
+def _lists(t: str, tl: str) -> Command | None:
+    m = re.match(r"(?:please |can you |could you )?remind me to (.+?)[.?!]?$", tl)
+    if m and not parse_duration(t):
+        return Command("reminder_add", {"item": m.group(1)})
+    m = re.match(r"(?:請|幫我)?提醒我(?!\d)(.+?)[。？！]?$", t)
+    if m and not parse_duration(t):
+        return Command("reminder_add", {"item": m.group(1)})
+    if _has(tl, r"(?:what are|read|list|show|tell me) (?:all )?my reminders|any reminders|my reminders\??$") \
+            or _has(t, r"(?:我的|有什麼|有哪些|有沒有)提醒|提醒事項"):
+        if _has(tl, r"\bclear|delete all") or _has(t, r"清空|全部刪除"):
+            return Command("list_clear", {"list": "reminders"})
+        return Command("list_show", {"list": "reminders"})
+    m_en, m_zh = re.search(_LIST_EN, tl), re.search(_LIST_ZH, t)
+    if not (m_en or m_zh):
+        return None
+    name = _list_name(m_en, m_zh)
+    m = re.match(r"(?:please )?(?:add|put) (.+?) (?:to|on|in) (?:my |the )?(?:\w+(?:-\w+)? )?list", tl)
+    if m:
+        return Command("list_add", {"list": name, "item": m.group(1)})
+    m = re.search(r"(?:把|將)(.+?)(?:加到|加入|放到|放進|記到)(?:我的)?" + _LIST_ZH, t) or re.search(_LIST_ZH + r"(?:裡)?(?:加上?|新增)(.+?)[。]?$", t)
+    if m:
+        return Command("list_add", {"list": name, "item": m.group(1) if m.re.pattern.startswith("(?:把") else m.group(2)})
+    m = re.match(r"(?:please )?(?:remove|delete|take) (.+?) (?:from|off) (?:my |the )?(?:\w+(?:-\w+)? )?list", tl)
+    if m:
+        return Command("list_remove", {"list": name, "item": m.group(1)})
+    m = re.search(r"(?:把|將)?(.+?)從(?:我的)?" + _LIST_ZH + r"(?:裡)?(?:刪除|刪掉|拿掉|移除)", t)
+    if m:
+        return Command("list_remove", {"list": name, "item": m.group(1)})
+    if _has(tl, r"\bclear\b|\bempty\b|delete (?:my|the) .*list") or _has(t, r"清空|全部刪除|清掉"):
+        return Command("list_clear", {"list": name})
+    if _has(tl, r"what'?s on|what is on|read|show|what do i need|\?$") or _has(t, r"有什麼|有哪些|唸|念|看一下|是什麼"):
+        return Command("list_show", {"list": name})
+    return None
+
+
 # --- entry ----------------------------------------------------------------------------------------------------
 def parse(text: str) -> Command | None:
     """The command for a user utterance, or None (then the turn goes to the LLM as usual)."""
@@ -257,7 +302,7 @@ def parse(text: str) -> Command | None:
     t = normalize_numbers(text.strip())
     tl = t.lower()
     tl = re.sub(r"[’`]", "'", tl)
-    for f in (_briefing, _timer, _weather, _world_clock, _calc):
+    for f in (_briefing, _timer, _lists, _weather, _world_clock, _calc):
         cmd = f(t, tl)
         if cmd is not None:
             return cmd

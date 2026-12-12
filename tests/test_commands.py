@@ -228,3 +228,30 @@ def test_edge_phrasings():
     ex, _ = make_executor()
     r = run(ex.run(parse("100 divided by 0"), "en", "u"))
     assert r.say == "You can't divide by zero."
+
+
+def test_lists_and_reminders(tmp_path):
+    from vv.commands.lists import ListStore
+    store = ListStore(tmp_path)
+    ex = Executor(weather=WeatherService(fetch=lambda u, p: _canned()), timers=TimerBook(FakeClock()), now=lambda: NOW,
+                  lists=store)
+    say = lambda text, lang="en", user="ann": run(ex.run(parse(text), lang, user)).say  # noqa: E731
+    assert say("add milk to my shopping list") == "Added milk to your shopping list."
+    assert say("把雞蛋加到購物清單", "zh") == "已把雞蛋加到購物清單。"
+    assert say("what's on my shopping list") == "Your shopping list: milk, 雞蛋."
+    assert say("what's on my shopping list", user="bob") == "Your shopping list is empty."   # per user
+    assert say("remove milk from my shopping list") == "Removed milk from your shopping list."
+    assert say("清空購物清單", "zh") == "購物清單已清空。"
+    assert say("remind me to call mom") == "OK, I'll remind you to call mom."
+    assert "Reminders: call mom." in say("what's my update")
+    assert say("我有什麼提醒", "zh") == "提醒事項：call mom。"
+    assert (tmp_path / "lists" / "ann.json").stat().st_mode & 0o777 == 0o600
+    with pytest.raises(ValueError):
+        store.add("../x", "shopping", "a")
+    # without a store: a spoken answer, no crash
+    ex2, _ = make_executor()
+    assert run(ex2.run(parse("add milk to my shopping list"), "en", "u")).say == "Lists are not enabled on this server."
+
+
+async def _canned():
+    return CANNED

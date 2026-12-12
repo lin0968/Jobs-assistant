@@ -39,6 +39,8 @@ borderline phrasings could use it later. Today only the rules are used.
 | weather_today / _tomorrow / _hourly / _weekend | "what's the weather", 「明天會下雨嗎」, 「接下來幾個小時天氣」, 「週末天氣」 | Open-Meteo |
 | sun | "when is sunset", 「明天幾點日出」 | Open-Meteo |
 | uv | "what's the UV index", 「今天紫外線強嗎」 | Open-Meteo |
+| reminder_add | "remind me to call mom", 「提醒我買牛奶」 | per-user file |
+| list_add / list_remove / list_clear / list_show | "add milk to my shopping list", 「把雞蛋加到購物清單」, "what are my reminders", 「清空待辦清單」 | per-user file |
 | briefing | "What's my update?", 「今天有什麼」 | date + weather (+ timer, + reminders when they exist) |
 
 Units: km, m, cm, mm, miles, yards, feet, inches; kg, g, lb, oz, 台斤; m², 坪 (400/121 m²), sq ft, acres;
@@ -54,6 +56,9 @@ L, mL, gallons, cups; km/h, mph; °C, °F, K.
 - **Weather** comes from Open-Meteo (free, no key). Only the fixed place (Taipei by default, `DEFAULT_PLACE`) is
   sent, never user data. Results are cached for 10 minutes. If the service is down, the user hears a short apology.
   The HTTP fetch can be injected, so the tests use canned JSON and never touch the network.
+- **Reminders and lists** (shopping, to-do, reminders) are stored as text only, per user, in
+  `<data dir>/lists/<user>.json` (mode 0600, file-locked), and only when the user asks. Reminders are read out in
+  the briefing. They do not fire at a set time.
 - `VV_COMMANDS=0` turns command matching off.
 
 ## Tests

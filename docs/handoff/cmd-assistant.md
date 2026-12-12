@@ -24,15 +24,16 @@ Checked with `git apply --check` against master 540f17f.
  import time
  from contextlib import asynccontextmanager
  from pathlib import Path
-@@ -30,6 +31,7 @@
+@@ -30,6 +31,8 @@
  from .config import CONFIG
  from .images import ImageError, make_image_source
  from .llm import Turn
 +from .commands import Executor as CommandExecutor, parse as parse_command
++from .commands.lists import ListStore
  from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
  from .pipeline import Assistant
  from .tts import has_chinese, to_wav_bytes
-@@ -47,6 +49,7 @@
+@@ -47,6 +50,7 @@
  PRIVATE_STATIC = {"app.js", "core.js", "music.js", "music.css", "sections.js", "sections.css", "wake.js",
                    "wake-worklet.js"}
  PRIVATE_STATIC |= {"panel.js", "panel.css", "devices.js", "clock.js"}  # settings-v4
@@ -40,16 +41,16 @@ Checked with `git apply --check` against master 540f17f.
  # Section modules (static/sections/): one file per section; integrations are added here later.
  SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
  # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
-@@ -68,6 +71,8 @@
+@@ -68,6 +72,8 @@
      limiter = RateLimiter(CONFIG.login_fail_limit, CONFIG.login_fail_window_s)
      music = MusicService(None)  # replaced at start: the YouTube provider when an API key is configured
      music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
-+    commands = CommandExecutor()  # timers, clock, calculations, weather (Open-Meteo), briefing: vv/commands
++    commands = CommandExecutor(lists=ListStore(data_dir_for(CONFIG.users_file)))  # vv/commands: timers, clock, calc, weather, lists
 +    commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
      wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
      wake_conns = 0
      wake_users: dict[str, int] = {}
-@@ -410,7 +415,7 @@
+@@ -410,7 +416,7 @@
  
      async def events():
          t0 = time.perf_counter()
@@ -58,7 +59,7 @@ Checked with `git apply --check` against master 540f17f.
          try:
              if pcm is not None:
                  tr = await a.transcribe(pcm, lang or None)
-@@ -424,8 +429,13 @@
+@@ -424,8 +430,13 @@
                  # typed text: Chinese characters -> reply in Chinese, otherwise English
                  reply_lang = "zh" if has_chinese(text) else "en"
              music_lang = "en" if reply_lang == "en" else "zh"   # 台語 is answered in Mandarin
@@ -74,7 +75,7 @@ Checked with `git apply --check` against master 540f17f.
                  say = spoken_control(intent.action, music_lang, music_active)
                  yield _line({"type": "music_control", "action": intent.action if music_active else "none", "say": say})
                  gen = a.say(say, music_lang, speak=want_audio, t0=t0)
-@@ -446,8 +456,9 @@
+@@ -446,8 +457,9 @@
                      reply = ev.text
                      tm = {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}
                      yield _line({"type": "done", "text": reply, "timings": tm})
@@ -125,9 +126,13 @@ With the fake assistant, POST `/api/turn` text="set a timer for 5 minutes" and a
 `done` text "Timer set for 5 minutes."; text="今天天氣如何" with `S.commands = Executor(weather=WeatherService(fetch=<canned>))`
 so no network is used.
 
+`data_dir_for` is already imported in server.py (settings-v4). Lists are stored in `<data dir>/lists/<user>.json`
+(0600, file-locked); if S7 (data-history) adds a per-user data layout or a "delete my data" action, include
+`lists/<user>.json` there.
+
 ## Not done / open
-- Reminders and lists per user (needs a per-user file with locking under data_dir_for(user)); `Executor(reminders=...)`
-  already accepts a callable for the briefing.
+- Reminders are a per-user to-do list read out in the briefing; they do not fire at a time (timed alerts = timers,
+  only while a page is open). Timed reminders would need a scheduler plus page/app notifications.
 - Exchange rates (deferred), air quality (Open-Meteo air-quality API, not wired), LLM chooser for borderline
   phrasings (only rules today; the catalogue is ready for it), Spanish/Hindi phrasings (after S6).
 - Location is fixed to Taipei (DEFAULT_PLACE in vv/commands/catalogue.py); a per-user setting would be the next step.
