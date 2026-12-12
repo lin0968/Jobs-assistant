@@ -389,8 +389,8 @@ async def turn(request: Request,
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
     text = text.strip()[:MAX_TEXT_CHARS]
-    # Speech language chosen on the page: 國語 "zh", 台語 "nan", English "en"; empty = auto (zh/en).
-    if lang not in ("", "zh", "en", "nan"):
+    # Speech language chosen on the page: 國語 "zh", 台語 "nan", English "en", Spanish "es", Hindi "hi"; empty = auto.
+    if lang not in ("", "zh", "en", "nan", "es", "hi"):
         return _err("Unknown language.")
     if lang == "nan" and not S.assistant.asr.taigi_available:
         return _err("台語 recognition is not enabled on this server.")

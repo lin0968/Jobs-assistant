@@ -63,12 +63,16 @@ class Assistant:
         # Voice for the whole reply: English (Kokoro) when the user spoke English; Chinese/mixed (MeloTTS)
         # when they spoke Mandarin; for typed input, decided by the first sentence of the reply.
         english: bool | None = {"en": True, "zh": False, "nan": False}.get(language or "")
+        voice_ok = self._can_speak(language)  # no es/hi voice installed -> text-only reply
+
 
         def speak_sentence(sent: str) -> None:
             nonlocal english
+            if not voice_ok:
+                return
             if english is None:
                 english = not has_chinese(sent)
-            tts_tasks.append(asyncio.create_task(asyncio.to_thread(self.tts.synth, sent, english)))
+            tts_tasks.append(asyncio.create_task(asyncio.to_thread(self._synth, sent, english, language)))
 
         async def drain(block: bool):
             nonlocal next_to_emit
@@ -106,6 +110,17 @@ class Assistant:
         timings["total_s"] = time.perf_counter() - t0
         yield Event("done", text=full.strip(), timings=timings)
 
+    def _can_speak(self, language: str | None) -> bool:
+        """False when no voice exists for the language (es/hi without a Kokoro v1.0 voice): text only."""
+        can = getattr(self.tts, "can_speak", None)
+        return True if can is None else bool(can(language))
+
+    def _synth(self, sent: str, english: bool, language: str | None):
+        """tts.synth with the language when the TTS supports it (fake TTS in tests may not)."""
+        if language in ("es", "hi"):
+            return self.tts.synth(sent, english, language)
+        return self.tts.synth(sent, english)
+
     async def complete(self, system: str, user: str, max_tokens: int = 32) -> str:
         """Short text-only LLM call (temperature 0), e.g. the music-intent check for unclear requests."""
         return await self.llm.complete(system, user, max_tokens)
@@ -115,10 +130,10 @@ class Assistant:
         t0 = t0 or time.perf_counter()
         yield Event("text", text=text)
         timings: dict = {"first_token_s": time.perf_counter() - t0}
-        if speak:
+        if speak and self._can_speak(language):
             english = language == "en"
             for sent in split_sentences(text):
-                samples, sr = await asyncio.to_thread(self.tts.synth, sent, english)
+                samples, sr = await asyncio.to_thread(self._synth, sent, english, language)
                 timings.setdefault("first_audio_s", time.perf_counter() - t0)
                 yield Event("audio", audio=samples, sample_rate=sr)
         timings["total_s"] = time.perf_counter() - t0
@@ -126,7 +141,7 @@ class Assistant:
 
     async def voice_turn(self, audio: np.ndarray, image: Image.Image | None,
                          history: list[Turn], language: str | None = None) -> AsyncIterator[Event]:
-        """language: "zh" | "en" | "nan" (台語, replies in Mandarin) | None (auto Mandarin/English)."""
+        """language: "zh" | "en" | "nan" (台語, replies in Mandarin) | "es" | "hi" | None (auto Mandarin/English)."""
         t0 = time.perf_counter()
         tr = await self.transcribe(audio, language)
         yield Event("transcript", text=tr.text, timings={"asr_s": tr.seconds_asr, "language": tr.language,
