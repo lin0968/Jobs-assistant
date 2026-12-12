@@ -80,7 +80,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Re-enable this workflow (resets the 60-day inactivity timer)
+      - name: Re-enable this workflow (in case GitHub disabled it for inactivity)
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow enable endpoint.yml --repo "$GITHUB_REPOSITORY" && echo "enabled"
