@@ -145,7 +145,7 @@ class Config:
     users_file: Path = Path(_env("VV_USERS_FILE", str(ROOT / "data" / "users.json")))
     session_idle_s: int = int(_env("VV_SESSION_IDLE_S", str(30 * 60)))     # 30 minutes
     session_max_s: int = int(_env("VV_SESSION_MAX_S", str(12 * 3600)))     # 12 hours
-    login_fail_limit: int = int(_env("VV_LOGIN_FAIL_LIMIT", "5"))
+    login_fail_limit: int = int(_env("VV_LOGIN_FAIL_LIMIT", "30"))
     login_fail_window_s: int = int(_env("VV_LOGIN_FAIL_WINDOW_S", str(15 * 60)))
 
     @property
