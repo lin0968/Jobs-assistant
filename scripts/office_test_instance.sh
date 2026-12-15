@@ -16,6 +16,7 @@ fi
 [ -x "$PY" ] || { echo "no Python at $PY" >&2; exit 1; }
 echo "app python: $PY"
 scripts/install_collabora.sh
+scripts/install_collabora.sh check || { echo "voice editing is OFF, the editor itself works" >&2; export VV_OFFICE_VOICE=0; }
 setsid scripts/start_collabora.sh 7870 9980 > /tmp/vv-collabora-9980.log 2>&1 &
 pid=$!; trap 'kill -INT -- -$pid 2>/dev/null || true' EXIT
 VV_OFFICE=1 VV_OFFICE_PORT=9980 VV_USERS_FILE="$USERS" VV_PORT=7870 VV_BIND=0.0.0.0 VV_TRUST_PROXY=1 \

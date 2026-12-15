@@ -44,6 +44,10 @@ or a slide, and clearing more than one cell.
 `scripts/install_collabora.sh` also installs the two Python packages of Collabora and our scripts (machine-wide, in
 `/opt/collaboraoffice/share/Scripts/python`); restart Collabora after a change. `scripts/start_collabora.sh` allows macros.
 
+Versions are pinned in `scripts/install_collabora.sh` (`OFFICE_VERSION`, `SERVER_VERSION`) and in apt: no pod start upgrades them.
+At each start `start_runpod.sh` runs `install_collabora.sh check`; if the scripting interface is missing, `logs/app.log` gets
+"office: voice editing is OFF, the editor itself works: <reason>" and the editor runs without voice editing.
+
 ## Security
 
 - Only catalogue actions run; an unknown action, field or value refuses the whole command. No model output is ever a command.
