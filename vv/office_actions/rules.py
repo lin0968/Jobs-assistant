@@ -71,7 +71,7 @@ def scan(f: str, app: str, tokens) -> Scan | None:
     return s
 
 
-def scan_actions(o: str, f: str, app: str, tokens) -> list | None:
+def scan_actions(o: str, f: str, app: str, tokens, loose=False) -> list | None:
     s = scan(f, app, tokens)
     if s is None:
         return None
@@ -80,12 +80,12 @@ def scan_actions(o: str, f: str, app: str, tokens) -> list | None:
     if s.hl and "highlight" not in s.fmt and not s.fmt and not s.para:
         s.fmt["highlight"], s.strong = "none" if s.neg else "#FFFF00", True
     if not s.done():
-        if s.verb and not s.neg and s.colored and s.target is not None:
+        if s.verb and not s.neg and s.colored:
             raise Ask("color")
-        if s.verb and not s.neg and s.sized and s.target is not None:
+        if s.verb and not s.neg and s.sized:
             raise Ask("size")
         return None
-    if not (s.strong or s.verb or s.target is not None or s.para or "size" in s.fmt):
+    if not (loose or s.strong or s.verb or s.colored or s.target is not None or s.para or "size" in s.fmt):
         return None
     t = where(s.target or {}, app)
     if t and "find" in t:
