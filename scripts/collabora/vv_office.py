@@ -35,6 +35,8 @@ def _history(um, op, count):
 def _run_all(doc, ctx, actions, results):
     app, mod = _module(doc)
     actions = [c.check(a, app) for a in actions]         # everything is checked before anything runs
+    if any(a["op"] not in c.READ_ONLY for a in actions):     # undo and redo too: undo in an open cell edit ends the session
+        getattr(mod, "prepare", lambda *_: None)(doc, ctx)   # finishes typing that is still open (Calc cell, Impress box)
     um, in_ctx = doc.getUndoManager(), False
     try:
         for a in actions:

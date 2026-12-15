@@ -14,12 +14,14 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts/collabora/pythonpath"))
+sys.path[:0] = [str(ROOT / "scripts/collabora/pythonpath"), str(ROOT / "scripts/collabora")]
 import vv_common as c  # noqa: E402
+import vv_office  # noqa: E402
 
 INSTALLED = Path("/opt/collaboraoffice/share/Scripts/python")
 BROWSERS = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/workspace/vision-voice-ui/.cache/ms-playwright"))
@@ -66,6 +68,61 @@ def test_sizes_colours_spacing():
     assert not c.need_space("好", "w") and not c.need_space("o", "你") and not c.need_space("", "w")
     t = time.struct_time((2026, 12, 5, 9, 7, 0, 0, 1, 0))
     assert c.date_text("date", "zh", t) == "2026年12月5日" and c.date_text("datetime", "en", t) == "5 December 2026 09:07"
+
+
+class FakeDoc:
+    """Just enough of a document for the dispatcher: logs what happens, in order."""
+
+    def __init__(self, log):
+        self.log = log
+
+    def supportsService(self, name):
+        return name.endswith("SpreadsheetDocument")
+
+    def getUndoManager(self):
+        return self
+
+    def isUndoPossible(self):
+        return True
+
+    isRedoPossible = isUndoPossible
+
+    def __getattr__(self, name):
+        return lambda *a: self.log.append(name)
+
+
+@pytest.fixture
+def dispatch(monkeypatch):
+    log = []
+    mod = SimpleNamespace(prepare=lambda doc, ctx: log.append("prepare"), run=lambda doc, ctx, a: log.append(a["op"]))
+    monkeypatch.setitem(sys.modules, "vv_calc", mod)
+    monkeypatch.setattr(vv_office, "XSCRIPTCONTEXT", SimpleNamespace(getDocument=lambda: FakeDoc(log), getComponentContext=lambda: None), raising=False)
+
+    def go(*actions):
+        log.clear()
+        return json.loads(vv_office.run(json.dumps({"v": 1, "id": "a", "actions": list(actions)})))
+    return SimpleNamespace(run=go, log=log, mod=mod)
+
+
+def test_dispatcher_prepares_first(dispatch):
+    new, undo = {"op": "set_cell", "value": 1}, {"op": "undo"}
+    assert dispatch.run(undo)["ok"] and dispatch.log == ["prepare", "undo"]
+    assert dispatch.run({"op": "redo"})["ok"] and dispatch.log == ["prepare", "redo"]
+    assert dispatch.run({"op": "read"})["ok"] and dispatch.log == ["read"]            # reading never ends the user's typing
+    assert dispatch.run(new, new, undo, new)["ok"]                                    # no undo inside an open undo step
+    assert dispatch.log == ["prepare", "enterUndoContext", "set_cell", "set_cell", "leaveUndoContext", "undo", "enterUndoContext",
+                            "set_cell", "leaveUndoContext"]
+    assert dispatch.run(new, {"op": "nope"})["error"] == "bad_action" and not dispatch.log
+
+
+@pytest.mark.parametrize("error", [RuntimeError("secret text"), AttributeError("x"), ValueError("x")])
+def test_dispatcher_failure_in_prepare(dispatch, error):
+    def fail(*_):
+        raise error
+    dispatch.mod.prepare = fail
+    out = dispatch.run({"op": "undo"})
+    assert out["ok"] is False and out["error"] == "failed" and out["results"] == [{"op": "undo", "ok": False}] and not dispatch.log
+    assert "secret" not in json.dumps(out)
 
 
 # ---- in the real editor
@@ -278,6 +335,17 @@ def test_hand_edits_and_selection(ed):
     ed.page.wait_for_timeout(700)
     assert ed.run({"op": "read"})["results"][0]["text"].lower() == "hello there"        # typed on: now the paragraph counts
     assert ed.run({"op": "read", "target": "last"}, ok=False)["error"] == "not_found"
+
+
+@real
+def test_undo_right_after_typing(ed):
+    ed.run({**W, "text": "hello"})
+    ed.page.keyboard.type(" typed by hand")             # no pause: the undo arrives while the typing is still being handled
+    ed.run({"op": "undo"})
+    ed.run({**W, "text": "ok"})
+    assert ed.text().lower().startswith("hello") and ed.text().endswith("ok")
+    ed.run({"op": "undo", "count": 20})
+    assert ed.text() == ""
 
 
 @real
