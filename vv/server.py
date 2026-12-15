@@ -38,6 +38,8 @@ from .images import ImageError, make_image_source
 from .llm import Turn
 from .commands import Executor as CommandExecutor, parse as parse_command
 from .commands.lists import ListStore
+from .office import OfficeService, parse_office
+from .office.storage import FolderStorage
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
@@ -63,6 +65,7 @@ PRIVATE_STATIC |= {"panel.js", "panel.css", "devices.js", "clock.js"}  # setting
 PRIVATE_STATIC |= {"mobile.js"}  # ui-mobile
 PRIVATE_STATIC |= {"commands.js"}  # assistant commands: timer/stopwatch badge and alert
 PRIVATE_STATIC |= {"history_tabs.js", "history_tabs.css"}  # data-history
+PRIVATE_STATIC |= {"office.js", "office.css"}  # office-collabora
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
@@ -86,6 +89,7 @@ class State:
     music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
     commands = CommandExecutor(lists=ListStore(data_dir_for(CONFIG.users_file)))  # vv/commands: timers, clock, calc, weather, lists
     commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
+    office = OfficeService(lambda: FolderStorage(data_dir_for(S.users.path) / "office"), CONFIG.port)  # VV_OFFICE=1
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -118,6 +122,7 @@ async def lifespan(app: FastAPI):
         S.ready = False
         log.info("shutting down models")
         S.assistant.shutdown()
+        await S.office.close()
         log.info("stopped")
 
 
@@ -133,7 +138,8 @@ YT_EMBED_ORIGIN = "https://www.youtube-nocookie.com"
 YT_THUMB_ORIGIN = "https://i.ytimg.com"
 CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; "
        f"img-src 'self' blob: data: {YT_THUMB_ORIGIN}; media-src 'self' blob:; connect-src 'self'; "
-       f"frame-src {YT_EMBED_ORIGIN}; object-src 'none'; base-uri 'none'; "
+       f"frame-src {YT_EMBED_ORIGIN}" + (" 'self'" if S.office.enabled else "") + "; "
+       " object-src 'none'; base-uri 'none'; "
        "frame-ancestors 'none'; form-action 'self'")
 
 
@@ -167,9 +173,12 @@ async def headers(request: Request, call_next):
         resp = refused  # input bounds before auth/body parsing (vv/limits.py)
     else:
         resp = await call_next(request)
-    resp.headers["Content-Security-Policy"] = CSP
+    # office: the editor's page keeps Collabora's own policy (it needs inline styles etc.) and only we may frame it
+    editor_csp = (resp.headers.get("Content-Security-Policy") if S.office.enabled
+                  and request.url.path.startswith("/office/browser/") else None)
+    resp.headers["Content-Security-Policy"] = f"{editor_csp}, frame-ancestors 'self'" if editor_csp else CSP
     resp.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
-    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN" if editor_csp else "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     resp.headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -208,6 +217,19 @@ app.include_router(make_history_router(require_session, lambda: data_dir_for(S.u
 
 # ops: /healthz and /internal/smoke (vv/health.py) and /robots.txt, no session.
 app.include_router(make_health_router(lambda: S))
+
+
+def _ws_user(ws: WebSocket) -> str | None:
+    """User of a WebSocket with a valid session from this site (the same checks as /api/wake)."""
+    s = S.sessions.get(ws.cookies.get(COOKIE))
+    if s is None or s.user not in S.users.names() or not ws.headers.get("origin") or not _same_origin(ws):
+        return None
+    return s.user
+
+
+# office-collabora: WOPI host (loopback + token) and the login-protected editor proxy (vv/office/service.py).
+S.office._session_ok = lambda ws: _ws_user(ws) is not None
+app.include_router(S.office.router(require_session, _ws_user, lambda u: u in S.users.names()))
 
 
 @app.get("/robots.txt")
@@ -440,9 +462,11 @@ async def turn(request: Request,
     want_audio = speak == "1"
     music_active = music == "1"   # the page has a song playing or paused (for "next song", 「下一首」, …)
 
+    page_origin = request.headers.get("origin") or str(request.base_url).rstrip("/")   # office: postMessage origin
+
     async def events():
         t0 = time.perf_counter()
-        user_text, reply, intent, mem, asr_s, cmd = text, "", None, None, None, None
+        user_text, reply, intent, mem, asr_s, cmd, office = text, "", None, None, None, None, None
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
@@ -459,10 +483,15 @@ async def turn(request: Request,
             music_lang = "zh" if reply_lang in ("zh", "nan") else "en"   # 台語 in Mandarin; es/hi fixed lines in English
             mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
             if mem is None and S.commands_on:
-                cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
-            intent = await _music_intent(a, user_text) if S.music_on and mem is None and cmd is None else None
+                office = parse_office(user_text) if S.office.enabled else None
+                cmd = parse_command(user_text) if office is None else None   # rules only, no LLM call (vv/commands)
+            intent = await _music_intent(a, user_text) if S.music_on and mem is None and cmd is None and office is None else None
             if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
+            elif office is not None:
+                ev_office = await S.office.open_new(office, sess.user, music_lang, page_origin)
+                yield _line(ev_office)
+                gen = a.say(ev_office["say"], music_lang, speak=want_audio, t0=t0)
             elif cmd is not None:
                 result = await S.commands.run(cmd, music_lang, sess.user)
                 yield _line(result.to_event())
@@ -503,7 +532,7 @@ async def turn(request: Request,
         finally:
             if user_text and reply:
                 _remember(sess, user_text, reply)
-                if intent is None and mem is None and cmd is None:   # music, command and memory-command turns are not stored
+                if intent is None and mem is None and cmd is None and office is None:   # music, command and memory-command turns are not stored
                     record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})

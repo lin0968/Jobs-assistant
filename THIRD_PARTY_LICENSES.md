@@ -31,3 +31,9 @@ Models are downloaded by `scripts/download_models.py` into `models/` (not in git
 - Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
 - Revision: release tag `tts-models`; Kokoro-82M v1.0, 54 speakers (id 53 em_santa added by the export).
 - sha256 `60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4`, 349886476 bytes.
+
+## Collabora Online Development Edition (optional, office feature)
+- License: MPL-2.0 (Collabora Online and the LibreOffice-based core; bundled parts have their own licences, see
+  `/usr/share/coolwsd/collabora-online-sbom.spdx.json` after installation). Not in this repository.
+- Source: https://pkgs.collaboraoffice.com/repos/CollaboraOnline/CODE-deb (signed apt repository), version 26.04.6, installed by
+  `scripts/install_collabora.sh`.
