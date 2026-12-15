@@ -224,7 +224,7 @@ def _docs_store():  # integrate-docs: the store for the current users file (test
 
 
 def _docs_llm():  # integrate-docs: the LLM for document Q&A, None while the models load
-    return S.assistant.llm if S.ready and S.assistant is not None else None
+    return S.assistant if S.ready else None   # Assistant.complete
 
 
 DOCQA = make_docqa(_docs_store, _docs_llm)  # docs-qa: one summary cache shared by the routes and voice commands
