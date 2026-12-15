@@ -2,7 +2,6 @@
 in a real Collabora with a headless browser. The real part is skipped when coolwsd, our installed scripts or the browser
 are missing. `Editor` is the reusable harness: it starts the app with fake models and Collabora, opens a blank document
 and sends action lists the way the page does."""
-import atexit
 import io
 import json
 import os
@@ -135,7 +134,7 @@ def free_port():
 class Editor:
     """With Editor(tmp) as ed: page = ed.open("Writer"); ed.run([{"op": …}, …]) -> answer of the script."""
 
-    pw = None
+    pw, users = None, 0
 
     def __init__(self, tmp, app_port=None, port=None, env=None, blank=None, start="scripts/start_collabora.sh"):
         """blank: bytes to serve as the "new" document; start: another start script (both only for the macro test)"""
@@ -166,11 +165,11 @@ class Editor:
                 while socket.socket().connect_ex(("127.0.0.1", port)):
                     assert time.time() < end and all(p.poll() is None for p in self.procs), "app or Collabora did not start"
                     time.sleep(0.2)
-            if Editor.pw is None:       # one Playwright per process; later editors of a test run share it
+            if Editor.pw is None:       # editors open at the same time share one Playwright; the last one stops it
                 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
                 Editor.pw = sync_playwright().start()
-                atexit.register(Editor.pw.stop)
             self.browser = Editor.pw.chromium.launch()
+            Editor.users += 1
         except BaseException:
             self._stop()
             raise
@@ -178,6 +177,10 @@ class Editor:
 
     def __exit__(self, *exc):
         self.browser.close()
+        Editor.users -= 1
+        if not Editor.users:            # or other test files cannot start their own
+            Editor.pw.stop()
+            Editor.pw = None
         self._stop()
 
     def _stop(self):

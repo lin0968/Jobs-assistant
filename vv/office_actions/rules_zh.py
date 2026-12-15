@@ -7,7 +7,7 @@ from .rules import Ask, checked, scan_actions, snap_spacing, where
 from .rules_en import _align, _bare, _cellact, _color, _const, _flag, _font, _font_other, _hl_color, _limit, _set, _size, _target, _verb, final_text, unq, value
 from .rules_heard import HEARD
 from .schema import col_num
-from .values import CELL, COLOR_ZH, FONT, FONT_OTHER, NZ, Z, cellref, col_letter, num, range_at, range_of
+from .values import CELL, COLOR_ZH, FONT, FONT_OTHER, NZ, Z, cellref, col_letter, num, range_of
 
 POLITE = Z(r"(?:(?:請問?|麻煩|幫我|幫忙|你|您|可以|可不可以|能不能|能|我想要|我想|我要|給我|替我|那就|那|現在|然後|接著|再來|接下來|好的?|嗯|欸|嘿|順便|直接)(?=[^\s]|\s)[\s,]*)+(?!$)")
 TAIL = Z(r"[\s,]*(?:(?:好嗎|可以嗎|行嗎|好不好|可不可以|謝謝你?|一下|吧|喔|哦|啦|囉|嗎|了|呢|啊|，)[\s,.。!?]*)+$|[\s,.。!?;:]+$")
@@ -175,7 +175,7 @@ _RP = r"(?:替換成|取代成|取代為|替換為|換成|改成|改為|換為|�
 REPL = Z(rf"(?:把|將)\s*(?:文件(?:裡|裏|中)(?:面)?的?)?(所有的?|全部的?|每個|每一個|(?:全文|整篇文章|整份文件|整篇)(?:裡|中)?(?:面)?(?:所有)?的)?(?:文字|字|單字)?\s*(.+?)(?:這(?:兩|三|四|\d)?個(?:字|詞))?\s*(全部都?|都|全都|通通)?\s*{_RP}\s*(.+)")
 REPL2 = Z(r"(?:用|以)\s*(.+?)\s*(?:來)?(全部)?(?:取代|替換|代替|換掉)(?:掉)?\s*(所有的?|全部的?)?\s*(.+)")
 REPL3 = Z(rf"(?:替換|取代|更換|換掉)\s*(所有的?|全部的?)?(?:文字)?\s*(.+?)\s*(?:為|成|{_RP})\s*(.+)")
-REPL4 = Z(rf"(所有的?|全部的?)?\s*(.+?)(?:這(?:兩|三|四|\d)?個(?:字|詞))?\s*(全部都?|都|全都|通通)?\s*(?:替換成|取代成|取代為|替換為|換成|改成|改為)\s*(.+)")
+REPL4 = Z(r"(所有的?|全部的?)?\s*(.+?)(?:這(?:兩|三|四|\d)?個(?:字|詞))?\s*(全部都?|都|全都|通通)?\s*(?:替換成|取代成|取代為|替換為|換成|改成|改為)\s*(.+)")
 READ = Z(r"(?:念出來?|唸出來?|讀出來?|朗讀|念|唸|讀|讀取)(?:一下|給我聽)?\s*(.*?)(?:給我聽|出來|一下|一遍|聽)*|(?:把|將)\s*(.+?)(?:念|唸|讀|朗讀)(?:出來|一遍|一下|給我聽)*|(?:這份)?(?:文件|文章)(?:裡面|裡|內容)?(?:寫|有)(?:了|著)?(?:什麼|哪些內容|些什麼)")
 _WH = r"(?:這個?|這裡的?|這段(?:文字)?的?|這些字的?|目前的?|現在的?|選取的?(?:文字|字)?的?|標題的?)?(?:文字|字體|字型|字)?的?"
 INFO = [(Z(_WH + r"(?:大小|字級|字號|尺寸|字體大小)?(?:是|有)?(?:多大|多少(?:號|級)?|幾號字?|幾級|什麼大小)|(?:這個?|這段)?(?:文字|字體|字型|字)(?:的)?(?:大小)?是?幾點|" + _WH + r"(?:大小|字級|字號)"), "size"),
@@ -195,7 +195,7 @@ def command(o, f, app):
     o, f = o[:len(f2)], f2
     if not f:
         return None
-    fm = lambda rx: rx.fullmatch(f)
+    fm = lambda rx: rx.fullmatch(f)  # noqa: E731
     if m := fm(UNDO):
         return checked([{"op": "undo", "count": _n(m, 1, 2, 3)}], app) or _limit()
     if m := fm(REDO):
@@ -334,7 +334,7 @@ def _kind(k):
 
 
 def calc(o, f):
-    fm = lambda rx: rx.fullmatch(f)
+    fm = lambda rx: rx.fullmatch(f)  # noqa: E731
     if fm(INFO_CELL):
         return [{"op": "info", "what": "cell"}]
     if m := fm(C_GOTO):
@@ -427,7 +427,7 @@ I_DEL = Z(rf"(?:把|將)?\s*(?:刪除掉?|刪掉|移除|刪)?\s*(?:(?:這|目前
 
 
 def impress(o, f):
-    fm = lambda rx: rx.fullmatch(f)
+    fm = lambda rx: rx.fullmatch(f)  # noqa: E731
 
     def cut(m, *gs):
         g = next(i for i in gs if m[i])

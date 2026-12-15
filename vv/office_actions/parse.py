@@ -8,7 +8,7 @@ from . import rules_en as en
 from . import rules_zh as zh
 from .rules import ASK, Ask
 from .rules_heard import keeps_text, repair
-from .schema import MAX_ACTIONS, ActionError, validate
+from .schema import ActionError, validate
 from .values import Z, fold, is_zh
 
 
@@ -183,7 +183,7 @@ def merge(actions: list) -> list:
     """Neighbouring format (or para) actions on the same target become one."""
     out: list = []
     for a in actions:
-        k = lambda x: (x["op"], x.get("target"), x.get("find"), x.get("range"))
+        k = lambda x: (x["op"], x.get("target"), x.get("find"), x.get("range"))  # noqa: E731
         i = len(out) - 1
         while i >= 0 and out[i]["op"] in ("format", "para") and k(out[i]) != k(a):
             i -= 1

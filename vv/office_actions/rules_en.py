@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from .rules import Ask, checked, scan_actions, snap_spacing, where
-from .values import CELL, COLOR_EN, FONT, FONT_OTHER, NE, OE, cellref, col_letter, color, font, num, range_at, range_of
+from .values import CELL, COLOR_EN, FONT, FONT_OTHER, NE, OE, cellref, col_letter, color, font, num, range_of
 
 R = re.compile
 POLITE = R(r"(?:(?:hey|hi|ok|okay|so|now|well|please|kindly|just|alright|all right|and|then|also|next,|(?:can|could|would|will) you(?: please)?|would you mind|"
@@ -287,7 +287,7 @@ def command(o, f, app):
     f = f2
     if not f:
         return None
-    fm = lambda rx: rx.fullmatch(f)
+    fm = lambda rx: rx.fullmatch(f)  # noqa: E731
     if m := fm(UNDO):
         return checked([{"op": "undo", "count": _count((_g(m, 1) or "").replace(" of", "") or (_g(m, 2) or "").replace(" times", "") or ("twice" if "twice" in f else ""))}], app) or _limit()
     if m := fm(REDO):
@@ -407,17 +407,17 @@ C_FMT4 = R(rf"(?:use |apply )?{_KIND} (?:format(?:ting)?)(?: (?:for|to|on|in) (.
 C_WIDTH = R(rf"(?:make|set|change|adjust|auto[- ]?(?:fit|size)|resize|widen|fit)(?: the)?(?: width of)? ?(.*?)(?:'s)?(?: width| wider| automatically| auto-?fit| fit| to fit(?: the (?:content|text))?| to (?:auto(?:matic)?))*(?: (?:to |= ?)?({NE}) ?(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?)(?: wide)?)?")
 C_SORT = R(r"(?:sort|order|arrange)(?: (?:it|this|the (?:data|table|sheet|rows|list|cells)|everything|them))?(?: ?(.+?))??(?: (?:by|on|according to|based on) (?:the )?(?:values? (?:in|of) )?(.+?))??(?:,? ?(?:in )?((?:from )?(?:ascending|a to z|a-z|(?:smallest|lowest|low|small|least)(?: (?:to|first) ?(?:the )?(?:largest|highest|high|large|big)?)?)|(?:from )?(?:descending|z to a|z-a|(?:largest|highest|biggest|high|large|big|most)(?: (?:to|first) ?(?:the )?(?:smallest|lowest|low|small)?)?)|reverse)(?: order)?)?")
 C_INS = R(rf"(?:insert|add|create|make|put(?: in)?) (?:(a|an|another|one|{NE}) )?(?:new |empty |blank |more |extra )*(rows?|columns?)(?: (?:here|at|above|below|under|before|after|to the (?:left|right) of|(?:on|to) the (left|right)(?: of)?|as|over))*(?: ?(.+))?")
-C_DEL = R(rf"(?:delete|remove|erase|get rid of|drop) (?:(?:this|the(?: current)?|that|current|the selected) (row|column)s?|(.+))")
+C_DEL = R(r"(?:delete|remove|erase|get rid of|drop) (?:(?:this|the(?: current)?|that|current|the selected) (row|column)s?|(.+))")
 C_CLR = R(r"(?:clear|empty|erase|delete|wipe|remove)(?: out)?(?: (?:the )?(?:contents?|values?|data|text|everything)(?: (?:of|in|from))?)? ?(.*)")
 C_GOTO = R(rf"(?:go|jump|move|navigate|take me|switch|select|click(?: on)?|open)(?: to)?(?: the)?(?: cell)? ({CELL})(?: cell)?")
-C_READ = R(rf"(?:what(?:'s| is)(?: (?:the )?(?:value|content|number)s?)?(?: (?:in|of|inside|at))?|read(?: out| me)?|tell me(?: (?:what(?:'s| is) )?(?:the value )?(?:in|of))?|what does|what value (?:is )?(?:in|does)|show me) (?:the )?(.+?)(?: (?:say|contain|have|out|aloud|out loud|to me|equal|is))?")
+C_READ = R(r"(?:what(?:'s| is)(?: (?:the )?(?:value|content|number)s?)?(?: (?:in|of|inside|at))?|read(?: out| me)?|tell me(?: (?:what(?:'s| is) )?(?:the value )?(?:in|of))?|what does|what value (?:is )?(?:in|does)|show me) (?:the )?(.+?)(?: (?:say|contain|have|out|aloud|out loud|to me|equal|is))?")
 
 
 def value(o: str):
     """The cell value as the user said it: a number when it is one, else text."""
     s = unq(o.strip().rstrip(".。,， ") or o.strip())
     n = num(s) if re.fullmatch(rf"[-+]?{NE}|[-+]?\d+(?:\.\d+)?", s.lower()) or re.fullmatch(r"[零〇一二兩两三四五六七八九十百千萬万]+(?:[點点][零〇一二兩两三四五六七八九]+)?|\d+(?:\.\d+)?[萬万]", s) else None
-    if n is None and (m := re.fullmatch(rf"(?:minus|negative|負|负)\s*(.+)", s.lower())):
+    if n is None and (m := re.fullmatch(r"(?:minus|negative|負|负)\s*(.+)", s.lower())):
         n = num(m[1])
         n = -n if n is not None else None
     return s if n is None else n
@@ -478,7 +478,7 @@ def _numfmt(kind):
 
 
 def calc(o, f):
-    fm = lambda rx: rx.fullmatch(f)
+    fm = lambda rx: rx.fullmatch(f)  # noqa: E731
     if fm(INFO_CELL):
         return [{"op": "info", "what": "cell"}]
     if m := fm(C_GOTO):
@@ -586,8 +586,8 @@ I_DEL = R(rf"(?:delete|remove|erase|get rid of|drop) (?:(?:this|the(?: current)?
 
 
 def impress(o, f):
-    fm = lambda rx: rx.fullmatch(f)
-    cut = lambda m, g: unq(o[m.start(g):m.end(g)].strip(" ,，"))
+    fm = lambda rx: rx.fullmatch(f)  # noqa: E731
+    cut = lambda m, g: unq(o[m.start(g):m.end(g)].strip(" ,，"))  # noqa: E731
     if m := fm(I_DEL):
         if m[3]:
             return None
@@ -629,7 +629,7 @@ _NOUN = (r"(?:paragraphs?|letters?|e-?mails?|poems?|haikus?|stor(?:y|ies)|summar
          r"jokes?|songs?|lyrics|slogans?|instructions|explanations?|texts?|draft|plan|thank[- ]you (?:note|letter|email)s?|apology|greetings?|complaints?|lines|words|bullet points|points|ideas|reasons|tips|section|page|piece|quotes?|press release|abstract|overview|dialogue|script|resignation|advertisement|ad)")
 COMPOSE = R(rf"(?:me |us )?(?:(?:a|an|another|some|one|my|our|{NE})\b(?: (?!and\b)[\w'-]+){{0,4}}? {_NOUN}\b(?!'s)|(?:the )?{_NOUN} (?:about|for|to|on|that|explaining|describing|of)\b|(?:something|about|anything)\b(?: \w+)? ?(?:about|on|for)?\b|to (?:my|the|our|mr|mrs|ms|dr)\b).*")
 COMPOSE_MAKE = R(rf"(?:create|make|generate|compose|draft|prepare|come up with)\s+((?:me |us )?(?:(?:a|an|another|some|{NE})\b(?: [\w'-]+){{0,4}}? )?{_NOUN} (?:about|for|to|on|of|explaining|describing|that|thanking|inviting)\b.*)")
-DRAFT = R(rf"(?:compose|draft)\s+((?:me )?(?:a|an|the|my|our)\b.*)")
+DRAFT = R(r"(?:compose|draft)\s+((?:me )?(?:a|an|the|my|our)\b.*)")
 CODE = R(r".*\b(?:python|javascript|java|c\+\+|sql|html|css|bash|shell|code|function|script in|program|programme|regex|algorithm|class)\b")
 JUNK = R(r"(?:(?:some )?(?:python |computer )?(?:code|programs?|poems|stories|songs|essays|letters|music)[?]?$|it|that|this|them|something|anything|what i (?:say|said|tell)|what you|like|in (?:chinese|english|spanish|taiwanese|mandarin)|back|off|well|better|properly|about it|again|faster|here|there|a file|of|2 diabetes|the (?:document|file))\b(?: (?:down|again|please|here|in|there|out))*[?]?$|(?:of|off|like|back to)\b")
 END = R(r"(.+?),? (?:(?:at|to|on) the (?:very )?(?:end|bottom)(?: of (?:the|this|my) (?:document|page|text|file))?|(?:(?:in|on|as) a (?:new|separate|fresh) (?:paragraph|line)|on the next line)|(?:in(?:to|side)?|on|to) (?:the|this|my) (?:document|doc|page|writer|file|slide|text)|in (?:writer|impress)|here|at the cursor|(?:for me|please|thank you|thanks))[.!]?")

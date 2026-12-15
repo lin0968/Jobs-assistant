@@ -12,7 +12,7 @@ import pytest
 from conftest import login
 from vv import server
 from vv.commands import parse as parse_command
-from vv.commands.docs import DocCommand, DocsExecutor, parse_docs
+from vv.commands.docs import DocsExecutor, parse_docs
 
 DATA = pathlib.Path(__file__).parent / "commands_data"
 FIELDS = ("query", "ref", "copies", "pages", "duplex", "color")

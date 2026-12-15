@@ -143,7 +143,7 @@ _CELL = re.compile(rf"(?:(?:the\s+)?(?:cell|单元格|储存格|格子)\s*)?({CE
 _TO = r"\s*(?:to|through|thru|until|till|-|~|:|到|至|and)\s*"
 _P = [   # (pattern, builder): the longest match at a position wins
     (re.compile(rf"(?:(?:the\s+)?(?:cells?|range)\s+)?(?:from\s+|从)?(?:cell\s+)?({CELL}){_TO}(?:cell\s+)?({CELL})(?:\s*(?:这些|的)?(?:储存格|单元格))?"), lambda m: cellref(m[1]) + ":" + cellref(m[2])),
-    (re.compile(rf"(?:the\s+)?columns?\s+([a-z]{{1,2}})(?:\s*(?:to|through|-|:|and)\s*(?:column\s+)?([a-z]{{1,2}}))?(?![a-z0-9'])"), lambda m: f"{m[1]}:{m[2] or m[1]}".upper()),
+    (re.compile(r"(?:the\s+)?columns?\s+([a-z]{1,2})(?:\s*(?:to|through|-|:|and)\s*(?:column\s+)?([a-z]{1,2}))?(?![a-z0-9'])"), lambda m: f"{m[1]}:{m[2] or m[1]}".upper()),
     (re.compile(r"(?:the\s+)?([a-z]{1,2})\s+columns?\b"), lambda m: f"{m[1]}:{m[1]}".upper() if m[1] not in ("a", "to", "by", "of", "in", "it", "my") else None),
     (re.compile(rf"(?:the\s+)?rows?\s+({NE})(?:\s*(?:to|through|-|:)\s*(?:row\s+)?({NE}))?"), lambda m: f"{num(m[1])}:{num(m[2] or m[1])}"),
     (re.compile(rf"(?:the\s+)?({OE})\s+(row|column)\b"), lambda m: f"{num(m[1])}:{num(m[1])}" if m[2] == "row" else f"{col_letter(num(m[1]))}:{col_letter(num(m[1]))}"),

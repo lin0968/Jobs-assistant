@@ -103,9 +103,9 @@ def test_values():
 
 
 # --- examples ---------------------------------------------------------------------------------------------------------
-I = lambda t, **k: {"op": "insert_text", "text": t, **k}
-F = lambda **k: {"op": "format", **k}
-P = lambda **k: {"op": "para", **k}
+I = lambda t, **k: {"op": "insert_text", "text": t, **k}  # noqa: E731
+F = lambda **k: {"op": "format", **k}  # noqa: E731
+P = lambda **k: {"op": "para", **k}  # noqa: E731
 RED = "#FF0000"
 CASES = [
     ("writer", "Write hello.", [I("hello")]), ("writer", "寫Hello。", [I("Hello")]), ("writer", "寫 我愛台灣", [I("我愛台灣")]), ("writer", "write salt and pepper", [I("salt and pepper")]),
