@@ -85,3 +85,26 @@ object-src 'none'; ... frame-ancestors 'none'` plus `X-Frame-Options: DENY` on e
 - `object-src 'none'` for the app page stays (no `<object>/<embed>` used).
 
 ## Deferred / open questions
+
+### 4. Notes for D1 (C1 API) and D2 (server wiring)
+- The Origin check (`_same_origin`, CSRF) in the middleware covers POST only. The library also sends
+  `PATCH /api/docs/{id}`, `DELETE /api/docs/{id}` and `DELETE /api/docs`: extend the check to
+  `request.method in ("POST", "PATCH", "PUT", "DELETE")`.
+- The page sends `lang` in the JSON body of `POST /api/docs/{id}/summary` and `/ask` (C5 can use or ignore it).
+- Turn form: `printer` (desktop default printer name) is appended only when `window.vvPrint` exists.
+- app.js routes a `command` event whose `action.type === "docs"` to `VVDocs.apply(action)`; other command
+  actions still go to commands.js.
+
+- Coordinator addition (done): Cancel / closing the print card calls `DELETE /api/docs/pending` (fire-and-forget);
+  a server `print_cancel` does not. `delete_confirm` (count) shows a hint card (say yes/no) with a Cancel button that
+  also calls `DELETE /api/docs/pending`. `op: "none"` (summary/ask answers) needs no UI.
+
+## Page summary (C3)
+- `static/sections/documents.js`: library (list, search, sort recent/name, upload by drop and 📎 with progress and
+  413/415/422/507 texts, rename, delete, delete all, download, print, summary, ask).
+- `static/docs.js` (`window.VVDocs`): C2 actions, the confirmation card (title, pages, printer, copies, pages,
+  sides, colour, Print/Cancel), printing (desktop bridge / hidden iframe / phone new tab with a Share -> Print hint),
+  pdf.js preview overlay (page nav, zoom, fit width), toasts, uploads. Its strings (`docs.*`, en + zh; es/hi fall
+  back to English) are registered from docs.js with `VVI18n.add` (base keys in i18n.js must have es/hi).
+- 📎 in the composer and drag-and-drop on the chat upload to the library (the photo button is unchanged).
+- Footer privacy text (en/zh) now says documents stay until deleted, unencrypted on the server disk.

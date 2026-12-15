@@ -49,6 +49,8 @@
     "docs.delete": { en: "Delete", zh: "刪除" },
     "docs.deleteConfirm": { en: "Delete “{title}”?", zh: "要刪除「{title}」嗎？" },
     "docs.deleteAll": { en: "Delete all", zh: "全部刪除" },
+    "docs.deleteHint": { en: "Delete all {n} documents? Say “yes” to delete or “no” to keep them.", zh: "要刪除全部 {n} 份文件嗎？說「好」刪除，說「不要」保留。" },
+    "docs.deleteCanceled": { en: "Nothing was deleted.", zh: "沒有刪除任何文件。" },
     "docs.deleteAllConfirm": { en: "Delete all your documents? This cannot be undone.", zh: "要刪除你所有的文件嗎？刪除後無法復原。" },
     "docs.close": { en: "Close", zh: "關閉" },
     "docs.prev": { en: "Previous page", zh: "上一頁" },
@@ -159,9 +161,17 @@
       ui.card(doc, pending.opts, await printerLabel());
       return pending;
     }
+    // Clear the server's pending voice confirmation (print or delete-all), so a later "yes" can't act.
+    function clearPending() {
+      try {
+        const r = deps.fetch("/api/docs/pending", { method: "DELETE", credentials: "same-origin" });
+        if (r && typeof r.catch === "function") r.catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+    // silent: the server already canceled (print_cancel); otherwise the user tapped Cancel or closed the card.
     function cancel(silent) {
       pending = null; ui.closeCard();
-      if (!silent) ui.notify("docs.canceled");
+      if (!silent) { clearPending(); ui.notify("docs.canceled"); }
     }
     // Print a job issued by the server ({id, doc_id, title, url, copies, pages, duplex, color}).
     async function printJob(job, doc) {
@@ -222,11 +232,12 @@
         case "print_go": if (a.job) await printJob(a.job, a.doc); return true;
         case "print_cancel": cancel(true); return true;
         case "printer_status": await printerStatus(); return true;
+        case "delete_confirm": pending = null; ui.deleteHint(Number(a.count) || 0); return true;
         case "none": return true;
         default: return false;
       }
     }
-    return { apply, showCard, cancel, confirmPrint, printJob, printerStatus, printerLabel, path,
+    return { apply, showCard, cancel, clearPending, confirmPrint, printJob, printerStatus, printerLabel, path,
              pending: () => pending };
   }
 
@@ -309,6 +320,17 @@
     ov.append(box);
     page.card = ov;
     printBtn.focus();
+  }
+
+  // Voice "delete all my documents": the server waits for a spoken yes/no; the card only offers Cancel.
+  function renderDeleteHint(count) {
+    closeCard();
+    const cancel = () => { closeCard(); page.core.clearPending(); toast("docs.deleteCanceled"); };
+    const ov = overlay("vvDocsDelete", T("docs.deleteAll"), cancel);
+    ov.append(el("div", { class: "vvd-card" }, el("h2", { text: T("docs.deleteAll") }),
+      el("p", { class: "vvd-hint", text: T("docs.deleteHint", { n: count }) }),
+      el("div", { class: "vvd-actions" }, el("button", { type: "button", id: "vvdDeleteCancel", class: "primary", text: T("docs.cancel"), onclick: cancel }))));
+    page.card = ov;
   }
 
   function renderChoose(list) {
@@ -463,7 +485,7 @@
       env: () => ({ ua: win.navigator.userAgent, coarse: !!(win.matchMedia && win.matchMedia("(pointer: coarse)").matches) }),
       origin: win.location.origin,
       ui: {
-        card: renderCard, closeCard, choose: renderChoose, preview: (d) => openPreview(d),
+        card: renderCard, closeCard, choose: renderChoose, deleteHint: renderDeleteHint, preview: (d) => openPreview(d),
         library: (q) => { page.libraryQuery = q; if (page.go) page.go("documents"); else win.location.hash = "#/documents";
           page.onChange.forEach((fn) => { try { fn(q); } catch (e) { /* ignore */ } }); },
         notify: (k, v, e) => toast(k, v, e), browserPrint, phonePrint,

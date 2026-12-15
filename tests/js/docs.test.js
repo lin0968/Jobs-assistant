@@ -23,6 +23,7 @@ function harness({ bridge = null, ua = "Mozilla/5.0 (X11; Linux x86_64)", coarse
       card: (doc, opts, printer) => calls.card.push({ doc, opts, printer }),
       closeCard: () => calls.close++,
       choose: (l) => calls.choose.push(l),
+      deleteHint: (n) => calls.deleteHint = n,
       library: (q) => calls.library.push(q),
       preview: (d) => calls.preview.push(d),
       notify: (k, v, e) => calls.notify.push({ k, v, e: !!e }),
@@ -209,4 +210,24 @@ test("fmtSize and typeIcon", () => {
   assert.equal(D.fmtSize(1024 * 1024 * 1024), "1.0 GB");
   assert.equal(D.typeIcon("pdf"), "📕");
   assert.equal(D.typeIcon("zzz"), "📄");
+});
+
+test("Cancel / close clears the server's pending confirmation; a server print_cancel does not", async () => {
+  const b = fakeBridge();
+  const { core, calls } = harness({ bridge: b });
+  await core.apply({ type: "docs", op: "print_confirm", doc: DOC, opts: {} });
+  core.cancel();
+  assert.deepEqual(calls.fetch.map((f) => f.url), ["/api/docs/pending"]);
+  await core.apply({ type: "docs", op: "print_confirm", doc: DOC, opts: {} });
+  await core.apply({ type: "docs", op: "print_cancel" });
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(b.jobs.length, 0);
+});
+
+test("delete_confirm shows the voice hint; summary/ask answers (op none) need no UI", async () => {
+  const { core, calls } = harness();
+  assert.equal(await core.apply({ type: "docs", op: "delete_confirm", count: 7 }), true);
+  assert.equal(calls.deleteHint, 7);
+  assert.equal(await core.apply({ type: "docs", op: "none", data: { doc_id: DOC.id } }), true);
+  assert.equal(calls.fetch.length, 0);
 });
