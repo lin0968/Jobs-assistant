@@ -502,7 +502,7 @@
         const printers = Array.isArray(list) ? list : [];
         const st = cur || {};
         sel.replaceChildren(...printers.map((p) => h("option", { value: p.name,
-          text: (p.displayName || p.name) + (p.status && p.status !== "idle" ? ` (${p.status})` : "") })));
+          text: (p.displayName || p.name) + (p.status && !["idle", "ready", "unknown"].includes(p.status) ? ` (${p.status})` : "") })));
         const def = printers.find((p) => p.isDefault);
         sel.value = st.printer && printers.some((p) => p.name === st.printer) ? st.printer : (def ? def.name : sel.value);
         if (["simplex", "long", "short"].includes(st.duplex)) duplex.value = st.duplex;
