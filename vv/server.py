@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 
 from .account import data_dir_for, get_display_name, make_router  # settings-v4
 from .metrics import WAKE, audio_fmt, client_kind, format_fields, turn_fields  # data-history
+from .docs.routes import make_docs_router  # docs-library
 from .routes_history import (make_history_router, memory_command_reply, memory_prompt,  # data-history
                              record_turn, reset_conv)
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore, client_address
@@ -204,6 +205,8 @@ app.include_router(make_router(require_session, lambda: S.users, lambda: S.sessi
                                lambda: S.users.path))
 # data-history: Conversations + Memory API (vv/routes_history.py), per-user only.
 app.include_router(make_history_router(require_session, lambda: data_dir_for(S.users.path)))
+# docs-library: personal document library + print links (vv/docs/routes.py, docs/DOCUMENTS.md).
+app.include_router(make_docs_router(require_session, lambda: data_dir_for(S.users.path)))
 
 
 # ops: /healthz and /internal/smoke (vv/health.py) and /robots.txt, no session.

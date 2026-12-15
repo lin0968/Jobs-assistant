@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local backup of the serving pod's state: tar of data/ (users, profiles, reports, clips, history, memory, lists;
+# Local backup of the serving pod's state: tar of data/ (users, profiles, reports, clips, history, memory, lists, docs;
 # *.lock and *.tmp skipped) and runpod.env into a backups folder, keeping the newest 14 (keep it under 90 days:
 # archives hold chat history). No encryption and no off-site copy yet (see docs/SERVING_TEMPLATE.md).
 #
@@ -31,7 +31,7 @@ STAMP="${VV_BACKUP_STAMP:-$(date -u +%Y%m%d)}"
 OUT="$DEST/vv-data-$STAMP.tgz"
 TMP="$(mktemp "$DEST/.vv-data-$STAMP.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
-# data/ includes history/, memory/ and lists/; lock and temp files are skipped.
+# data/ includes history/, memory/, lists/ and docs/; lock and temp files are skipped.
 tar -czf "$TMP" --exclude="*.lock" --exclude="*.tmp" -C "$APP" "${items[@]}"
 tar -tzf "$TMP" >/dev/null   # readable archive or fail
 chmod 600 "$TMP"; mv -f "$TMP" "$OUT"; trap - EXIT

@@ -80,7 +80,9 @@ bash /workspace/vision-voice/scripts/setup_serving_pod.sh
 
 It checks the GPU, the disk and the deploy key, writes `runpod.env` (`VV_PROFILE=small`, `VV_LOCAL_VENV=0`; not
 in git; an existing one is kept), reads the driver's CUDA version and installs the matching package variant
-(`scripts/setup_runpod.sh`: uv, Python 3.12, `.venv` from `requirements.lock.txt`), downloads the pinned models,
+(`scripts/setup_runpod.sh`: uv, Python 3.12, `.venv` from `requirements.lock.txt`; LibreOffice headless via apt,
+writer/calc/impress `-nogui`, ~375 MB, MPL-2.0, for Office -> PDF conversion in the Documents library, skippable
+with `VV_SKIP_LIBREOFFICE=1`, then only PDF/TXT/images can be uploaded), downloads the pinned models,
 converts Breeze-ASR-26 to fp16, runs the **full selftest** under the small profile, and prints the next steps.
 Duration: about **20–30 minutes**, mostly downloads (~20 GB packages, ~16 GB models incl. the Breeze original);
 the selftest's first model start compiles GPU kernels once (~4 min). Re-running it skips finished steps.
