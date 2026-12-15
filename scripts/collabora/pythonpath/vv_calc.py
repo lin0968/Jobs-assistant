@@ -263,7 +263,11 @@ def _formula(doc, ctx, a):
         raise ActionError("bad_action")         # would refer to itself
     cell = _cell(sheet, *dest)
     ref = a1(c0, r0) if (c0, r0) == (c1, r1) else f"{a1(c0, r0)}:{a1(c1, r1)}"
+    free = not cell.NumberFormat
     cell.setFormula(f"={fn}({ref})")
+    if fn != "COUNT" and free:      # the total of NT$ cells shows NT$
+        used = part.queryContentCells(VALUE | DATETIME | FORMULA).getRangeAddresses()[0]
+        _total_format(doc, cell, sheet.getCellByPosition(used.StartColumn, used.StartRow).NumberFormat)
     if cell.getError():
         raise ActionError("failed")
     _show(doc, cell)
@@ -330,7 +334,7 @@ def _format(doc, ctx, a):
                 parts.append(it.nextElement())
         for p in parts:
             common.set_size(p, size)
-        out["value"] = common.fmt_num(rng.getPropertyValue("CharHeight") or parts[0].getPropertyValue("CharHeight"))
+        out["value"] = common.fmt_num(parts[0].getPropertyValue("CharHeight"))
     if a.get("range"):
         _show(doc, rng)
     return out
@@ -371,17 +375,36 @@ def _decimals(sheet, rng, scale, default):
     return default
 
 
-def _number_format(doc, ctx, a):
+def _format_key(doc, code):
     import uno
+    formats, loc = doc.getNumberFormats(), uno.createUnoStruct("com.sun.star.lang.Locale")
+    loc.Language, loc.Country = "en", "US"
+    key = formats.queryKey(code, loc, False)
+    return formats.addNew(code, loc) if key == -1 else key
+
+
+def _total_format(doc, cell, key):
+    """Format of the source cells, with decimals if the result needs them (an average of whole NT$ amounts)."""
+    v, code = cell.getValue(), doc.getNumberFormats().getByKey(key).FormatString
+    if key and abs(v - round(v)) > 1e-9 and "." not in code:
+        key = _format_key(doc, re.sub(r"0(?=%?$)", "0.00", code))
+    cell.NumberFormat = key
+
+
+def _number_format(doc, ctx, a):
     rng, kind, dec = _rng(doc, a.get("range")), a.get("kind"), a.get("decimals")
     if dec is None:
         dec = 2 if kind == "usd" else _decimals(_sheet(doc), rng, 100 if kind == "percent" else 1, 0)
-        dec = 0 if kind == "twd" else dec
-    code, formats = format_code(kind, dec), doc.getNumberFormats()
-    loc = uno.createUnoStruct("com.sun.star.lang.Locale")
-    loc.Language, loc.Country = "en", "US"
-    key = formats.queryKey(code, loc, False)
-    rng.NumberFormat = formats.addNew(code, loc) if key == -1 else key
+    key = _format_key(doc, format_code(kind, dec))
+    rng.NumberFormat = key
+    if kind in ("twd", "usd"):                        # totals of these cells show the same currency
+        deps = rng.queryDependents(False).getCells().createEnumeration()
+        for _ in range(200):
+            if not deps.hasMoreElements():
+                break
+            cell = deps.nextElement()
+            if _AGG.match(cell.getFormula()) and not cell.getFormula().upper().startswith("=COUNT"):
+                _total_format(doc, cell, key)
     if a.get("range"):
         _show(doc, rng)
     c, r, _, _ = _box(rng)
@@ -400,23 +423,37 @@ def _cols(doc, spec):
     return col_index(spec), col_index(spec)
 
 
+def _dispatch(doc, ctx, command, **args):
+    import uno
+    props = []
+    for k, v in args.items():
+        p = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+        p.Name, p.Value = k, uno.Any("unsigned short", v) if isinstance(v, int) else v
+        props.append(p)
+    helper = ctx.getServiceManager().createInstanceWithContext("com.sun.star.frame.DispatchHelper", ctx)
+    uno.invoke(helper, "executeDispatch", (doc.getCurrentController().getFrame(), command, "", 0, tuple(props)))
+
+
 def _col_width(doc, ctx, a):
     c0, c1 = _cols(doc, a.get("col"))
-    w = a.get("width", "auto")
-    cols = _sheet(doc).getCellRangeByPosition(c0, 0, c1, 0).getColumns()
+    w, sheet = a.get("width") or "auto", _sheet(doc)
+    old = doc.getCurrentSelection()
+    _show(doc, sheet.getCellRangeByPosition(c0, 0, c1, MAX_ROW - 1))
+    # the menu command, not Columns.Width: only this one tells the browser about the new column headers
     if w == "auto":
-        cols.OptimalWidth = True
+        _dispatch(doc, ctx, ".uno:SetOptimalColumnWidth", aExtraWidth=200)
     else:
-        cols.Width = int(round(w * 100))
-    return {}
+        _dispatch(doc, ctx, ".uno:ColumnWidth", ColumnWidth=int(round(w * 100)))
+    _show(doc, old)
+    return {"value": str(round(sheet.getColumns().getByIndex(c0).Width / 100))}
 
 
 def _has_header(rng):
-    """First row all text, and below it numbers, or the first row alone is bold."""
+    """A column with a text above a number, or only the first row is bold."""
     rows = rng.getDataArray()
-    if len(rows) < 2 or not all(isinstance(v, str) and v for v in rows[0]):
+    if len(rows) < 2:
         return False
-    if any(isinstance(v, float) for v in rows[1]):
+    if any(isinstance(a, str) and a and isinstance(b, float) for a, b in zip(rows[0], rows[1])):
         return True
     return rng.getCellByPosition(0, 0).CharWeight > 100 >= rng.getCellByPosition(0, 1).CharWeight
 
@@ -512,7 +549,9 @@ def _replace(doc, ctx, a):
 def _insert_date(doc, ctx, a):
     t = time.gmtime(time.time() + 8 * 3600)          # Asia/Taipei like vv/clock.py (the kit runs in UTC)
     cell, c, r = _one(doc, None)
-    cell.setFormula(time.strftime({"date": "%Y-%m-%d", "time": "%H:%M", "datetime": "%Y-%m-%d %H:%M"}[a.get("kind") or "date"], t))
+    iso, code = {"time": ("%H:%M", "HH:MM"), "datetime": ("%Y-%m-%d %H:%M", "YYYY-MM-DD HH:MM")}.get(a.get("kind"), ("%Y-%m-%d", "YYYY-MM-DD"))
+    cell.setFormula(time.strftime(iso, t))
+    cell.NumberFormat = _format_key(doc, code)
     return {"cell": a1(c, r), "text": cell.getString()}
 
 
