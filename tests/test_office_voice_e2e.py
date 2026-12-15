@@ -144,7 +144,7 @@ def test_replace_all_asks_first(w2):
 
 def test_model_draft_is_one_undo_step(w2):
     w2.do("write My holiday")
-    t = w2.do("write a short paragraph about summer", "insert_text")
+    t = w2.do("write a short paragraph about summer", "insert_text", "para", "clear_format")   # its own plain paragraph
     assert t.actions[0]["text"] == DRAFT and DRAFT in w2.read().text
     w2.do("undo", "undo")
     assert w2.read().text.strip() == "My holiday"
