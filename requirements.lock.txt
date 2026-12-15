@@ -159,6 +159,8 @@ pyflakes==4.1.0
 pygments==2.21.0
 pyjwt==2.15.1
 pynvvideocodec==2.0.4
+pypdf==5.4.0
+pypinyin==0.55.0
 pytest==9.2.0
 python-dotenv==1.2.4
 python-json-logger==4.2.0

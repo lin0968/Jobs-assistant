@@ -11,7 +11,9 @@
 #      disk (fast, no container-disk copy of the venv) or VV_LOCAL_VENV=1 on network storage (FUSE/MooseFS/NFS:
 #      a cold start from there is slow); an existing runpod.env is kept
 #   3. scripts/setup_runpod.sh: detects the host's CUDA driver and installs the matching package variant
-#      (cu130 = pinned stack; CUDA 12.9 = cu129 fallback), Python, .venv, pinned models, Breeze conversion
+#      (cu130 = pinned stack; CUDA 12.9 = cu129 fallback), Python, .venv, pinned models, Breeze conversion;
+#      it also installs LibreOffice headless via apt (writer/calc/impress -nogui, ~375 MB, MPL-2.0; Office -> PDF
+#      for the Documents library; skipped when soffice exists; VV_SKIP_LIBREOFFICE=1 skips it)
 #   4. full selftest under the small profile (end to end on a temporary instance; the app must not be running).
 #      Inside a RunPod pod (RUNPOD_POD_ID set) it is skipped by default: next to a running app it cannot fit on
 #      the GPU. Run it in a maintenance window (start_runpod.sh stop && selftest.sh && start_runpod.sh start) or
@@ -87,7 +89,7 @@ source scripts/runpod_env.sh
 echo "profile: ${VV_PROFILE:-default}"
 
 # ---------------------------------------------------------------- 3. install (CUDA variant, venv, models)
-step "install (scripts/setup_runpod.sh)"
+step "install (scripts/setup_runpod.sh; includes LibreOffice headless unless VV_SKIP_LIBREOFFICE=1)"
 bash scripts/setup_runpod.sh --skip-selftest
 
 # ---------------------------------------------------------------- 4. selftest

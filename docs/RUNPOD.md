@@ -68,7 +68,9 @@ cd /workspace/vision-voice
 bash scripts/setup_runpod.sh 2>&1 | tee logs-setup.txt
 ```
 
-It checks the GPU and CUDA version, installs uv (pinned, sha256-checked) and Python 3.12, creates `.venv` with
+It checks the GPU and CUDA version, installs LibreOffice headless via apt (writer/calc/impress `-nogui`, ~375 MB,
+MPL-2.0; Office -> PDF conversion for the Documents library; skippable with `VV_SKIP_LIBREOFFICE=1`, then only
+PDF/TXT/images can be uploaded), installs uv (pinned, sha256-checked) and Python 3.12, creates `.venv` with
 the pinned packages, downloads the pinned models (Qwen3.5-2B, Whisper large-v3-turbo, MeloTTS, Kokoro;
 ~6.5 GB), downloads Breeze-ASR-26 (~6 GB) and converts it to fp16, then runs the selftest. Everything,
 including all caches, stays under `/workspace/vision-voice`, so a pod restart or a new pod on the same volume

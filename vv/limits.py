@@ -25,11 +25,19 @@ TURN_MAX_BYTES = 10 * 1024 * KB + MAX_IMAGE_BYTES + MULTIPART_SLACK
 PUBLIC_POSTS = {"/api/login"}
 
 
+def docs_max_body_bytes() -> int:
+    """POST /api/docs (docs-library): one upload of VV_DOCS_MAX_MB (default 25) + multipart overhead."""
+    from .docs.store import max_bytes
+    return max_bytes() + MULTIPART_SLACK
+
+
 def max_body_bytes(path: str) -> int:
     if path == "/api/login":
         return LOGIN_MAX_BYTES
     if path == "/api/turn":
         return TURN_MAX_BYTES
+    if path == "/api/docs":                     # docs-library upload
+        return docs_max_body_bytes()
     return DEFAULT_MAX_BYTES
 
 
