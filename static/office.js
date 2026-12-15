@@ -440,9 +440,12 @@
       const seen = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       return seen > Math.min(160, a.height / 2, b.height / 2);
     }
+    // Show the card from its head on (hint and errors are there), unless it is all in sight already.
     function reveal(fileId, box) {
       const c = find(fileId);
-      if (c && !inView(box)) box.scrollTop += c.card.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      if (!c) return;
+      const a = c.card.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (a.top < b.top || a.bottom > b.bottom) box.scrollTop += a.top - b.top;
     }
     function find(fileId) { return cards.filter((c) => isOpen(c) && c.fileId === fileId).sort((a, b) => b.used - a.used)[0] || null; }
 
