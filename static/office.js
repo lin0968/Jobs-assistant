@@ -113,7 +113,20 @@
       }
     });
 
+    // First use in this browser: no product tour and no side panel (it would fill the narrow card). The editor keeps
+    // these settings in this site's localStorage; whatever the user changes later stays.
+    function editorDefaults() {
+      try {
+        for (const kind of ["text", "spreadsheet", "presentation"]) {
+          for (const [k, v] of [["onboardingTourSeen", "true"], ["ShowSidebar", "false"]]) {
+            if (root.localStorage.getItem(`${kind}.${k}`) === null) root.localStorage.setItem(`${kind}.${k}`, v);
+          }
+        }
+      } catch { /* storage blocked: the editor shows its own defaults */ }
+    }
+
     function submit(m, name) {
+      editorDefaults();
       const form = el("form");
       form.method = "POST"; form.action = m.action; form.target = name; form.hidden = true;
       for (const [k, v] of [["access_token", m.token], ["access_token_ttl", String(m.ttl)]]) {
