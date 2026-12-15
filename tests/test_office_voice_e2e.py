@@ -18,7 +18,7 @@ if shutil.which("coolwsd") is None:
 
 from office_e2e.stack import Office, Stack  # noqa: E402
 
-REPLY = "This is a test reply from the fake model."     # office_e2e/fake_server.py
+REPLY, DRAFT = "This is a test reply from the fake model.", "Summer is warm and bright."     # office_e2e/fake_server.py
 
 
 @pytest.fixture(scope="module")
@@ -140,6 +140,14 @@ def test_replace_all_asks_first(w2):
         t = w2.do(answer, *(["replace"] if answer == "yes" else []))
         assert bool(t.sent) == (answer == "yes"), t
         assert w2.read().text.strip() == text
+
+
+def test_model_draft_is_one_undo_step(w2):
+    w2.do("write My holiday")
+    t = w2.do("write a short paragraph about summer", "insert_text")
+    assert t.actions[0]["text"] == DRAFT and DRAFT in w2.read().text
+    w2.do("undo", "undo")
+    assert w2.read().text.strip() == "My holiday"
 
 
 def test_chinese_text_formatting(w2):
