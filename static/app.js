@@ -678,7 +678,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
   } finally {
     if (botLi) botLi.classList.remove("pending");
     if (st.abort === ctrl) {
-      holdLog = false;
+      holdLog = docTurn;   // later notices don't push the card away either; the next turn decides again
       st.abort = null;
       if (ok) afterPlayback();
       else if (st.turnRest && st.turnRest !== "listening" && ["thinking", "speaking"].includes(machine.state)) {
@@ -745,7 +745,7 @@ els.reset.addEventListener("click", async () => {
   st.pendingMusic = null; music.stop();
   try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
   releaseChatMedia();
-  els.log.replaceChildren(); office.cleanup(); setHeard(""); sys(I.t("sys.newChat"));
+  els.log.replaceChildren(); office.cleanup(); holdLog = false; setHeard(""); sys(I.t("sys.newChat"));
 });
 els.logout.addEventListener("click", async () => {
   stopPlayback(); if (st.abort) st.abort.abort();
