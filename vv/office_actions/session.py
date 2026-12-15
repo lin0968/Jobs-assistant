@@ -133,6 +133,14 @@ def question(actions: list, lang: str) -> str:
     return f"要{'，並'.join(out)}嗎？{YES_NO[0]}" if zh else f"Shall I {' and '.join(out)}? {YES_NO[1]}"
 
 
+def draft(app: str, text: str) -> list:
+    """A model-written text. In Writer its own plain paragraph: it must not take over the look of the line above."""
+    if app != "writer":
+        return [{"op": "insert_text", "text": text}]
+    return [{"op": "insert_text", "text": text, "where": "new_paragraph"}, {"op": "para", "target": "last", "style": "normal"},
+            {"op": "clear_format", "target": "last"}]
+
+
 def _num(v) -> str:
     if isinstance(v, float):
         return f"{v:.12g}"
@@ -281,9 +289,7 @@ class OfficeVoice:
         else:
             app = p.app or (doc["app"] if doc else "writer")
             try:
-                spec = p.compose or {}
-                draft = [{"op": "insert_text", "text": "x", "where": spec.get("where") or "cursor"}]
-                actions = validate(p.actions if p.kind == "actions" else draft, app)
+                actions = validate(p.actions if p.kind == "actions" else draft(app, "x"), app)
             except ActionError as e:
                 log.warning("office voice: refused: %s", e)
                 yield say(ERRORS["bad_action" if p.kind == "actions" else "unsupported"])
@@ -303,11 +309,11 @@ class OfficeVoice:
                     return
                 file_id, timeout = ev["file_id"], OPEN_TIMEOUT_MS
             if p.kind == "compose":
-                text = await compose(complete, spec)
+                text = await compose(complete, p.compose or {})
                 if not text:
                     yield say(NO_DRAFT)
                     return
-                actions, done = validate([{**draft[0], "text": text}], app), say(DRAFT)
+                actions, done = validate(draft(app, text), app), say(DRAFT)
         cid, t0 = secrets.token_hex(8), time.perf_counter()
         self._waiting[cid] = w = _Waiting(token, asyncio.get_running_loop().create_future())
         try:

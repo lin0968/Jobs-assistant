@@ -301,8 +301,12 @@ def test_compose_inserts_a_draft(page, doc, monkeypatch):
     spec = {"request": "write a paragraph about tea", "lang": "en", "length": "paragraph", "where": "cursor"}
     page.says("write a paragraph about tea", "compose", compose=spec)
     ev, said = page.turn("write a paragraph about tea", doc)
-    assert ev[0]["actions"] == [{"op": "insert_text", "text": "Tea is nice.", "where": "cursor"}]
+    assert ev[0]["actions"] == [{"op": "insert_text", "text": "Tea is nice.", "where": "new_paragraph"},
+                                {"op": "para", "target": "last", "style": "normal"}, {"op": "clear_format", "target": "last"}]
     assert said == "Draft inserted. Say undo to remove it." and asked[0][1] == spec["request"]
+    page.says("write about tea", "compose", app="impress", compose=spec)
+    ev, _ = page.turn("write about tea", {**doc, "app": "impress"})
+    assert ev[0]["actions"] == [{"op": "insert_text", "text": "Tea is nice.", "where": "cursor"}]
     page.answer = {"ok": False, "error": "failed"}
     assert "didn't work" in page.turn("write a paragraph about tea", doc)[1]
 
