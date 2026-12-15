@@ -6,7 +6,7 @@
 .oc-name { flex: 1 1 8rem; min-width: 0; display: flex; flex-direction: column; }
 .oc-app { font-size: .78rem; color: var(--muted); }
 .oc-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.oc-voice { font-size: .78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oc-voice { flex: 0 0 100%; min-width: 0; font-size: .78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .oc-voice.is-error { color: var(--rec); }
 .oc-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .oc-btn { font: inherit; font-size: .85rem; padding: .4rem .75rem; border-radius: 99px; border: 1px solid var(--line);
@@ -20,7 +20,8 @@
 /* Full screen without the Fullscreen API (iPhones lack it). No ancestor may have a transform, filter or contain. */
 .office-card.is-full { position: fixed; inset: 0; z-index: 1000; width: 100%; height: 100vh; height: 100dvh; margin: 0; gap: .3rem;
   background: var(--panel); padding: calc(.3rem + var(--safe-t, 0px)) var(--safe-r, 0px) var(--safe-b, 0px) var(--safe-l, 0px); }
-.office-card.is-full .oc-head { flex-wrap: nowrap; padding: 0 .5rem; }
+.office-card.is-full .oc-head { gap: .2rem .45rem; padding: 0 .5rem; }
+.office-card.is-full .oc-app { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-card.is-full .oc-name { flex: 1 1 0; }
 .office-card.is-full .oc-actions { flex-wrap: nowrap; }
 .office-card.is-full .vv-office-frame { flex: 1 1 0; min-height: 0; height: auto; border: 0; border-radius: 0; }

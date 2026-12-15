@@ -351,7 +351,7 @@
       });
       const status = el("p", "oc-msg"); status.setAttribute("role", "status");
       const hint = el("div", "oc-voice");
-      if (ev.voice !== false) name.appendChild(label(hint, "office.voice"));
+      label(hint, "office.voice"); hint.hidden = ev.voice === false;
       const rec = { app: ev.app, fileId: ev.file_id, card, frame, hint, loaded: false, used: 0, clicked: false, tail: Promise.resolve(), cancel: null };
       const finish = (key) => {
         try { post(rec, message("Action_Close")); } catch { /* not loaded */ }
@@ -408,7 +408,7 @@
         if (rec.loaded) enqueue(rec, () => rec.close(SAVE_TIMEOUT_MS)); else rec.close(SAVE_TIMEOUT_MS);
       });
       const actions = el("div", "oc-actions");
-      actions.append(fullBtn, closeBtn); head.appendChild(actions);
+      actions.append(fullBtn, closeBtn); head.append(actions, hint);
       card.appendChild(frame);
       anchor.after(card);
       card.addEventListener("pointerenter", () => touch(rec));
@@ -475,6 +475,21 @@
       });
     }
 
+    // On a phone the editor opens for reading only and ignores scripts until its pencil button is pressed: press it, and
+    // take the focus away again so that no on-screen keyboard covers the page.
+    async function startEditing(c) {
+      let d, pencil;
+      const shown = () => { pencil = d.getElementById("mobile-edit-button"); return !!pencil && pencil.offsetWidth > 0; };
+      try {
+        d = c.frame.contentWindow.document;
+        if (!shown()) return;
+        pencil.click();
+        for (let i = 0; i < 20 && shown(); i++) await sleep(100);
+        await sleep(200);
+        if (d.activeElement && d.activeElement !== d.body) d.activeElement.blur();
+      } catch { /* not reachable: the script call reports the timeout */ }
+    }
+
     function callScript(c, id, actions, until) {
       return new Promise((resolve) => {
         let rearm = 5;
@@ -508,6 +523,7 @@
           continue;
         }
         await wake(c);
+        await startEditing(c);
         const requestId = i === 0 ? id : [...root.crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
         const a = await callScript(c, requestId, part.actions, until);
         results.push(...a.results);
