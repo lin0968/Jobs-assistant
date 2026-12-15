@@ -8,7 +8,7 @@ from com.sun.star.text.ControlCharacter import PARAGRAPH_BREAK
 ALIGN = {"left": LEFT, "center": CENTER, "right": RIGHT, "justify": BLOCK}
 STYLES = {"heading1": "Heading 1", "heading2": "Heading 2", "heading3": "Heading 3", "title": "Title", "normal": "Standard"}
 LISTS = {"bullet": "List 1", "number": "Numbering 123", "none": ""}
-_last = {}          # document id -> text cursor over the text inserted last (Writer moves it along with later edits)
+_last = {}          # document id -> (text cursor over the text inserted last, that text); Writer moves the cursor along
 
 
 def run(doc, ctx, action):
@@ -42,12 +42,14 @@ def _paragraphs(doc):
             yield p
 
 
-def _last_range(doc, vc):
-    """The text inserted last, if the cursor is still in it or at its end."""
-    cur = _last.get(doc.RuntimeUID)
+def _last_range(doc, vc=None):
+    """The text inserted last, if it is still there unchanged (and, with vc, if the cursor is still in it or at its end)."""
+    cur, text = _last.get(doc.RuntimeUID, (None, None))
     try:
-        if cur is None or cur.isCollapsed():
+        if cur is None or cur.getString() != text:
             return None
+        if vc is None:
+            return cur
         t, here = cur.getText(), vc.getEnd()
         if t.compareRegionStarts(cur, here) >= 0 and t.compareRegionEnds(cur, here) <= 0:
             return cur
@@ -79,8 +81,8 @@ def _target(doc, vc, a):
             raise c.ActionError("empty")
         return _cursor(vc)
     if t == "last":
-        cur = _last.get(doc.RuntimeUID)
-        if cur is None or cur.isCollapsed():
+        cur = _last_range(doc)
+        if cur is None:
             raise c.ActionError("not_found")
         return cur
     if t in ("word", "sentence"):
@@ -164,7 +166,7 @@ def insert_text(doc, vc, a):
     if not cur.isStartOfParagraph() and before.goLeft(1, True) and c.need_space(before.getString(), text[0]):
         cur.getText().insertString(cur, " ", False)
     cur.getText().insertString(cur, text.replace("\n", "\r"), True)        # \r = new paragraph, \n would be a line break
-    _last[doc.RuntimeUID] = cur
+    _last[doc.RuntimeUID] = (cur, cur.getString())
     vc.gotoRange(cur.getEnd(), False)
 
 

@@ -11,7 +11,10 @@ WORK="/tmp/vv-collabora-$PORT"          # per instance: jails and cache on the c
 install -d -o cool -g cool -m 0750 "$WORK" "$WORK/jails" "$WORK/cache"
 # Voice editing runs our installed scripts (scripts/collabora) inside the editor: that needs macros enabled, with security
 # level 3 = only scripts from the installation, never macros inside a document. VV_OFFICE_VOICE=0 turns all of it off.
-MACROS=true; [ "${VV_OFFICE_VOICE:-1}" = 0 ] && MACROS=false
+# The legacy-API notice hidden here would be about our own installed scripts. It is also the only warning that this API may be
+# removed: after a Collabora upgrade, run tests/test_office_scripts_*.py again.
+voice=(--o:security.enable_macros_execution=true --o:security.macro_security_level=3 --o:hide_legacy_script_warning=true)
+[ "${VV_OFFICE_VOICE:-1}" = 0 ] && voice=(--o:security.enable_macros_execution=false)
 opts=(
   --o:sys_template_path=/opt/cool/systemplate --o:child_root_path="$WORK/jails" --o:cache_files.path="$WORK/cache"
   --o:file_server_root_path=/usr/share/coolwsd
@@ -20,7 +23,7 @@ opts=(
   --o:storage.wopi.alias_groups[@mode]=groups
   --o:storage.wopi.alias_groups.group[0].host="http://127.0.0.1:$APP_PORT" --o:storage.wopi.alias_groups.group[0].host[@allow]=true
   --o:storage.wopi.max_file_size=52428800
-  --o:admin_console.enable=false --o:security.enable_macros_execution=$MACROS --o:security.macro_security_level=3
+  --o:admin_console.enable=false "${voice[@]}"
   --o:home_mode.enable=true --o:allow_update_popup=false --o:fetch_update_check=0
   --o:num_prespawn_children=1 --o:per_document.max_concurrency=2
   --o:logging.level=warning --o:zotero.enable=false

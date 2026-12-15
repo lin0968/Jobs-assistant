@@ -84,6 +84,8 @@ class Editor:
         from playwright.sync_api import sync_playwright
         env = {**os.environ, "VV_TEST_PASSWORD": "x", "VV_OFFICE": "1", "VV_OFFICE_TLS": "false", "VV_OFFICE_PORT": str(self.port),
                "VV_PORT": str(self.app_port), "VV_FAKE_THINK_S": "0.1", "VV_FAKE_SPEAK_S": "0.1", **self.env}
+        for port in (self.app_port, self.port):          # never join, and never clean up, somebody else's instance
+            assert socket.socket().connect_ex(("127.0.0.1", port)), f"port {port} is in use"
         (self.tmp / "data").mkdir(parents=True, exist_ok=True)
         for name, cmd in (("collabora", ["scripts/start_collabora.sh", str(self.app_port), str(self.port)]),
                           ("app", [sys.executable, "-I", "tests/ui_fake_server.py", str(self.app_port), str(self.tmp / "data/users.json")])):
@@ -93,7 +95,7 @@ class Editor:
             end = time.time() + 60
             for port in (self.app_port, self.port):
                 while socket.socket().connect_ex(("127.0.0.1", port)):
-                    assert time.time() < end, "app or Collabora did not start"
+                    assert time.time() < end and all(p.poll() is None for p in self.procs), "app or Collabora did not start"
                     time.sleep(0.2)
             os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
             self.pw = sync_playwright().start()
