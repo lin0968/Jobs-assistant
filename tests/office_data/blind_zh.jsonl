@@ -80,7 +80,7 @@
 {"text": "新增一張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide"}]}}
 {"text": "新增一張投影片，標題是產品介紹", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide", "title": "產品介紹"}]}}
 {"text": "標題寫年度報告", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_title", "text": "年度報告"}]}}
-{"text": "内容写三个重点", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_body", "text": "三个重点"}]}}
+{"text": "内容写Q3 sales report", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_body", "text": "Q3 sales report"}]}}
 {"text": "下一張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "next"}]}}
 {"text": "回到上一張投影片。", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "prev"}]}}
 {"text": "跳到第三張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": 3}]}}
