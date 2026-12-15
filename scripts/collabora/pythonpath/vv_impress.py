@@ -53,13 +53,24 @@ def _by_type(page, types):
     return next((sh for sh in _shapes(page) if sh.getShapeType() in types), None)
 
 
+def _plain(page):
+    """Ordinary text boxes from top to bottom (the boxes of our blank presentation load as such)."""
+    return sorted((sh for sh in _shapes(page) if sh.getShapeType() == "com.sun.star.drawing.TextShape"), key=lambda sh: sh.getPosition().Y)
+
+
 def _title(page):
-    return _by_type(page, TITLE)
+    """Title box, or the upper one of two plain boxes, or a single empty one."""
+    sh = _by_type(page, TITLE)
+    if sh is None and _by_type(page, BODY) is None:
+        plain = _plain(page)
+        sh = plain[0] if len(plain) > 1 or plain and _empty(plain[0]) else None
+    return sh
 
 
 def _body(page):
-    """Outline or subtitle box; without one the first other text box."""
-    return _by_type(page, BODY) or next((sh for sh in _shapes(page) if sh.getShapeType() == "com.sun.star.drawing.TextShape"), None)
+    """Outline or subtitle box, or the first plain box that is not the title."""
+    title = _title(page)
+    return _by_type(page, BODY) or next((sh for sh in _plain(page) if sh != title), None)
 
 
 def _selected(doc):
@@ -77,6 +88,25 @@ def _selected(doc):
         if hasattr(sh, "getShapeType"):
             return sh if _is_text(sh) else None
     return None
+
+
+def _dispatch(doc, ctx, command, **args):
+    import uno
+    props = []
+    for k, v in args.items():
+        p = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+        p.Name, p.Value = k, v
+        props.append(p)
+    helper = ctx.getServiceManager().createInstanceWithContext("com.sun.star.frame.DispatchHelper", ctx)
+    helper.executeDispatch(doc.getCurrentController().getFrame(), command, "", 0, tuple(props))
+
+
+def prepare(doc, ctx):
+    """End typing in a box: an open text edit keeps its own copy and would overwrite what we write. The box stays selected."""
+    sh = _selected(doc)
+    if sh is not None:
+        _dispatch(doc, ctx, ".uno:SelectObject")
+        doc.getCurrentController().select(sh)
 
 
 def _add(doc, page, kind, x, y, w, h):
@@ -154,10 +184,12 @@ def _new_slide(doc, ctx, a):
     pages, layout = doc.getDrawPages(), a.get("layout") or "title_content"
     if layout == "blank" and (a.get("title") or a.get("body")):
         layout = "title_content"
-    i = _index(doc)
-    page = pages.insertNewByIndex(i)                        # behind the current slide
-    page.Layout = LAYOUTS[layout]
-    _go(doc, page.Number - 1)
+    n = pages.getCount()
+    # the menu command (behind the current slide, the view moves there): pages.insertNewByIndex() cannot be undone
+    _dispatch(doc, ctx, ".uno:InsertPage", PageName="", WhatLayout=LAYOUTS[layout], IsPageBack=True, IsPageObj=True)
+    if pages.getCount() != n + 1:
+        raise ActionError("failed")
+    page = _page(doc)
     reset(doc)
     if a.get("title"):
         _fill(doc, _need_title(doc), a["title"])
@@ -192,12 +224,12 @@ def _delete_slide(doc, ctx, a):
 
 
 def _insert_text(doc, ctx, a):
-    """First free box of the slide (title, then body), or behind the text of the box in use."""
-    page, text, where = _page(doc), a["text"], a.get("where") or "cursor"
-    sh = _selected(doc) or (_auto(doc) if _last.get(doc.getURL()) is not None else None)
+    """Into the selected box, else the body (behind its text); after "title ..." the next text goes into the body too."""
+    text, where, sh = a["text"], a.get("where") or "cursor", _selected(doc)
     if sh is None:
-        free = [s for s in (_title(page), _body(page)) if s is not None and _empty(s)]
-        sh = free[0] if free else _need_body(doc)
+        sh = _auto(doc)
+        if sh is None or sh == _title(_page(doc)):
+            sh = _need_body(doc)
     if _empty(sh):
         return _fill(doc, sh, text)
     old = sh.getString()
@@ -286,6 +318,7 @@ def _clear_format(doc, ctx, a):
 def _read(doc, ctx, a):
     t = a.get("target") or "auto"
     boxes = _boxes(doc, {"target": "all"} if t == "auto" and _selected(doc) is None else a)      # the whole slide
+    boxes.sort(key=lambda sh: (sh.getPosition().Y, sh.getPosition().X))
     return {"text": common.cut("\n".join(sh.getString() for sh in boxes))}
 
 
@@ -310,4 +343,6 @@ def run(doc, ctx, action):
     fn = OPS.get(action.get("op"))
     if fn is None:
         raise ActionError("unsupported")
+    if action["op"] not in ("read", "info"):
+        prepare(doc, ctx)
     return fn(doc, ctx, action)
