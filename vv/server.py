@@ -39,6 +39,7 @@ from .images import ImageError, make_image_source
 from .llm import Turn
 from .commands import Executor as CommandExecutor, parse as parse_command
 from .commands.lists import ListStore
+from .commands.docs import DocsExecutor, parse_docs  # docs-commands
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
@@ -87,6 +88,7 @@ class State:
     music_on = CONFIG.music_enabled  # VV_MUSIC=0: no music detection at all (no card, no search)
     commands = CommandExecutor(lists=ListStore(data_dir_for(CONFIG.users_file)))  # vv/commands: timers, clock, calc, weather, lists
     commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
+    docs: DocsExecutor | None = None  # docs-commands: built on first use (_docs_executor)
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -394,6 +396,28 @@ def _remember(s: Session, user_text: str, reply: str) -> None:
     del s.history[: max(0, len(s.history) - 2 * CONFIG.history_turns)]
 
 
+def _docs_executor() -> DocsExecutor | None:  # docs-commands
+    """The document-command executor, built lazily; None while the document store (vv.docs) is not available."""
+    if S.docs is None:
+        try:
+            from .docs import DocStore   # C1 (docs-library branch)
+        except ImportError:
+            return None
+        try:
+            store, qa = DocStore(data_dir_for(S.users.path)), None
+            try:
+                from .docqa import DocQA   # C5 (docs-qa branch); optional
+                if S.assistant is not None and hasattr(getattr(S.assistant, "llm", None), "complete"):
+                    qa = DocQA(store, S.assistant.llm.complete)
+            except ImportError:
+                pass
+        except Exception:  # noqa: BLE001 - a broken store must not break normal chat turns
+            log.exception("document store unavailable")
+            return None
+        S.docs = DocsExecutor(store, qa=qa)
+    return S.docs
+
+
 @app.post("/api/turn")
 async def turn(request: Request,
                audio: UploadFile | None = File(None),
@@ -401,7 +425,8 @@ async def turn(request: Request,
                text: str = Form(""),
                speak: str = Form("1"),
                lang: str = Form(""),
-               music: str = Form("0")):
+               music: str = Form("0"),
+               printer: str = Form("")):  # docs-commands: desktop default printer name (optional)
     sess = require_session(request)
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
@@ -461,13 +486,22 @@ async def turn(request: Request,
                 reply_lang = "zh" if has_chinese(text) else ("hi" if re.search(r"[\u0900-\u097f]", text) else "en")
             music_lang = "zh" if reply_lang in ("zh", "nan") else "en"   # 台語 in Mandarin; es/hi fixed lines in English
             mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
-            if mem is None and S.commands_on:
+            # docs-commands: document commands after memory, before the other commands. "yes"/「好」/"cancel"
+            # are document answers only while a print (or delete-all, or a numbered choice) waits for this user.
+            dcmd, docs_ex = None, (_docs_executor() if mem is None and S.commands_on else None)
+            if docs_ex is not None:
+                known = await asyncio.to_thread(docs_ex.titles, sess.user)
+                dcmd = parse_docs(user_text, pending=docs_ex.has_pending(sess.user), known=known)
+            if dcmd is not None:
+                cmd = dcmd
+            elif mem is None and S.commands_on:
                 cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
             intent = await _music_intent(a, user_text) if S.music_on and mem is None and cmd is None else None
             if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
             elif cmd is not None:
-                result = await S.commands.run(cmd, music_lang, sess.user)
+                result = (await docs_ex.run(cmd, music_lang, sess.user, printer=printer.strip()[:200] or None)  # docs-commands
+                          if dcmd is not None else await S.commands.run(cmd, music_lang, sess.user))
                 yield _line(result.to_event())
                 gen = a.say(result.say, music_lang, speak=want_audio, t0=t0)
             elif intent is not None and intent.kind == "control":
@@ -495,7 +529,7 @@ async def turn(request: Request,
                     yield _line({"type": "done", "text": reply, "timings": tm})
                     log.info("turn: lang=%s voice=%s image=%s music=%s command=%s in_chars=%d out_chars=%d timings=%s %s",
                              lang or "auto", pcm is not None, frame is not None, intent is not None,
-                             cmd.kind if cmd is not None else "-",
+                             ("docs_" + cmd.op if dcmd is not None else cmd.kind) if cmd is not None else "-",  # docs-commands
                              len(user_text), len(reply), tm,
                              format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
         except asyncio.CancelledError:  # client went away
