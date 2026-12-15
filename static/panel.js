@@ -63,6 +63,16 @@
     "vvp.dev.preview": { en: "Camera preview", zh: "鏡頭預覽" },
     "vvp.dev.camNote": { en: "The preview runs only while this tab is open.", zh: "只有開著這個分頁時才會預覽。" },
     "vvp.dev.camFail": { en: "The camera could not be opened", zh: "無法開啟鏡頭" },
+    "vvp.prn.title": { en: "Printer", zh: "印表機" },
+    "vvp.prn.printer": { en: "Printer", zh: "印表機" },
+    "vvp.prn.none": { en: "No printers found", zh: "找不到印表機" },
+    "vvp.prn.duplex": { en: "Sides", zh: "單雙面" },
+    "vvp.prn.simplex": { en: "One-sided", zh: "單面" },
+    "vvp.prn.long": { en: "Double-sided (long edge)", zh: "雙面（長邊）" },
+    "vvp.prn.short": { en: "Double-sided (short edge)", zh: "雙面（短邊）" },
+    "vvp.prn.color": { en: "Colour", zh: "彩色" },
+    "vvp.prn.test": { en: "Print test page", zh: "列印測試頁" },
+    "vvp.prn.testOk": { en: "Test page sent", zh: "已送出測試頁" },
     // user tab
     "vvp.user.title": { en: "Profile", zh: "個人資料" },
     "vvp.user.username": { en: "User name", zh: "帳號" },
@@ -437,6 +447,7 @@
         h("label", { class: "row" }, h("span", { class: "sr-only", i18n: "vvp.dev.camera" }), dev.cam),
         dev.video, dev.camStatus,
         h("p", { class: "note", i18n: "vvp.dev.camNote" })));
+    if (window.vvPrint) buildPrinter(pane, window.vvPrint);
 
     if (!D) return;
     const p = D.current();
@@ -463,6 +474,53 @@
     if (mb) new MutationObserver(renderMute).observe(mb, { attributes: true, attributeFilter: ["aria-pressed"] });
     S.langRenders.push(renderMute, () => fillDevices(false));
     renderMute();
+  }
+
+  // Printer subsection (desktop app only: window.vvPrint, contract C4).
+  function buildPrinter(pane, P) {
+    const sel = h("select", { id: "vvPrinterSel", name: "vvPrinterSel" });
+    const duplex = h("select", { id: "vvPrinterDuplex", name: "vvPrinterDuplex" },
+      ["simplex", "long", "short"].map((v) => h("option", { value: v, i18n: `vvp.prn.${v}`, text: I ? I.t(`vvp.prn.${v}`) : v })));
+    const color = h("input", { type: "checkbox", id: "vvPrinterColor" });
+    const test = h("button", { type: "button", id: "vvPrinterTest", i18n: "vvp.prn.test" });
+    const status = h("p", { class: "vvp-status", id: "vvPrinterStatus", "aria-live": "polite" });
+    pane.append(h("div", { class: "vvp-group", id: "vvPrinterSection" },
+      h("h3", { i18n: "vvp.prn.title" }),
+      h("label", { class: "row" }, h("span", { class: "sr-only", i18n: "vvp.prn.printer" }), sel),
+      h("label", { class: "row" }, h("span", { i18n: "vvp.prn.duplex" }), duplex),
+      h("label", { class: "row" }, color, h("span", { i18n: "vvp.prn.color" })),
+      h("div", { class: "row" }, test), status));
+
+    const err = (e) => msg(status, String((e && (e.error || e.message)) || e || "failed"));
+    const save = async () => {
+      try { await P.setSettings({ printer: sel.value, duplex: duplex.value, color: color.checked }); msg(status, ""); }
+      catch (e) { err(e); }
+    };
+    (async () => {
+      try {
+        const [list, cur] = await Promise.all([P.listPrinters(), P.getSettings()]);
+        const printers = Array.isArray(list) ? list : [];
+        const st = cur || {};
+        sel.replaceChildren(...printers.map((p) => h("option", { value: p.name,
+          text: (p.displayName || p.name) + (p.status && !["idle", "ready", "unknown"].includes(p.status) ? ` (${p.status})` : "") })));
+        const def = printers.find((p) => p.isDefault);
+        sel.value = st.printer && printers.some((p) => p.name === st.printer) ? st.printer : (def ? def.name : sel.value);
+        if (["simplex", "long", "short"].includes(st.duplex)) duplex.value = st.duplex;
+        color.checked = !!st.color;
+        if (!printers.length) { sel.disabled = true; test.disabled = true; msg(status, "vvp.prn.none"); }
+      } catch (e) { err(e); }
+    })();
+    sel.addEventListener("change", save);
+    duplex.addEventListener("change", save);
+    color.addEventListener("change", save);
+    test.addEventListener("click", async () => {
+      test.disabled = true;
+      try {
+        const r = await P.testPage();
+        if (r && r.ok) msg(status, "vvp.prn.testOk", true); else err(r && r.error);
+      } catch (e) { err(e); }
+      test.disabled = false;
+    });
   }
 
   function renderMute() {

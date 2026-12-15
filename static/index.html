@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/music.css">
   <link rel="stylesheet" href="/static/panel.css"><!-- settings-v4 -->
   <link rel="stylesheet" href="/static/history_tabs.css"><!-- data-history -->
+  <link rel="stylesheet" href="/static/docs.css"><!-- docs-ui -->
   <script src="/static/vendor/ort.wasm.min.js" defer></script>
   <script src="/static/vendor/vad.bundle.min.js" defer></script>
   <script src="/static/i18n.js" defer></script>
@@ -20,6 +21,7 @@
   <script src="/static/sections.js" defer></script>
   <script src="/static/sections/cloud_camera.js" defer></script>
   <script src="/static/sections/cloud_drive.js" defer></script>
+  <script src="/static/docs.js" defer></script><!-- docs-ui -->
   <script src="/static/sections/documents.js" defer></script>
   <script src="/static/sections/smart_butler.js" defer></script>
   <script src="/static/clock.js" defer></script><!-- settings-v4 -->
@@ -73,6 +75,8 @@
         <ol id="log" class="log" aria-live="polite"></ol>
       </details>
       <form id="textForm" class="text-form" autocomplete="off">
+        <button id="docBtn" class="icon-btn" type="button" aria-label="Upload a document 上傳文件" title="Upload a document 上傳文件" data-i18n-aria="btn.docUpload" data-i18n-title="btn.docUpload"><span aria-hidden="true">📎</span></button>
+        <input id="docUpload" type="file" accept=".pdf,.docx,.xlsx,.pptx,.txt,.jpg,.jpeg,.png" multiple hidden>
         <input id="textInput" type="text" maxlength="1000" placeholder="Type a message… 輸入訊息…" aria-label="Message 訊息" data-i18n-placeholder="chat.placeholder" data-i18n-aria="chat.message">
         <button id="sendBtn" type="submit" data-i18n="btn.send">Send 送出</button>
       </form>

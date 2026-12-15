@@ -602,6 +602,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
   fd.append("speak", settings.speak ? "1" : "0");
   fd.append("music", music.isActive() ? "1" : "0");   // lets "next song" / 「下一首」 control the active song
   if (audio) fd.append("lang", C.speechLangParam(settings.language));
+  if (window.vvPrint && window.VVDocs) { const p = await VVDocs.printerName(); if (p) fd.append("printer", p); }   // docs-ui
   if (text && settings.language !== "auto") setHeard("");
   const thumb = image ? URL.createObjectURL(image) : null;
   const userLi = addMsg("user", text || "…", { thumb });
@@ -637,7 +638,8 @@ async function send({ audio, audioName, text, image, rest = null }) {
           if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0, mode: ev.mode };
           els.log.scrollTop = els.log.scrollHeight;
         } else if (ev.type === "command") {
-          if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
+          if (ev.action && ev.action.type === "docs") { if (window.VVDocs) VVDocs.apply(ev.action); }   // docs-ui
+          else if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
         } else if (ev.type === "music_control") {
           st.pendingControl = ev.action;   // carried out after the spoken "Next song." has finished
         } else if (ev.type === "delta") {
@@ -868,6 +870,22 @@ function musicControl(action) {
   else if (action === "stop") music.stop();
   else if (action === "pause") music.pause();
   else if (action === "resume") music.resume();
+}
+// ---------------------------------------------------------------- documents (docs.js): 📎 and drag-and-drop on the chat
+if (window.VVDocs) {
+  VVDocs.init({ go: (r) => VVSections.go(r) });
+  const docUpload = $("docUpload");
+  $("docBtn").addEventListener("click", () => docUpload.click());
+  docUpload.addEventListener("change", () => { const f = [...docUpload.files]; docUpload.value = ""; VVDocs.uploadFiles(f); });
+  const chat = $("chatPanel");
+  const hasFiles = (e) => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files"));
+  chat.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); chat.classList.add("vvd-dragover"); } });
+  chat.addEventListener("dragleave", (e) => { if (!chat.contains(e.relatedTarget)) chat.classList.remove("vvd-dragover"); });
+  chat.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); chat.classList.remove("vvd-dragover");
+    VVDocs.uploadFiles([...e.dataTransfer.files]);
+  });
 }
 // ---------------------------------------------------------------- sections (launcher and section pages, sections.js)
 // Leaving Home switches the microphone off (the assistant lives on Home); coming back restores listening.

@@ -18,3 +18,4 @@ dist/
 
 # UI v2 screenshots (viewed through Jupyter, not in git); Playwright browsers
 screenshots/
+screens-docs/
