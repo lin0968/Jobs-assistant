@@ -265,3 +265,17 @@ def test_impress_while_typing(editor):
     do.page.keyboard.press("Escape")
     do.page.wait_for_timeout(500)
     assert _ok(do({"op": "read", "target": "all"}))["text"] == typed + " voice"
+
+
+def test_calc_while_typing(editor):
+    """What is being typed into a cell is entered first; it must not overwrite the voice command's value afterwards."""
+    do = editor("Calc")
+    _ok(do({"op": "set_cell", "cell": "A1", "value": 1}))
+    do.page.locator("iframe.vv-office-frame").click(position={"x": 280, "y": 300})
+    do.page.wait_for_timeout(700)
+    cell = _ok(do({"op": "info", "what": "cell"}))["value"]
+    do.page.keyboard.type("77", delay=30)
+    do.page.wait_for_timeout(700)
+    assert _ok(do({"op": "set_cell", "value": 5}))["cell"] == cell
+    _ok(do({"op": "goto", "cell": "A1"}))
+    assert _ok(do({"op": "read", "range": f"{cell}:{cell}"}))["text"] == "5"

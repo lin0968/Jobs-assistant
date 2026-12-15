@@ -216,7 +216,12 @@ def _new_slide(doc, ctx, a):
 
 
 def _set_title(doc, ctx, a):
-    return _fill(doc, ctx, _need_title(doc), a["text"])
+    sh = _need_title(doc)
+    plain = sh.getShapeType() not in TITLE and _empty(sh)
+    out = _fill(doc, ctx, sh, a["text"])
+    if plain:                                               # an ordinary box (blank presentation) has body size
+        common.set_size(_whole(sh), {"abs": 40})
+    return out
 
 
 def _set_body(doc, ctx, a):
