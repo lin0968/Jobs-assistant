@@ -120,6 +120,7 @@ CASES = [
     ("writer", "行距改成1.5倍", [P(spacing=1.5)]), ("writer", "turn this into a bullet list", [P(list="bullet")]), ("writer", "undo the last three changes", [{"op": "undo", "count": 3}]), ("writer", "復原", [{"op": "undo"}]),
     ("writer", "把所有的蘋果換成香蕉", [{"op": "replace", "find": "蘋果", "with": "香蕉", "all": True}]), ("writer", "replace cat with dog", [{"op": "replace", "find": "cat", "with": "dog"}]), ("writer", "刪除最後一段", [{"op": "delete", "target": "last_paragraph"}]),
     ("writer", "插入一個三列四欄的表格", [{"op": "insert_table", "rows": 3, "cols": 4}]), ("writer", "insert a table with 2 columns and 5 rows", [{"op": "insert_table", "rows": 5, "cols": 2}]), ("writer", "close the document", [{"op": "close"}]),
+    ("writer", "把底線拿掉", [F(underline=False)]), ("writer", "turn the bold off", [F(bold=False)]), ("writer", "寫你好，字體24，紅色", [I("你好"), F(size={"abs": 24}, color=RED)]), ("writer", "標題的字體大小改成30", [F(target="title", size={"abs": 30})]),
     ("calc", "A1 輸入 100", [{"op": "set_cell", "cell": "A1", "value": 100}]), ("calc", "put 100 in A1 and 200 in A2", [{"op": "set_cell", "cell": "A1", "value": 100}, {"op": "set_cell", "cell": "A2", "value": 200}]),
     ("calc", "sum column B", [{"op": "formula", "fn": "sum", "range": "B:B"}]), ("calc", "B欄加總", [{"op": "formula", "fn": "sum", "range": "B:B"}]), ("calc", "在B11計算B1到B10的平均", [{"op": "formula", "fn": "average", "range": "B1:B10", "cell": "B11"}]),
     ("calc", "把A1到B10加粗", [F(range="A1:B10", bold=True)]), ("calc", "B欄改成台幣格式", [{"op": "number_format", "range": "B:B", "kind": "twd"}]), ("calc", "按B欄由大到小排序", [{"op": "sort", "by": "B", "desc": True}]),
@@ -176,3 +177,40 @@ def test_steals_nothing_from_other_commands():
 @pytest.mark.parametrize("lang", ["zh", "en"])
 def test_blind_sets_stay_solved(lang):
     assert [r["text"] for r in rows(lang) if judge(r) != "ok"] == []
+
+
+# --- misheard command words -------------------------------------------------------------------------------------------
+SUM_B = [{"op": "formula", "fn": "sum", "range": "B:B"}]
+A1_100 = [{"op": "set_cell", "cell": "A1", "value": 100}]
+HEARD = [
+    ("writer", "自放大兩倍", [F(size={"mul": 2})]), ("writer", "至終", [P(align="center")]), ("writer", "至中，", [P(align="center")]), ("writer", "把標題智中", [P(target="title", align="center")]), ("writer", "橡木符號", [P(list="bullet")]),
+    ("writer", "变成专案符号", [P(list="bullet")]), ("writer", "自型改成黑體", [F(font="Noto Sans CJK TC")]), ("writer", "家粗", [F(bold=True)]), ("writer", "鞋體", [F(italic=True)]), ("writer", "加低線", [F(underline=True)]),
+    ("writer", "富原", [{"op": "undo"}]), ("writer", "表提改成紅色", [F(target="title", color=RED)]), ("writer", "幻行", [{"op": "new_paragraph"}]), ("writer", "under line", [F(underline=True)]), ("writer", "bolt", [F(bold=True)]),
+    ("writer", "undue", [{"op": "undo"}]), ("writer", "make this bullet lists", [P(list="bullet")]), ("writer", "加粗，加粗，", [F(bold=True)]),
+    ("calc", "B蘭加總", SUM_B), ("calc", "加總B籃", SUM_B), ("calc", "B欄加總，B欄加總，", SUM_B), ("calc", "some of column B", SUM_B), ("calc", "B藍改成紅色", [F(range="B:B", color=RED)]),
+    ("calc", "基數入100", A1_100), ("calc", "積數入100", A1_100), ("calc", "A1書入100", A1_100), ("calc", "put 100 in A1s.", A1_100), ("calc", "put 100 in A one", A1_100),
+    ("calc", "write 10 in B1, 20 in B2 and 30 in B3", [{"op": "set_cell", "cell": f"B{i}", "value": 10 * i} for i in (1, 2, 3)]),
+    ("impress", "新增一張投影騙，標題是產品介紹", [{"op": "new_slide", "title": "產品介紹"}]),
+]
+
+
+@pytest.mark.parametrize("app,text,want", HEARD, ids=[f"{a}-{t}" for a, t, _ in HEARD])
+def test_heard_repair(app, text, want):
+    p = parse(text, app)
+    assert p is not None and norm(p.actions, app) == norm(want, app)
+
+
+def test_heard_repair_keeps_text_and_normal_sentences():
+    assert parse("寫至終", "writer").actions[0]["text"] == "至終"
+    assert parse("write bolt", "writer").actions[0]["text"] == "bolt"
+    for app, t in (("writer", "自己"), ("writer", "至終至少要有三個人"), ("writer", "他已經復員了"), ("writer", "the bolt is loose"), ("calc", "some columns are missing"), ("calc", "some people like it"), (None, "至終"), (None, "bolt")):
+        assert parse(t, app) is None, t
+
+
+def test_long_sentences_are_fast():
+    import time
+    t0 = time.perf_counter()
+    for app in ("writer", "calc", "impress", None):
+        for s in ("今天我們去公園玩，然後吃飯，再回家，" * 25, "then we went to the park and ate a big red apple, and " * 12, "寫" + "今天天氣很好，我們去公園玩。" * 35, "write " + "I like red and blue, and then we sum the numbers in it. " * 10):
+            parse(s + "結束", app)
+    assert time.perf_counter() - t0 < 4

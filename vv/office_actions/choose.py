@@ -45,6 +45,23 @@ def may_choose(text: str, app: str) -> bool:
             and detect_music_intent(t).kind not in ("music", "control") and bool(candidates(t, app)))
 
 
+# --- nothing matched at all: does the sentence still sound like an edit? (narrower words than _VOCAB, the chat is the alternative)
+_EDIT_WORDS = re.compile(
+    r"\b(?:bold\w*|italics?|underlin\w*|strikethrough|titles?|headings?|columns?|rows?|cells?(?! phones?)|slides?|fonts?|paragraphs?|bullets?"
+    r"|highlight\w*|align\w*|the text|text (?:size|colou?r)|enlarge|shrink|make\b.*\b(?:bigger|larger|smaller))\b"
+    r"|放大|縮小|缩小|置中|居中|加粗|粗體|粗体|斜體|斜体|底線|底线|標題|标题|段落|儲存格|储存格|單元格|单元格|投影片|幻燈片|幻灯片|符號|符号"
+    r"|(?<!名)字(?!典|幕)|(?<!專)(?<!专)[欄栏]|(?<![系排陳陈並并])列(?![出舉举印車车])", re.I)
+_ASKING = re.compile(r"[?？嗎吗]|\b(?:what|how|why)\b|告訴我|告诉我|介紹|介绍", re.I)
+
+
+def sounds_like_edit(text: str) -> bool:
+    """A short sentence with editing vocabulary that is not a question."""
+    t = (text or "").strip()
+    cjk = len(re.findall(r"[\u3400-\u9fff]", t))
+    short = cjk <= 25 if cjk else len(t.split()) <= 12
+    return short and len(t) <= MAX_SENTENCE and _EDIT_WORDS.search(t) is not None and not _ASKING.search(t) and not _QUESTION.search(t)
+
+
 _COLOR = re.compile(values.COLOR_EN + rf"|{values.COLOR_ZH[:-2]}色|(?<=[变成弄改换]){values.COLOR_ZH[:-2]}")
 _SIZES = (
     (re.compile(rf"({values.NE})\s*-?\s*(?:points?|pt)\b|\bsize\s+(?:to\s+|of\s+)?({values.NE})(?!\s*times)|({values.NZ})\s*号|(\d+)\s*点|(?:大小|字号|字级)\D{{0,3}}?({values.NZ})"), "abs"),

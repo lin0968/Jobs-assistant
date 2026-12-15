@@ -5,6 +5,7 @@ import re
 
 from .rules import Ask, checked, scan_actions, snap_spacing, where
 from .rules_en import _align, _bare, _cellact, _color, _const, _flag, _font, _font_other, _hl_color, _limit, _set, _size, _target, _verb, final_text, unq, value
+from .rules_heard import HEARD
 from .schema import col_num
 from .values import CELL, COLOR_ZH, FONT, FONT_OTHER, NZ, Z, cellref, col_letter, num, range_at, range_of
 
@@ -29,6 +30,7 @@ _T = [
     (r"(?:它|他|牠|她)(?:們)?|(?:這|那)(?:些|個|裡|邊|幾個)?(?:的)?(?:文字|字體|字型|字|內容)|(?:這|那)(?:個|些|裡|邊|樣)?", "auto", "pron"),
     (r"(?:文字|字體|字型|字元|字)(?!級|號)", "auto", "gen"),
 ]
+_T = [(rf"(?:{p})(?!(?<=字)[體型級號])", t, k) for p, t, k in _T]      # 「標題的字體」: 標題, not 標題的字
 _TRX = [(Z(p), t, k) for p, t, k in _T]
 _BADFIND = Z(r".*(?:音量|聲音|語言|語音|速度|名字|計時|鬧鐘|音樂|歌|燈|溫度|螢幕|畫面|相機|鏡頭|密碼|主題|設定|心情|提醒|單位|中文|英文|日文).*")
 
@@ -53,7 +55,11 @@ def target_of(o, f, app):
 
 
 def _neg(s, m):
-    s.neg = s.verb = True
+    if s.hl and not s.done():
+        s.fmt["highlight"] = "none"      # 「把螢光筆拿掉」
+        s.neg = s.strong = True
+        return True
+    return s.negate()
 
 
 def _dir(v):
@@ -96,7 +102,7 @@ def _to(s, m):
 _LIT = r"(?:一點點?|一些些?|點|些|一號|一級|一下|一咪咪)"
 _U = r"(?:號字?|級字?|點|pt|磅|px)"
 TOKENS = [(Z(p), fn) for p, fn in [
-    (r"取消|不要再?|去掉|拿掉|移除|去除|刪掉|關掉|不用|清掉|別|解除", _neg),
+    (r"取消掉?|不要再?|去掉|拿掉|移除|去除|刪掉|刪除|關掉|關閉|不用|清掉|清除|別|解除", _neg),
     (rf"(?:行距|行高|行間距)(?:改成|改為|設成|設為|設定為|設定成|調成|調整為|調到|變成|變|是|為|用|改)?\s*({NZ}|單|雙)倍?(?:行高)?", _spacing), (rf"({NZ}|單|雙)倍?(?:的)?(?:行距|行高)", _spacing),
     (rf"(?:放大|變大|加大|擴大|增大|調大|大)(?:到|成|為|了)?(?:原來的|原本的|現在的)?\s*({NZ})\s*倍(?:大)?", _size("mul", _mul)),
     (rf"(?:縮小|變小|減小|調小|小)(?:到|成|為|了)?\s*({NZ})\s*倍", _size("mul", lambda m: round(1 / (2 if num(m[1]) == 1 else num(m[1]) or 99), 3))),
@@ -109,7 +115,7 @@ TOKENS = [(Z(p), fn) for p, fn in [
     (rf"(?:放大|縮小|變大|變小|調大|調小|加大|增加)?(?:到|成|為)\s*({NZ})\s*{_U}?", _size("abs", lambda m: num(m[1]))),
     (rf"(?:放大|加大|變大|調大|增大|擴大|弄大)(?:{_LIT})?|大{_LIT}|(?:更|再)大(?:{_LIT})?", _size("add", lambda m: 2)),
     (rf"(?:縮小|減小|變小|調小|弄小)(?:{_LIT})?|小{_LIT}|(?:更|再)小(?:{_LIT})?", _size("add", lambda m: -2)),
-    (rf"(?:(?:字體|字型|文字|字)?的?(?:大小|字級|字號|尺寸))(?:改成|改為|設成|設為|設定為|設定成|調成|調整成|調整為|調到|變成|換成|是|為|到|用|改|設|變)?\s*({NZ})\s*{_U}?", _size("abs", lambda m: num(m[1]))),
+    (rf"(?:(?:字體|字型|文字|字)?的?(?:大小|字級|字號|尺寸)|字體|字型|字)(?:改成|改為|設成|設為|設定為|設定成|調成|調整成|調整為|調到|變成|換成|是|為|到|用|改|設|變)?\s*({NZ})\s*{_U}?", _size("abs", lambda m: num(m[1]))),
     (rf"({NZ})\s*(?:{_U})(?:的?字(?:體)?)?(?:大小)?", _size("abs", lambda m: num(m[1]))),
     (r"加粗體?|粗體字?|變粗|粗一點|用粗|粗黑體|粗(?:的)?(?=$|[\s,、的並且和跟加])|bold", _flag("bold")), (r"斜體字?|變斜|傾斜|斜(?:的)?(?=$|[\s,、])|italics?", _flag("italic")),
     (r"刪除線|(?:畫|劃)掉|中線|strikethrough", _flag("strike")), (r"(?:加|畫|劃)?(?:上|個|一條)*(?:底線|下劃線|下畫線)|underline", _flag("underline")),
@@ -125,23 +131,23 @@ TOKENS = [(Z(p), fn) for p, fn in [
     (r"(?:標題|heading)\s*([一二三123])(?:的?(?:樣式|格式))?|(?:第)?([一二三123])\s*[級階層](?:的)?(?:標題|heading)", _style),
     (r"(?:副|小|子|次)標題|(?:大|主)?標題(?:樣式|格式)?", _as_title),
     (r"(?:一般|普通|正常|預設)的?(?:文字|內文|段落|樣式|字)?|(?:內文|正文|本文)(?:樣式|格式)?", lambda s, m: _const("para", "style", "normal")(s, m) if s.app == "writer" else False),
-    (r"(?:項目)?(?:符號|圓點)(?:清單|列表)?|項目(?:清單|列表|符號)|(?:無序)(?:清單|列表)|條列式?|點列式?|bullet(?:s| list| points?)?", _const("para", "list", "bullet")),
+    (r"(?:項目)?(?:符號|圓點)(?:清單|列表)?|(?:項目|專案)(?:清單|列表|符號)|(?:無序)(?:清單|列表)|條列式?|點列式?|bullet(?:s| list| points?)?", _const("para", "list", "bullet")),
     (r"(?:數字|編號|有序|號碼)的?(?:清單|列表|項目)|(?:自動)?編號", _const("para", "list", "number")), (r"清單|列表", lambda s, m: s.para.update(list="none") if s.neg and s.app != "calc" else False),
-    (r"(?:改|變|換|設定?|調整?|弄|做|標|轉|調整|修改|變更|更改|格式化)(?:成|為|到|作)(?:是)?", _to), (r"(?:設|當|用)(?:作|成|為|做)|使用", _to),
-    (r"改|變|換|設定|設|調整|調|弄|塗|用|加上|加|套用|套|讓|使|做|修改|變更|更改|轉|放|顯示|應用|畫|移", _verb), (r"成|為", _set("to")),
+    (r"(?:改|變|恢復|還原|換)回(?:成|到)?", _to), (r"(?:改|變|換|設定?|調整?|弄|做|標|轉|調整|修改|變更|更改|格式化)(?:成|為|到|作)(?:是)?", _to), (r"(?:設|當|用)(?:作|成|為|做)|使用", _to),
+    (r"加入|改|變|換|設定|設|調整|調|弄|塗|用|加上|加|套用|套|讓|使|做|修改|變更|更改|轉|放|顯示|應用|畫|移", _verb), (r"成|為", _set("to")),
     (r"(?:字體|字型|文字|字)?的?(?:顏色|色彩|字色)", lambda s, m: _set("colored")(s, m)), (r"(?:字體|字型|文字|字)?的?(?:大小|字級|字號|尺寸)", _set("sized")),
     *[(p, _target(t, k)) for p, t, k in _T],
     (r"把|將|的|地|也|都|再|更|並且|並|而且|和|跟|與|以及|及|還有|同時|且|又|樣式|格式|效果|一下|起來|上|是|要|全都|然後|對齊|個|到|在|一點|請|幫我|文字|字", lambda s, m: None),
     (NZ, _bare),
 ]]
-_UNK = Z(r"(?:把|將)\s*(.{1,20}?)\s*((?:改成|變成|設成|設為|改為|變為|變|加|標成|弄|換成|用|調成|調|改|放|置中|斜體|粗體|縮|的(?:字|顏色|大小)).*)")
+_UNK = Z(r"(?:(?:把|將)|(?=.{1,8}?(?:改成|改為|設成|設為|標成)))\s*(.{1,20}?)\s*((?:改成|變成|設成|設為|改為|變為|變|加|標成|弄|換成|用|調成|調|改|放|置中|斜體|粗體|縮|的(?:字|顏色|大小)).*)")
 
 
 def attrs(o, f, app, loose=False):
     r = scan_actions(o, f, app, TOKENS, loose)
     if r or app != "writer":
         return r
-    if (m := _UNK.fullmatch(f)) and not _BADFIND.match(m[1]):
+    if (m := _UNK.fullmatch(f)) and not _BADFIND.match(m[1]) and not HEARD.fullmatch(m[1]):
         r = scan_actions(o[m.start(2):], "它" + m[2], app, TOKENS) if False else scan_actions(o[m.start(2):], m[2], app, TOKENS)
         if r and all(a["op"] in ("format", "para") and a["target"] == "auto" for a in r):
             return [{**a, "target": "text", "find": unq(o[m.start(1):m.end(1)])} for a in r]
@@ -252,7 +258,7 @@ def command(o, f, app):
             if not m:
                 continue
             x = m[a].strip()
-            if _BADFIND.match(x) or _BADFIND.match(m[b]) and rx is not REPL3 or (x[0] != '"' and target_of(o, x, app)) or re.search(Z(r"標題|顏色|大小|字體|字型|欄|列").pattern, x) or len(x) > 30:
+            if HEARD.fullmatch(x) or _BADFIND.match(x) or _BADFIND.match(m[b]) and rx is not REPL3 or (x[0] != '"' and target_of(o, x, app)) or re.search(Z(r"標題|顏色|大小|字體|字型|欄|列").pattern, x) or len(x) > 30:
                 return None
             if rx is REPL4 and (len(x) > 10 or re.match(Z(r"[我你他她它這那請]").pattern, x)):
                 return None
@@ -411,7 +417,7 @@ def _insert(m):
 # --- Impress ---------------------------------------------------------------------------------------------------------
 _SL2 = r"(?:投影片|幻燈片|簡報|slide|頁)"
 I_NEW = Z(rf"(?:新增|加入|加上|加|插入|建立|增加|開|做|再加|多加|再來)(?:一|1)?(?:張|頁|個)?\s*(?:新的?)?\s*(空白|標題|只有標題|標題(?:和|與|及|跟)內容)?(?:的)?\s*{_SL2}?(?:頁)?"
-          r"(?:[,\s]*(?:標題|題目|主題)(?:是|為|叫做?|寫|用|:|設為|設成)?[:,\s]*(.+?))??(?:[,\s。]*(?:內容|內文|正文|文字)(?:是|為|寫|用|:|設為|放)?[:,\s]*(.+))?")
+          r"(?:[,\s]*(?:(?:標題|題目|主題)(?:是|為|叫做?|寫|用|:|設為|設成)?|叫做?|名為)[:,\s]*(.+?))??(?:[,\s。]*(?:內容|內文|正文|文字)(?:是|為|寫|用|:|設為|放)?[:,\s]*(.+))?")
 I_NEW2 = Z(rf"(?:新增|加入|加|插入|建立|增加|做)(?:一|1)?(?:張|頁|個)?\s*(?:標題(?:是|為|叫做?)?|叫做?|名為|關於)\s*(.+?)\s*的\s*(?:新)?{_SL2}")
 I_TITLE = Z(rf"(?:把|將)?\s*(?:這張|這頁|這一頁|這一張|目前)?(?:{_SL2})?(?:的)?\s*(?:標題|題目)\s*(?:改成|改為|設成|設為|設定為|設定成|變成|換成|寫上?|寫成|打上?|輸入|填入?|是|為|叫做?|:|改)[:,\s]*(.+)|(?:寫|輸入|加上?|加入|新增|設定?)(?:一個)?標題[:,\s]*(.+)")
 I_TITLE2 = Z(r"在?標題(?:框|欄)?(?:裡面|裡|中|上)?(?:寫上?|輸入|打上?|加上?|填)[:,\s]*(.+)|(?:把|將)\s*(.+?)\s*(?:放|寫|填|打)(?:到|在|進|入)標題(?:裡|中|上|框)?")

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from . import rules_en as en
 from . import rules_zh as zh
 from .rules import ASK, Ask
+from .rules_heard import keeps_text, repair
 from .schema import MAX_ACTIONS, ActionError, validate
 from .values import Z, fold, is_zh
 
@@ -90,18 +91,18 @@ def _chain(o, f, app, prev=None, depth=0):
         whole = _inherit(prev, r) if r else None
     except Ask as e:
         ask = e
-    if app == "calc" and prev and prev[-1]["op"] == "set_cell" and (m := en.C_PUT3.fullmatch(f.rstrip(" .。!"))):
-        return en._cellact(en.cellref(m[2]), o[m.start(1):m.end(1)])
+    if r := _follow(o, f, app, prev):
+        return r
     if len(f) < 600:
         r = _literal_fmt(o, f, app) if not whole else None
         if r:
             return r
         for m in _SEP.finditer(f):
             a, b = f[:m.start()], f[m.end():]
-            if not a.strip() or not b.strip(" .。!?") or (f[m.start()] == "." and m.end() == m.start() + 1 and m.end() < len(f)) or a.count('"') % 2:
+            if not a.strip() or not b.strip(" .。!?") or len(b) > 150 or (f[m.start()] == "." and m.end() == m.start() + 1 and m.end() < len(f)) or a.count('"') % 2:
                 continue
             try:
-                left = _single(o[:m.start()], a, app)
+                left = _follow(o[:m.start()], a, app, prev) or _single(o[:m.start()], a, app)
                 if not left or isinstance(left, dict):
                     continue
                 left = _inherit(prev, left)
@@ -122,6 +123,13 @@ def _chain(o, f, app, prev=None, depth=0):
     if ask:
         raise ask
     return _literal(o, f, app)
+
+
+def _follow(o, f, app, prev):
+    """"put 100 in A1 and 200 in A2": the second part has no verb."""
+    if app == "calc" and prev and prev[-1]["op"] == "set_cell" and (m := en.C_PUT3.fullmatch(f.rstrip(" .。!"))):
+        return en._cellact(en.cellref(m[2]), o[m.start(1):m.end(1)])
+    return None
 
 
 def _literal_fmt(o, f, app):
@@ -198,8 +206,30 @@ def _result(r, app) -> Parsed | None:
     return Parsed("actions", app, actions=acts)
 
 
+_TWICE = re.compile(r"(.{2,}?)(?:[\s,.。!?、]+\1)+[\s,.。!?、]*|(.{3,}?)\2+[\s,.。!?、]*")
+
+
+def _once(text: str) -> str:
+    """Speech recognition may return the same phrase twice: 「B欄加總，B欄加總，」."""
+    t = text.strip()
+    m = _TWICE.fullmatch(fold(t)) if len(t) <= 200 else None
+    return t[:m.end(1) if m[1] else m.end(2)] if m else t
+
+
 def parse(text: str, app: str | None, pending: bool = False) -> Parsed | None:
+    text = _once(text or "")
+    p = _parse(text, app, pending)
+    if p is None and app and len(text or "") <= 120 and (fixed := repair(text, app)):
+        p = _parse(fixed, app, False)
+        if p and not (p.kind == "actions" and keeps_text(p.actions, text)):
+            return None
+    return p
+
+
+def _parse(text: str, app: str | None, pending: bool) -> Parsed | None:
     o = (text or "").strip()
+    if app == "calc":      # "put 100 in A1s": a plural or possessive s heard after the last cell
+        o = re.sub(r"(?i)(\b[a-z]{1,2}\d{1,5})['’]?s(?=[\s.!?,，。]*$)", r"\1", o)
     if not o or len(o) > 8000:
         return None
     f = fold(o)

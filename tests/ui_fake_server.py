@@ -38,7 +38,7 @@ class SlowFake(FakeAssistant):
         text = {"zh": "這是什麼東西？", "en": "What is this?", "nan": "這是啥物？"}[lang]
         return Transcript(text, lang, len(pcm) / 16000, 0.01)
 
-    async def reply(self, text, image, history, speak=True, t0=None, language=None):
+    async def reply(self, text, image, history, speak=True, t0=None, language=None, memory=""):
         await asyncio.sleep(THINK)
         out = "This is a test reply from the fake model." if language == "en" else "這是假模型的測試回答。"
         for part in (out[: len(out) // 2], out[len(out) // 2:]):

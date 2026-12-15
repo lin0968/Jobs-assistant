@@ -13,7 +13,7 @@ from conftest import login
 import vv.server as server
 from vv.commands.docs import DocsExecutor
 from vv.office_actions import session as sess_mod
-from vv.office_actions.choose import candidates, choose, may_choose
+from vv.office_actions.choose import candidates, choose, may_choose, sounds_like_edit
 from vv.office_actions.compose import clean, compose
 from vv.office_actions.parse import Parsed
 from vv.office_actions.schema import validate
@@ -34,7 +34,7 @@ class Page:
         old = server.S.office_voice
         monkeypatch.setattr(old, "enabled", True)
         self.voice = old
-        for d in (old._pending, old._waiting, old._used):
+        for d in (old._pending, old._waiting, old._used, old._opened):
             d.clear()
         monkeypatch.setattr(sess_mod, "parse", self._parse)
 
@@ -301,8 +301,12 @@ def test_compose_inserts_a_draft(page, doc, monkeypatch):
     spec = {"request": "write a paragraph about tea", "lang": "en", "length": "paragraph", "where": "cursor"}
     page.says("write a paragraph about tea", "compose", compose=spec)
     ev, said = page.turn("write a paragraph about tea", doc)
-    assert ev[0]["actions"] == [{"op": "insert_text", "text": "Tea is nice.", "where": "cursor"}]
+    assert ev[0]["actions"] == [{"op": "insert_text", "text": "Tea is nice.", "where": "new_paragraph"},
+                                {"op": "para", "target": "last", "style": "normal"}, {"op": "clear_format", "target": "last"}]
     assert said == "Draft inserted. Say undo to remove it." and asked[0][1] == spec["request"]
+    page.says("write about tea", "compose", app="impress", compose=spec)
+    ev, _ = page.turn("write about tea", {**doc, "app": "impress"})
+    assert ev[0]["actions"] == [{"op": "insert_text", "text": "Tea is nice.", "where": "cursor"}]
     page.answer = {"ok": False, "error": "failed"}
     assert "didn't work" in page.turn("write a paragraph about tea", doc)[1]
 
@@ -410,7 +414,7 @@ def test_choice_is_a_number_of_our_own_candidates(page, doc, monkeypatch):
     ev, said = page.turn(text, doc)
     assert ev[0]["type"] == "office_actions" and ev[0]["actions"] == first and said == "Done."
     monkeypatch.setattr(page.c.fake, "complete", _fixed("0"))
-    assert page.turn(text, doc)[1] == "好的。"
+    assert page.turn(text, doc)[1] == "I didn't catch that edit. Please say it another way."
     assert page.turn(text)[1] == "好的。"                  # no document open: never asked
 
 
@@ -466,3 +470,87 @@ def test_real_parser_end_to_end(page, doc, monkeypatch):
     assert types(page.turn("list my documents", doc)[0])[0] == "command"
     assert types(page.turn("set a timer for 5 minutes", doc)[0])[0] == "command"
     assert types(page.turn("open Calc", doc)[0])[0] == "office"
+
+
+# ---------------------------------------------------------------- the chat model never claims an edit
+def chats(page):
+    return [c for c in page.c.fake.calls if "text" in c]
+
+
+def test_chat_model_is_told_that_it_cannot_edit(page, doc, monkeypatch):
+    monkeypatch.setattr(server, "memory_prompt", lambda *a: "REMEMBERED")
+    page.turn("who wrote Hamlet", doc)
+    note = chats(page)[-1]["memory"]
+    assert note.startswith("REMEMBERED\n\n") and "cannot change it" in note and "Please say it another way." in note
+    page.turn("誰寫了紅樓夢", doc)
+    assert "也不能修改它" in chats(page)[-1]["memory"] and "請換個說法" in chats(page)[-1]["memory"]
+    page.turn("who wrote Hamlet")                          # no document: the prompt is unchanged
+    assert chats(page)[-1]["memory"] == "REMEMBERED"
+    monkeypatch.setattr(server, "memory_prompt", lambda *a: "")
+    page.turn("who wrote Hamlet")
+    assert "memory" not in chats(page)[-1]
+
+
+def test_unclear_edit_does_not_reach_the_chat_model(page, doc, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    stored = []
+    monkeypatch.setattr(server, "record_turn", lambda *a, **k: stored.append(a))
+    for text, want in (("文字放大到剛剛好", "我沒聽懂要怎麼改，請換個說法。"), ("put a fresh column over there", "I didn't catch that edit. Please say it another way.")):
+        ev, said = page.turn(text, doc)
+        assert types(ev) == ["delta", "done"] and said == want
+        assert text not in caplog.text
+    assert chats(page) == [] and stored == [] and caplog.text.count("command=office_voice") == 2
+    page.turn("put a fresh column over there")              # no document open: normal chat
+    assert len(chats(page)) == 1 and len(stored) == 1
+
+
+def test_office_turns_are_not_chat_context(page, doc):
+    page.turn(page.says("make it bold", actions=[{"op": "format", "bold": True}]), doc)
+    page.turn("put a fresh column over there", doc)
+    page.turn("who wrote Hamlet", doc)
+    assert chats(page)[-1]["history"] == 0
+    page.turn("and when", doc)
+    assert chats(page)[-1]["history"] == 2
+
+
+@pytest.mark.parametrize("text", ["文字縮小到剛好", "把它置中看看", "這裡加粗一下啦", "標題弄漂亮", "多一欄", "第二列弄掉", "儲存格塗滿", "投影片換一下", "加上符號",
+                                  "jazz up the title", "another column please", "Fix that row.", "tidy the cells", "swap the slides", "a nicer font",
+                                  "split this paragraph", "bullet it", "make everything slightly bigger", "bold please"])
+def test_sounds_like_an_edit(text):
+    assert sounds_like_edit(text)
+
+
+@pytest.mark.parametrize("text", ["標題是什麼意思", "要怎麼放大？", "這個字可以放大嗎", "what is a column", "How do I add a row?", "is that a title", "why is bold text heavier",
+                                  "我的名字是小明", "列出三個台灣的城市", "你好", "tell me a joke", "my cell phone is broken", "who wrote Hamlet", "介紹投影片的歷史",
+                                  "我昨天晚上和朋友一起去看電影然後回家寫了很多很多的字最後累到睡著了", "I went to the library and read a very long book about the history of the title page",
+                                  ""])
+def test_normal_chat_sentences(text):
+    assert not sounds_like_edit(text)
+
+
+def test_office_event_says_when_voice_editing_is_off(page, monkeypatch):
+    assert "voice" not in page.turn("open Writer")[0][0]
+    monkeypatch.setattr(page.voice, "enabled", False)
+    ev = page.turn("open Writer")[0][0]
+    assert ev["type"] == "office" and ev["voice"] is False and ev["file_id"]
+
+
+def test_fresh_document_gets_the_long_timeout_until_its_first_answer(page, monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(page.voice, "clock", lambda: t[0])
+    page.says("write hello", actions=HELLO)
+    ms = lambda d: next(e for e in page.turn("write hello", d)[0] if e["type"] == "office_actions")["timeout_ms"]  # noqa: E731
+    new = lambda: {"app": "writer", "file_id": page.turn("open Writer")[0][0]["file_id"]}  # noqa: E731
+    a = new()
+    page.answer = {"ok": False, "error": "timeout"}
+    assert ms(a) == 45000                                   # still loading: the next command waits as long
+    page.answer = {"ok": True, "results": []}
+    t[0] += 20
+    assert ms(a) == 45000 and ms(a) == 12000                # answered once: normal from now on
+    b = new()
+    t[0] += 60
+    assert ms(b) == 12000
+    c = new()
+    assert page.voice._timeout_ms("another-session", c["file_id"]) == 12000
+    d = page.turn("write hello")[0][0]                      # opened by the command itself and answered
+    assert ms({"app": "writer", "file_id": d["file_id"]}) == 12000

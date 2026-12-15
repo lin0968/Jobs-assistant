@@ -541,6 +541,14 @@ async def turn(request: Request,
 
     page_origin = request.headers.get("origin") or str(request.base_url).rstrip("/")   # office: postMessage origin
 
+    voice_on = S.commands_on and S.office.enabled and S.office_voice.enabled   # office-voice
+
+    async def open_office(app_: str, lang_: str) -> dict:
+        ev = await S.office.open_new(app_, sess.user, lang_, page_origin)
+        if ev.get("file_id"):
+            S.office_voice.opened(sess.token, ev["file_id"])     # a command that comes soon waits for the editor to load
+        return ev if voice_on else {**ev, "voice": False}      # the card hides its "say what to change" hint
+
     async def events():
         t0 = time.perf_counter()
         user_text, reply, intent, mem, asr_s, cmd, office, voice = text, "", None, None, None, None, None, None
@@ -570,7 +578,7 @@ async def turn(request: Request,
                 dcmd = parse_docs(user_text, pending=docs_ex.has_pending(sess.user), known=known)
             # office-voice: editing the open document comes before the document commands; only "yes"/「好」 etc. answers
             # whichever question is newer (print, or a destructive edit)
-            voice_on, doc = S.commands_on and S.office.enabled and S.office_voice.enabled, None
+            doc = None
             if voice_on:
                 asked = S.office_voice.take_pending(sess.token)   # any sentence ends an open question
                 if mem is None and office is None:
@@ -587,16 +595,18 @@ async def turn(request: Request,
                 voice = await S.office_voice.choose(user_text, doc, a.complete)
             intent = (await _music_intent(a, user_text)
                       if S.music_on and mem is None and cmd is None and office is None and voice is None else None)
+            if doc is not None and voice is None and cmd is None and intent is None:
+                voice = S.office_voice.unclear(user_text, doc)   # not to the chat model: it would claim a change
             if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
             elif office is not None:
-                ev_office = await S.office.open_new(office, sess.user, music_lang, page_origin)
+                ev_office = await open_office(office, music_lang)
                 yield _line(ev_office)
                 gen = a.say(ev_office["say"], music_lang, speak=want_audio, t0=t0)
             elif voice is not None:
                 async with aclosing(S.office_voice.run(
                         voice, token=sess.token, user=sess.user, lang=music_lang, doc=doc, complete=getattr(a, "complete", None),
-                        open_new=lambda app_: S.office.open_new(app_, sess.user, music_lang, page_origin))) as steps:
+                        open_new=lambda app_: open_office(app_, music_lang))) as steps:
                     async for ev in steps:
                         if isinstance(ev, Say):
                             line = ev
@@ -619,6 +629,8 @@ async def turn(request: Request,
                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)
             else:
                 block = await asyncio.to_thread(memory_prompt, data_dir, sess.user)
+                if doc is not None:
+                    block = S.office_voice.chat_memory(block, music_lang)
                 gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang,
                               **({"memory": block} if block else {}))
             async for ev in gen:
@@ -644,7 +656,8 @@ async def turn(request: Request,
             yield _line({"type": "error", "message": "Something went wrong. Please try again."})
         finally:
             if user_text and reply:
-                _remember(sess, user_text, reply)
+                if voice is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
+                    _remember(sess, user_text, reply)
                 if intent is None and mem is None and cmd is None and office is None and voice is None:   # music, command and memory-command turns are not stored
                     record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 

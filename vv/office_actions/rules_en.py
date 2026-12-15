@@ -69,7 +69,7 @@ def _verb(s, m):
 
 
 def _neg(s, m):
-    s.neg = s.verb = True
+    return s.negate()
 
 
 def _set(k, v=True):
@@ -155,7 +155,10 @@ def _by(s, m):
 
 
 def _bare(s, m):
-    if not (s.to or s.sized) or s.app == "calc" and not s.sized:
+    if not (s.to or s.sized):
+        if not (s.verb and s.tkind == "pron" and 8 <= num(m.group(0)) <= 144):
+            return False
+    if s.app == "calc" and not s.sized:
         return False
     return s.size("abs", num(m.group(0)))
 
@@ -185,7 +188,7 @@ _BIG, _SMALL = r"(?:bigger|larger|greater|big|large)", r"(?:smaller|tinier|small
 _AS = r"(?: as (?:it is(?: now)?|now|before|it was|that))?"
 TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
     (r"turn off|switch off|take off|take away|get rid of|remove|clear|don't make|do not make|no longer|not|no|without|cancel|stop", _neg),
-    (r"un-?bold", _flag("bold", False)), (r"un-?underline", _flag("underline", False)), (r"un-?italici[sz]e", _flag("italic", False)),
+    (r"off|away", lambda s, m: s.negate() if s.done() else False), (r"un-?bold", _flag("bold", False)), (r"un-?underline", _flag("underline", False)), (r"un-?italici[sz]e", _flag("italic", False)),
     (rf"(?:(?:line )?spacing (?:to |of |at )?(?:be )?({NE})(?: lines?)?)", _spacing), (rf"({NE})(?:[- ]line)?[- ](?:line )?spac(?:ed|ing)", _spacing),
     (r"double[- ](?:line )?spac(?:e|ed|ing)|(?:line )?spacing (?:to )?double", _const("para", "spacing", 2)), (r"single[- ](?:line )?spac(?:e|ed|ing)|(?:line )?spacing (?:to )?single", _const("para", "spacing", 1)),
     (r"(?:one and a half|one-and-a-half|1\.5)(?: line)? spac(?:ed|ing)|(?:line )?spacing (?:to )?one and a half", _const("para", "spacing", 1.5)),
@@ -220,8 +223,8 @@ TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
     (r"(?:a |an |the |as |into )*(?:sub-? ?heading|sub-? ?title)", _const("para", "style", "heading2")),
     (r"(?:(?:a|an|the|as|into|main|big|document|page) )*(title|heading|headline)(?: style)?", _as_style),
     (r"(?:a |the |as )*(?:(?:normal|plain|regular|standard|ordinary)(?: (?:body )?(?:text|paragraph|style))?|body text)", _const("para", "style", "normal")),
-    (r"(?:a |an |the |as )*(?:bullet(?:ed)?[- ]?(?:points?)?(?: list)?|bullets|unordered list)(?: style)?", _const("para", "list", "bullet")),
-    (r"(?:a |an |the |as )*(?:number(?:ed)? list|numbering|ordered list|numbered)", _const("para", "list", "number")),
+    (r"(?:a |an |the |as )*(?:bullet(?:ed)?[- ]?(?:points?)?(?: lists?)?|bullets|unordered lists?)(?: style)?", _const("para", "list", "bullet")),
+    (r"(?:a |an |the |as )*(?:number(?:ed)? lists?|numbering|ordered lists?|numbered)", _const("para", "list", "number")),
     (r"(?:a |the )*list(?: formatting)?", lambda s, m: s.para.update(list="none") if s.neg and s.app != "calc" else False),
     (rf"({FONT})(?: (?:font|typeface))?", _font), (FONT_OTHER, _font_other),
     (r"make|turn|set|change|paint|let|have|give|put|use|apply|switch|convert|format|mark|start|render|show|add|adjust|do|want", _verb),
@@ -393,7 +396,7 @@ _KIND = r"(percent(?:age)?s?|%|(?:new )?taiwan(?:ese)? dollars?|nt ?\$|nt dollar
 C_PUT = R(rf"{_V} (?:(?:the )?(?:number|value|text|word|words) )?((?:(?! (?:in|into|to|at) (?:cell )?{CELL}).)+?) (?:in|into|to|at|inside|on) (?:the )?(?:cell )?({CELL})")
 C_PUT2 = R(rf"(?:in|into|at) (?:the )?(?:cell )?({CELL}),? (?:{_V}|please {_V}) (?:the )?(?:(?:number|value|text|word) )?(.+)")
 C_SET = R(rf"(?:(?:set|change|make|update) )?(?:the )?(?:value of )?(?:cell )?({CELL})(?:'s value)? (?:to|equals?|=|as|is|should be|equal to|:) ?(?:the )?(?:(?:number|value|text|word) )?(.+)")
-C_PUT3 = R(rf"(.+?) (?:in|into) (?:cell )?({CELL})")
+C_PUT3 = R(rf"((?:(?! (?:in|into) (?:cell )?{CELL}).)+?) (?:in|into) (?:cell )?({CELL})")
 C_FN = R(rf"(?:(?:insert|calculate|compute|find|get|give me|show(?: me)?|add|put|do|work out|tell me|what(?:'s| is)|make|create|enter|write|place) )?(?:me )?(?:the |a )?({_FNW})(?: (?:value|formula|up|number|total|function))*(?: (?:of|for|in|from|on|the))*(?: (?:all )?(?:the )?(?:numbers|values|entries|cells|data|figures)(?: (?:in|of|from))?)? ?(.*?)")
 C_ADDUP = R(r"(?:add|sum|total|tally)(?: up)?(?: (?:all )?(?:the )?(?:numbers|values|cells|figures)(?: (?:in|of|from))?)? ?(.*?)(?: (?:up|together))?")
 C_OUT = R(rf"(.+?),? (?:(?:and )?(?:put|write|place|store|show|insert)(?: (?:it|the result|that|the answer|the total|the sum))? )?(?:in|into|at|to) (?:cell )?({CELL})")
@@ -401,7 +404,7 @@ C_OUT2 = R(rf"(?:in|into) (?:cell )?({CELL}),? (.+)")
 C_FMT = R(rf"(?:format|show|display|set|make|turn|change|convert)(?: the (?:format|numbers) (?:of|in))? ?(.*?)(?: format)? (?:as|to|into|in|with|a) (?:an? )?{_KIND}(?: (?:format|values?|formatting|numbers?))?(?:,? (?:with|and|to) ({NE}|no) (?:decimals?|decimal (?:places?|digits?)|digits?))?")
 C_FMT3 = R(rf"(?:format|show|display|set|make|round) ?(.*?) (?:with|to) ({NE}|no) (?:decimals?|decimal (?:places?|digits?))")
 C_FMT4 = R(rf"(?:use |apply )?{_KIND} (?:format(?:ting)?)(?: (?:for|to|on|in) (.+))?")
-C_WIDTH = R(rf"(?:make|set|change|adjust|auto-?(?:fit|size)|resize|widen|fit)(?: the)?(?: width of)? ?(.*?)(?:'s)?(?: width| wider| automatically| auto-?fit| fit| to fit(?: the (?:content|text))?| to (?:auto(?:matic)?))*(?: (?:to |= ?)?({NE}) ?(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?)(?: wide)?)?")
+C_WIDTH = R(rf"(?:make|set|change|adjust|auto[- ]?(?:fit|size)|resize|widen|fit)(?: the)?(?: width of)? ?(.*?)(?:'s)?(?: width| wider| automatically| auto-?fit| fit| to fit(?: the (?:content|text))?| to (?:auto(?:matic)?))*(?: (?:to |= ?)?({NE}) ?(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?)(?: wide)?)?")
 C_SORT = R(r"(?:sort|order|arrange)(?: (?:it|this|the (?:data|table|sheet|rows|list|cells)|everything|them))?(?: ?(.+?))??(?: (?:by|on|according to|based on) (?:the )?(?:values? (?:in|of) )?(.+?))??(?:,? ?(?:in )?((?:from )?(?:ascending|a to z|a-z|(?:smallest|lowest|low|small|least)(?: (?:to|first) ?(?:the )?(?:largest|highest|high|large|big)?)?)|(?:from )?(?:descending|z to a|z-a|(?:largest|highest|biggest|high|large|big|most)(?: (?:to|first) ?(?:the )?(?:smallest|lowest|low|small)?)?)|reverse)(?: order)?)?")
 C_INS = R(rf"(?:insert|add|create|make|put(?: in)?) (?:(a|an|another|one|{NE}) )?(?:new |empty |blank |more |extra )*(rows?|columns?)(?: (?:here|at|above|below|under|before|after|to the (?:left|right) of|(?:on|to) the (left|right)(?: of)?|as|over))*(?: ?(.+))?")
 C_DEL = R(rf"(?:delete|remove|erase|get rid of|drop) (?:(?:this|the(?: current)?|that|current|the selected) (row|column)s?|(.+))")
@@ -432,13 +435,13 @@ def _rng(o, f):
     f = re.sub(r"^(?:all )?(?:the )?(?:numbers|values|cells|data) (?:in|of|from) ", "", f.strip())
     if not f or re.fullmatch(r"(?:it|this|that|them|these|those|here|the selection|(?:the |this |these |my )?(?:selected |current )*(?:cells?|range|numbers?|values?|selection|data|column|row|area))", f):
         return (None,)
-    r = range_of(f)
+    r = range_of(f) or (range_of("column " + f) if re.fullmatch(r"[a-z]", f) else None)
     return (r,) if r else None
 
 
 def formula(o, f):
     cell = None
-    if m := C_OUT2.fullmatch(f):
+    if (m := C_OUT2.fullmatch(f)) and not re.match(r"(?:write|type|enter|put) \S+$", m[2]):
         cell, f = cellref(m[1]), m[2]
     for rx in (C_FN, C_ADDUP):
         m = rx.fullmatch(f)
@@ -619,7 +622,7 @@ def _lines(s):
 # --- free text: literal or written by the model ------------------------------------------------------------------------
 WRITE = R(r"(?:write down|write|type in|type out|type|key in|jot down|dictate)\b(?: (?:out|down))?[:,]? ?")
 INS = R(r"(?:insert|add|put|enter|append|include)(?: in)? (?:(?:the |this |some )?(?:words?|text|sentence|phrase|line|following(?: text)?)\b[:,]? ?(?:saying |that says |reading )?|(?=\"))")
-PUT = R(r"(?:insert|put|enter|add) (.+?) (?:in(?:to|side)?|to|at (?:the )?(?:end|bottom) of) (?:the |this |my )?(?:document|text|page|doc|file)")
+PUT = R(r"(?:insert|put|enter|add) (.+?) (?:in(?:to|side)?|to|at (?:the )?(?:end|bottom) of) (?:the |this |my )?(?:document|text|page|doc|file)|(?:insert|put|enter|add) (.+?) at the (?:very )?(?:end|bottom)")
 LEAD = R(r"(?:(?:the |this |some )?(?:(?:following )?(?:words?|text|sentence|phrase|line)|following)(?: (?:saying|that says))?(?:[:,] ?| (?=[\"']))|this[:,] ?|the (?:words?|text|sentence|phrase) (?!is |of |about |in |on )|[:,] ?)")
 _NOUN = (r"(?:paragraphs?|letters?|e-?mails?|poems?|haikus?|stor(?:y|ies)|summar(?:y|ies)|essays?|lists?|introductions?|intros?|reports?|articles?|speech|speeches|notes?|messages?|"
          r"descriptions?|conclusions?|outlines?|recipes?|sentences?|invitations?|blog posts?|posts?|reviews?|announcements?|agendas?|proposals?|biograph(?:y|ies)|bios?|cover letters?|memos?|"
@@ -631,7 +634,7 @@ CODE = R(r".*\b(?:python|javascript|java|c\+\+|sql|html|css|bash|shell|code|func
 JUNK = R(r"(?:(?:some )?(?:python |computer )?(?:code|programs?|poems|stories|songs|essays|letters|music)[?]?$|it|that|this|them|something|anything|what i (?:say|said|tell)|what you|like|in (?:chinese|english|spanish|taiwanese|mandarin)|back|off|well|better|properly|about it|again|faster|here|there|a file|of|2 diabetes|the (?:document|file))\b(?: (?:down|again|please|here|in|there|out))*[?]?$|(?:of|off|like|back to)\b")
 END = R(r"(.+?),? (?:(?:at|to|on) the (?:very )?(?:end|bottom)(?: of (?:the|this|my) (?:document|page|text|file))?|(?:(?:in|on|as) a (?:new|separate|fresh) (?:paragraph|line)|on the next line)|(?:in(?:to|side)?|on|to) (?:the|this|my) (?:document|doc|page|writer|file|slide|text)|in (?:writer|impress)|here|at the cursor|(?:for me|please|thank you|thanks))[.!]?")
 PRE_END = R(r"(?:(?:at|to) the (?:very )?(?:end|bottom)(?: of the (?:document|page|text))?|(?:in|on) a (?:new|separate) (?:paragraph|line)|on the next line|(?:here|in (?:the|this) document))[, ]+(?=(?:write|type|add|insert|put|enter)\b)")
-SUFFIX = R(r"(.+?),? ((?:in|with|as|using)(?: (?:a|an|the))? .{2,60})$")
+SUFFIX = R(r"(.+?),? ((?:in|with|as|using)(?: (?:a|an|the))? .{2,60}|centered|centred|underlined|italicized|bolded)$")
 HEADING = R(r"(?:write|add|insert|type|put|create|make)(?: in)? (?:a |an |the |another )?(?:(?:(?:level|heading) )?(1|2|3|one|two|three) ?)?(?:(main |big |new |document |section )?(title|heading|headline|sub-?heading|subtitle))(?: (1|2|3|one|two|three))?(?:[:,] ?| (?:saying|called|that says|named|titled|reading|with the text|with the words) | (?=\"))(.+)")
 
 
@@ -666,9 +669,10 @@ def literal(o, f, app, opened=True):
         if not m:
             if app == "calc" and (m := re.match(r"(?:enter|put|insert|input|fill in) (?=\S)", f)) and not re.match(r"(?:a|an|the|another|new|on|some|my|up|down|away) ", f[m.end():]):
                 pass
-            elif app != "calc" and (put := PUT.fullmatch(f)) and not re.match(r"(?:a|an|the|another|new|today's) ", put[1]):
-                wh = "end" if re.search(r"(?:end|bottom) of", f) else wh
-                t = final_text(o[put.start(1):put.end(1)])
+            elif app != "calc" and (put := PUT.fullmatch(f.rstrip(" .!"))) and not re.match(r"(?:a|an|the|another|new|today's|it|this|that)\b", put[1] or put[2]):
+                wh = "end" if re.search(r" at (?:the )?(?:very )?(?:end|bottom)(?: of|$)", f.rstrip(" .!")) else wh
+                g = 1 if put[1] else 2
+                t = final_text(o[put.start(g):put.end(g)])
                 return checked([{"op": "insert_text", "text": t, "where": wh}], app)
             else:
                 return None

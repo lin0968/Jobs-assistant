@@ -20,7 +20,7 @@ from typing import AsyncIterator, Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from .choose import choose
+from .choose import choose, sounds_like_edit
 from .compose import compose
 from .parse import Parsed, parse
 from .schema import APPS, ActionError, is_destructive, validate
@@ -29,6 +29,7 @@ log = logging.getLogger("vision-voice.office")
 
 CONFIRM_S = 60                   # a question waits this long for "yes"
 TIMEOUT_MS, OPEN_TIMEOUT_MS = 12_000, 45_000
+FRESH_S = 60                     # a document opened this recently may still be loading: OPEN_TIMEOUT_MS
 GRACE_S = 2.0                    # the page reports its own timeout first
 RATE_LIMIT, RATE_WINDOW_S = 40, 60.0
 MAX_RESULT_BYTES = 64 * 1024
@@ -50,7 +51,14 @@ DRAFT = ("草稿寫好了，說「復原」可以刪掉。", "Draft inserted. Sa
 NO_DRAFT = ("我寫不出這段文字，請換個說法再試一次。", "I couldn't write that text. Please try again.")
 CANCELLED = ("好，不做了。", "OK, I won't.")
 TOO_MANY = ("指令太多了，請稍等一下。", "That's a lot of commands. Please wait a moment.")
-UNCLEAR = ("你想怎麼改？", "What should I change?")
+UNCLEAR = ("我沒聽懂要怎麼改，請換個說法。", "I didn't catch that edit. Please say it another way.")
+# system note for a normal chat turn while a document is open: the chat model cannot edit and must not claim it did
+CHAT_NOTE = (
+    "使用者在編輯器裡開著一份文件。你看不到這份文件，也不能修改它。絕對不要說你已經修改、新增、刪除或將要修改文件裡的任何東西。"
+    "如果使用者像是要你修改文件，只要簡短回答：「" + UNCLEAR[0] + "」其他問題照常回答。",
+    "The user has a document open in the editor. You cannot see it and you cannot change it. Never say that you changed, added or "
+    "removed anything in it, or that you will. If the user seems to ask for a change in the document, only answer briefly: "
+    "\"" + UNCLEAR[1] + "\" Answer all other questions normally.")
 YES_NO = ("請說「好」或「取消」。", "Say yes or no.")
 
 _FN = {"sum": ("總和", "sum"), "average": ("平均", "average"), "min": ("最小值", "minimum"), "max": ("最大值", "maximum"),
@@ -126,6 +134,14 @@ def question(actions: list, lang: str) -> str:
     return f"要{'，並'.join(out)}嗎？{YES_NO[0]}" if zh else f"Shall I {' and '.join(out)}? {YES_NO[1]}"
 
 
+def draft(app: str, text: str) -> list:
+    """A model-written text. In Writer its own plain paragraph: it must not take over the look of the line above."""
+    if app != "writer":
+        return [{"op": "insert_text", "text": text}]
+    return [{"op": "insert_text", "text": text, "where": "new_paragraph"}, {"op": "para", "target": "last", "style": "normal"},
+            {"op": "clear_format", "target": "last"}]
+
+
 def _num(v) -> str:
     if isinstance(v, float):
         return f"{v:.12g}"
@@ -197,6 +213,7 @@ class OfficeVoice:
         self.clock = clock               # same clock as DocsExecutor: which question is newer
         self._pending: dict[str, Pending] = {}          # session token -> the destructive command waiting for "yes"
         self._waiting: dict[str, _Waiting] = {}         # command id -> the turn waiting for the page
+        self._opened: dict[str, tuple[str, float]] = {}  # file id -> (session, time opened) until its first answer
         self._used: dict[str, deque] = {}               # user -> times of the last commands
 
     # ---------------------------------------------------------------- state
@@ -206,6 +223,15 @@ class OfficeVoice:
         for k in [k for k, p in self._pending.items() if now - p.created > CONFIRM_S]:
             del self._pending[k]
         return self._pending.pop(token, None)
+
+    def opened(self, token: str, file_id: str) -> None:
+        now = self.clock()
+        self._opened = {k: v for k, v in self._opened.items() if now - v[1] < FRESH_S}
+        self._opened[file_id] = (token, now)
+
+    def _timeout_ms(self, token: str, file_id: str) -> int:
+        owner, t = self._opened.get(file_id, ("", 0.0))
+        return OPEN_TIMEOUT_MS if owner == token and self.clock() - t < FRESH_S else TIMEOUT_MS
 
     def allow(self, user: str) -> bool:
         now, q = self.clock(), self._used.setdefault(user, deque())
@@ -243,6 +269,16 @@ class OfficeVoice:
         actions = await choose(text, doc["app"], complete)
         return Command(Parsed("actions", doc["app"], actions)) if actions else None
 
+    @staticmethod
+    def unclear(text: str, doc: dict) -> Command | None:
+        """Nothing matched, but it sounds like an edit: say so instead of letting the chat model claim a change."""
+        return Command(Parsed("ask", doc["app"])) if sounds_like_edit(text) else None
+
+    @staticmethod
+    def chat_memory(block: str, lang: str) -> str:
+        """The memory block of a normal chat turn plus the note about the open document."""
+        return "\n\n".join(x for x in (block, _t(CHAT_NOTE, lang)) if x)
+
     # ---------------------------------------------------------------- running
     async def run(self, cmd: Command, *, token: str, user: str, lang: str, doc: dict | None,
                   open_new: Callable[[str], Awaitable[dict]], complete) -> AsyncIterator[dict | Say]:
@@ -258,15 +294,13 @@ class OfficeVoice:
             log.info("office voice: rate limit")
             yield say(TOO_MANY)
             return
-        timeout, done = TIMEOUT_MS, None
+        timeout, done = None, None
         if p.kind == "confirm":
             app, file_id, actions = cmd.pending.app, cmd.pending.file_id, cmd.pending.actions
         else:
             app = p.app or (doc["app"] if doc else "writer")
             try:
-                spec = p.compose or {}
-                draft = [{"op": "insert_text", "text": "x", "where": spec.get("where") or "cursor"}]
-                actions = validate(p.actions if p.kind == "actions" else draft, app)
+                actions = validate(p.actions if p.kind == "actions" else draft(app, "x"), app)
             except ActionError as e:
                 log.warning("office voice: refused: %s", e)
                 yield say(ERRORS["bad_action" if p.kind == "actions" else "unsupported"])
@@ -286,11 +320,12 @@ class OfficeVoice:
                     return
                 file_id, timeout = ev["file_id"], OPEN_TIMEOUT_MS
             if p.kind == "compose":
-                text = await compose(complete, spec)
+                text = await compose(complete, p.compose or {})
                 if not text:
                     yield say(NO_DRAFT)
                     return
-                actions, done = validate([{**draft[0], "text": text}], app), say(DRAFT)
+                actions, done = validate(draft(app, text), app), say(DRAFT)
+        timeout = timeout or self._timeout_ms(token, file_id)
         cid, t0 = secrets.token_hex(8), time.perf_counter()
         self._waiting[cid] = w = _Waiting(token, asyncio.get_running_loop().create_future())
         try:
@@ -301,6 +336,8 @@ class OfficeVoice:
                 res = {"ok": False, "error": "timeout", "results": []}
         finally:
             self._waiting.pop(cid, None)
+        if res["error"] != "timeout":
+            self._opened.pop(file_id, None)      # loaded
         log.info("office voice: app=%s ops=%s result=%s wait=%.2fs", app, _ops(actions), res["error"] or "ok", time.perf_counter() - t0)
         yield say(ERRORS[res["error"]]) if not res["ok"] else done or spoken(actions, res["results"], lang)
 
