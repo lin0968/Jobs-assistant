@@ -108,3 +108,19 @@ object-src 'none'; ... frame-ancestors 'none'` plus `X-Frame-Options: DENY` on e
   back to English) are registered from docs.js with `VVI18n.add` (base keys in i18n.js must have es/hi).
 - 📎 in the composer and drag-and-drop on the chat upload to the library (the photo button is unchanged).
 - Footer privacy text (en/zh) now says documents stay until deleted, unencrypted on the server disk.
+
+## Tests
+- `node --test tests/js/`: 132 pass (18 in tests/js/docs.test.js).
+- `tests/test_docs_ui_browser.py`: 9 browser tests (fake models, port 7875, fake /api/docs via route interception,
+  static docs/pdf.js files served from disk and `'self'` added to frame-src in the test only, until the server
+  registration above is merged). Full pytest: 952 passed, 25 skipped, 1 xfailed.
+- Screenshots: `python scripts/docs_screens.py` -> `screens-docs/` (git-ignored).
+
+## Deferred / open questions (filled in)
+- pdf.js `cmaps/` and `standard_fonts/` not vendored: Chinese PDFs with non-embedded CID fonts may preview with
+  wrong glyphs. Adding them needs `cMapUrl`/`cMapPacked` and another route.
+- Browser print path: headless Chromium has no PDF viewer, so `iframe.contentWindow.print()` after load is not
+  verified in the e2e (only the iframe src). Check by hand in Chrome/Firefox/Edge once the server headers land.
+- Upload error toasts for 413/415/422/507 are unit-covered (keys) but not exercised in the browser test.
+- es/hi texts for docs.* fall back to English; the footer privacy line mentions documents in en/zh only.
+- Rename and the delete confirmations use window.prompt/confirm (simple; a styled dialog later).
