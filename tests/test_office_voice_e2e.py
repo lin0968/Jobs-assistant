@@ -201,7 +201,8 @@ def test_impress(session):
     s = session("impress1")
     s.do("open Impress")
     s.do("set the title to Quarter four", "set_title")
-    assert "Quarter four" in s.read().slide_text(0)
+    d = s.read()
+    assert d.slide_text(0).strip() == "Quarter four" and len(d.slides[0]) == 2     # into the title box, no extra box
     s.do("add a slide titled Sales", "new_slide")
     d = s.read()
     assert len(d.slides) == 2 and "Sales" in d.slide_text(1) and "Sales" not in d.slide_text(0)
