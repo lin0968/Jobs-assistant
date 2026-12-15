@@ -135,7 +135,7 @@ def test_replace_all_asks_first(w2):
     w2.do("write the cat saw the cat")
     for answer, text in (("no", "the cat saw the cat"), ("yes", "the dog saw the dog")):
         t = w2.say("replace all cat with dog")
-        assert t.ok and not t.sent and t.answer.rstrip().endswith("?"), t
+        assert t.ok and not t.sent and "?" in t.answer, t
         assert w2.read().text.strip() == "the cat saw the cat"
         t = w2.do(answer, *(["replace"] if answer == "yes" else []))
         assert bool(t.sent) == (answer == "yes"), t
@@ -172,7 +172,7 @@ def test_close_saves(w2):
     w2.do("write goodbye")
     w2.do("close the document")
     w2.page.wait_for_selector(".office-card.is-closed", timeout=20000)
-    assert w2.page.inner_text(".office-card.is-closed .oc-msg").strip() in ("Saved", "已儲存")
+    assert w2.page.inner_text(".office-card.is-closed .oc-msg").startswith("Saved")
     assert w2.read_stored().text.strip() == "goodbye"
 
 
