@@ -237,7 +237,7 @@ def test_impress_undo_is_exact(editor):
     _ok(do({"op": "insert_text", "text": "First line"}))
     _ok(do({"op": "insert_text", "text": "voice"}))
     _ok(do({"op": "format", "size": {"abs": 40}}))
-    for text, size in (("My title\nFirst line voice", "18"), ("My title\nFirst line", "18"), ("My title", "18")):
+    for text, size in (("My title\nFirst line voice", "18"), ("My title\nFirst line", "18"), ("My title", "40")):     # at last the body is empty: size of the title
         _ok(do({"op": "undo"}))
         assert _ok(do({"op": "read"}))["text"] == text
         assert _ok(do({"op": "info", "what": "size"}))["value"] == size
@@ -265,6 +265,13 @@ def test_impress_while_typing(editor):
     do.page.keyboard.press("Escape")
     do.page.wait_for_timeout(500)
     assert _ok(do({"op": "read", "target": "all"}))["text"] == typed + " voice"
+    do.page.locator("iframe.vv-office-frame").dblclick(position={"x": 290, "y": 293})
+    do.page.wait_for_timeout(700)
+    do.page.keyboard.type("QQ", delay=30)
+    do.page.wait_for_timeout(700)
+    assert "QQ" in _ok(do({"op": "read", "target": "all"}))["text"]
+    _ok(do({"op": "undo"}))                                                      # takes back the typing, nothing else
+    assert _ok(do({"op": "read", "target": "all"}))["text"] == typed + " voice"
 
 
 def test_calc_while_typing(editor):
@@ -278,4 +285,13 @@ def test_calc_while_typing(editor):
     do.page.wait_for_timeout(700)
     assert _ok(do({"op": "set_cell", "value": 5}))["cell"] == cell
     _ok(do({"op": "goto", "cell": "A1"}))
+    assert _ok(do({"op": "read", "range": f"{cell}:{cell}"}))["text"] == "5"
+    do.page.locator("iframe.vv-office-frame").click(position={"x": 280, "y": 320})
+    do.page.wait_for_timeout(700)
+    other = _ok(do({"op": "info", "what": "cell"}))["value"]
+    assert other not in (cell, "A1")
+    do.page.keyboard.type("88", delay=30)
+    do.page.wait_for_timeout(700)
+    _ok(do({"op": "undo"}))                                                      # ended the editor session before prepare()
+    assert do({"op": "read", "range": f"{other}:{other}"})["error"] == "empty"
     assert _ok(do({"op": "read", "range": f"{cell}:{cell}"}))["text"] == "5"
