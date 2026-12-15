@@ -29,8 +29,28 @@ test("cardModel: labels, token and error cards", () => {
   for (const s of Object.values(O.STRINGS)) assert.ok(s.en && s.zh);
 });
 
-test("closeMessages: saves before closing", () => {
-  const m = O.closeMessages().map((s) => JSON.parse(s));
-  assert.deepEqual(m.map((x) => x.MessageId), ["Host_PostmessageReady", "Action_Save", "Action_Close"]);
-  assert.deepEqual(m[1].Values, { DontTerminateEdit: false, DontSaveIfUnmodified: true, Notify: false });
+test("saveMessages: asks for a confirmed save and does not close yet", () => {
+  const m = O.saveMessages().map((s) => JSON.parse(s));
+  assert.deepEqual(m.map((x) => x.MessageId), ["Host_PostmessageReady", "Action_Save"]);
+  assert.equal(m[1].Values.Notify, true);
+});
+
+test("saveResult: the editor's answer", () => {
+  const r = (Values) => O.saveResult(JSON.stringify({ MessageId: "Action_Save_Resp", Values }));
+  assert.equal(r({ success: true }), "sent");
+  assert.equal(r({ success: false, result: "unmodified" }), "unmodified");
+  assert.equal(r({ success: false, result: { type: "string", value: "unmodified" } }), "unmodified");
+  for (const v of [{ success: false, errorMsg: "savefailed" }, { success: "yes" }, {}, undefined]) assert.equal(r(v), "failed");
+  for (const other of [null, 5, "", "Action_Save_Resp", JSON.stringify({ MessageId: "App_LoadingStatus", Values: { success: true } }),
+    JSON.stringify({ MessageId: "Doc_ModifiedStatus", note: "Action_Save_Resp" })]) assert.equal(O.saveResult(other), null);
+});
+
+test("savedState: saved only when our server stored it", () => {
+  const b = { stored: 1, failed: 0, last_ok: true };
+  assert.equal(O.savedState("sent", b, b), null);
+  assert.equal(O.savedState("sent", b, { stored: 2, failed: 0, last_ok: true }), true);
+  assert.equal(O.savedState("sent", b, { stored: 1, failed: 1, last_ok: false }), false);
+  assert.equal(O.savedState("failed", b, { stored: 2, failed: 0, last_ok: true }), false);
+  assert.equal(O.savedState("unmodified", b, b), true);
+  assert.equal(O.savedState("unmodified", b, { stored: 1, failed: 1, last_ok: false }), false);
 });

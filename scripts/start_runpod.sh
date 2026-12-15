@@ -15,7 +15,11 @@
 # Python: the app runs from a copy of .venv on the container disk (scripts/local_venv.py; made once per pod
 # start, ~2 min, then reused), falling back to .venv on the network volume. VV_LOCAL_VENV=0 disables the copy.
 #
-# Testing only: VV_APP_CMD (command instead of the app), VV_PORT, VV_RESTART_BASE_S, VV_STOP_TIMEOUT_S,
+# VV_OFFICE=1 (environment or runpod.env): before the app, install Collabora from the /workspace cache if needed and
+# start it on 127.0.0.1:$VV_OFFICE_PORT (9980), log logs/collabora.log. If that fails, the reason is noted in the app
+# log and the app starts without the office feature. A stop ends Collabora first, so open documents can be saved.
+#
+# Testing only: VV_OFFICE_INSTALL_CMD, VV_OFFICE_START_CMD, VV_APP_CMD (command instead of the app), VV_PORT, VV_RESTART_BASE_S, VV_STOP_TIMEOUT_S,
 # VV_RUN_DIR, VV_LOG_DIR.
 set -uo pipefail
 
@@ -92,6 +96,42 @@ rotate_logs() {
   mv -f "$LOG" "$LOG.1"
 }
 
+# ---- office (Collabora), see docs/OFFICE.md. Never fatal: every failure ends in "starting without the office feature".
+OFFICE_PORT="${VV_OFFICE_PORT:-9980}"
+office_pid() { pidof_file "$RUN/collabora.pid" collabora; }
+office_answers() { curl -sf -o /dev/null -m 2 "http://127.0.0.1:$OFFICE_PORT/office/hosting/discovery"; }
+office_start() {   # 0 = Collabora is running and answers
+  local pid log="$LOGDIR/collabora.log" job
+  [[ "$OFFICE_PORT" =~ ^[0-9]+$ ]] || { note "office: bad VV_OFFICE_PORT"; return 1; }
+  if [[ -n "$(office_pid)" ]]; then office_answers && return 0; office_stop; fi
+  if (exec 3<>"/dev/tcp/127.0.0.1/$OFFICE_PORT") 2>/dev/null; then
+    note "office: port $OFFICE_PORT is used by another process"; return 1; fi
+  note "office: installing Collabora if needed"
+  # own session and waited for in the background: a stop signal does not interrupt dpkg and is still handled at once
+  setsid timeout 300 bash -c "${VV_OFFICE_INSTALL_CMD:-bash scripts/install_collabora.sh}" > "$log" 2>&1 < /dev/null 9>&- & job=$!
+  wait "$job" || { (( stopping )) || note "office: install failed; see $log"; return 1; }
+  VV_PORT="$PORT" setsid bash -c "exec ${VV_OFFICE_START_CMD:-bash scripts/start_collabora.sh $PORT $OFFICE_PORT}" >> "$log" 2>&1 < /dev/null 9>&- & pid=$!
+  write_pid "$pid" "$RUN/collabora.pid"
+  for _ in $(seq 1 60); do
+    (( stopping )) && return 1
+    alive "$pid" || break
+    office_answers && { note "office: Collabora is running (pid $pid, port $OFFICE_PORT)"; return 0; }
+    sleep 0.5 9>&-
+  done
+  note "office: Collabora did not start; see $log"
+  office_stop
+  return 1
+}
+office_stop() {    # SIGINT: Collabora saves the open documents through the app, then exits
+  local pid; pid="$(office_pid)"
+  if [[ -n "$pid" ]]; then
+    kill -INT "$pid" 2>/dev/null
+    for _ in $(seq 1 16); do alive "$pid" || break; sleep 0.5 9>&-; done
+    kill -KILL -- "-$pid" 2>/dev/null
+  fi
+  rm -f "$RUN/collabora.pid"
+}
+
 supervise() {
   exec 9>"$RUN/supervisor.lock"
   flock -n 9 || exit 0                     # another supervisor holds the lock
@@ -99,12 +139,17 @@ supervise() {
   rotate_logs
   note "supervisor started (pid $$, port $PORT)"
   stopping=0; app_pid=""
-  trap 'stopping=1; alive "$app_pid" && kill -TERM "$app_pid"' TERM INT HUP
+  trap 'stopping=1; office_stop; alive "$app_pid" && kill -TERM "$app_pid"' TERM INT HUP
   crashes=()
   while :; do
+    office=0
+    if [[ "${VV_OFFICE:-0}" == 1 ]]; then
+      if office_start; then office=1; elif (( ! stopping )); then note "office: starting the app without the office feature"; fi
+    fi
+    if (( stopping )); then note "stopped before the app was started"; break; fi
     note "starting app"
     # 9>&-: children must not inherit the lock, or a leftover would block the next supervisor
-    VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 9>&- &
+    VV_OFFICE="$office" VV_OFFICE_PORT="$OFFICE_PORT" VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 9>&- &
     app_pid=$!
     write_pid "$app_pid" "$RUN/app.pid"
     while :; do
@@ -135,6 +180,7 @@ supervise() {
     sleep "$pause" 9>&- & wait $!
     if (( stopping )); then note "stopped during the restart pause"; break; fi
   done
+  office_stop
   rm -f "$RUN/supervisor.pid"
   note "supervisor exited"
 }
@@ -170,6 +216,7 @@ cmd_stop() {
   done
   if alive "$ap"; then kill -KILL -- "-$ap" 2>/dev/null; kill -KILL "$ap" 2>/dev/null; fi
   if alive "$sp"; then kill -KILL "$sp" 2>/dev/null; fi
+  office_stop
   rm -f "$RUN/supervisor.pid" "$RUN/app.pid"
   echo "stopped"
 }
@@ -187,6 +234,9 @@ cmd_status() {
     000) echo "ready:      no (port $PORT not answering yet; copying the venv and/or loading the models)" ;;
     *)   echo "ready:      no (HTTP $code)" ;;
   esac
+  if [[ "${VV_OFFICE:-0}" == 1 ]]; then
+    if [[ -n "$(office_pid)" ]] && office_answers; then echo "office:     running (Collabora pid $(office_pid))"; else echo "office:     not running; see $LOGDIR/collabora.log"; fi
+  fi
   command -v nvidia-smi >/dev/null && echo "GPU:        $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | head -1)"
   [[ -n "${RUNPOD_POD_ID:-}" ]] && echo "public URL: https://${RUNPOD_POD_ID}-${PORT}.proxy.runpod.net/"
   [[ -f "$RUN/bootstrap.json" ]] && echo "bootstrap:  $(sed -n 's/.*"phase": "\([a-z_]*\)".*"message": "\(.*\)"}/\1 \2/p' "$RUN/bootstrap.json")"

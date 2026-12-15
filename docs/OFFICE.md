@@ -13,9 +13,21 @@ Collabora Online Development Edition (CODE, MPL-2.0), installed from Collabora's
 - `vv/office/storage.py`: `OfficeStorage` is the interface (create/stat/read/write) the documents library can implement;
   `FolderStorage` keeps files in `data/office/<user>/`, 50 MB per file.
 
+On the pod, `VV_OFFICE=1` in `runpod.env` is enough: `start_runpod.sh` (also used by `pod_bootstrap.sh`) installs from the
+cache if needed and starts Collabora before the app; log `logs/collabora.log`. Any failure is noted in `logs/app.log` and the
+app starts without the feature. A stop ends Collabora first, so open documents can still be saved.
+
+Closing a card shows "Saved" only after the editor confirms the upload to our server; on a failure, or after 20 s without
+an answer, it shows "Not saved" and the editor stays open.
+
+Open items before wider use:
+- **Separate origin for the editor.** Accepted for now (15 December 2026): it runs on the app's own origin.
+- Storage moves to the documents library when the branches are integrated (`OfficeStorage`).
+- Check on the serving pod that the sandbox (Landlock) works there.
+
 Known limits: an app restart invalidates open editors' tokens (edits since the last save are lost); the editor is served from
 the app's own origin, so its scripts are trusted like ours; documents stay on disk with no total limit.
-Not done: open by name, upload, export/print/download, quotas, idle close, start at boot, browser tests in the suite.
+Not done: open by name, upload, export/print/download, quotas, idle close, browser tests in the suite.
 
 Isolation: RunPod's container blocks mount namespaces, so CODE falls back to its Landlock + seccomp sandbox (seen on this
 pod: no privileges, `--require-landlock`). On a host kernel without Landlock it refuses to start; the package

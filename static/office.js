@@ -10,7 +10,7 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.VVOffice = api;
 })(typeof self !== "undefined" ? self : this, function (root) {
-  const CLOSE_AFTER_MS = 1500;   // time for the editor to save before the iframe is removed
+  const SAVE_TIMEOUT_MS = 20000;   // no answer from the editor for this long: "Not saved"
   const PHONE_QUERY = "(max-width: 480px)";
   const LOCK = "vv-office-lock";
 
@@ -22,8 +22,11 @@
     "office.full": { en: "Full screen", zh: "全螢幕" },
     "office.exitFull": { en: "Exit full screen", zh: "離開全螢幕" },
     "office.close": { en: "Close", zh: "關閉" },
-    "office.closing": { en: "Saving…", zh: "儲存中…" },
-    "office.closed": { en: "Closed, saved.", zh: "已關閉並儲存。" },
+    "office.saving": { en: "Saving…", zh: "儲存中…" },
+    "office.closed": { en: "Saved", zh: "已儲存" },
+    "office.notSaved": { en: "Not saved. Try again in the editor, or close without saving.", zh: "未儲存。請在編輯器中再試一次，或不儲存直接關閉。" },
+    "office.closeAnyway": { en: "Close without saving", zh: "不儲存並關閉" },
+    "office.closedUnsaved": { en: "Closed. Not saved: the latest changes may be lost.", zh: "已關閉，未儲存：最近的修改可能遺失。" },
     "office.unavailable": { en: "The office editor isn't available right now.", zh: "目前無法使用文件編輯器。" },
   };
   if (root && root.VVI18n && typeof root.VVI18n.add === "function") root.VVI18n.add(STRINGS);
@@ -57,13 +60,33 @@
   function message(id, values) {
     return JSON.stringify(values ? { MessageId: id, Values: values } : { MessageId: id });
   }
-  // Sent in this order when the card is closed. The editor ignores messages before Host_PostmessageReady.
-  function closeMessages() {
+  // Sent when the card is closed; the editor ignores messages before Host_PostmessageReady. Action_Close follows only
+  // after the answer.
+  function saveMessages() {
     return [
       message("Host_PostmessageReady"),
-      message("Action_Save", { DontTerminateEdit: false, DontSaveIfUnmodified: true, Notify: false }),
-      message("Action_Close"),
+      message("Action_Save", { DontTerminateEdit: false, DontSaveIfUnmodified: true, Notify: true }),
     ];
+  }
+
+  // The editor's answer to a save: "sent" (saved in the editor, the upload to our server follows), "unmodified" (nothing
+  // left to store), "failed", or null = another message. It never reports a failed upload, so see savedState().
+  function saveResult(data) {
+    if (typeof data !== "string" || data.length > 100000 || !data.includes("Action_Save_Resp")) return null;
+    let m;
+    try { m = JSON.parse(data); } catch { return null; }
+    if (!m || m.MessageId !== "Action_Save_Resp") return null;
+    const v = m.Values || {};
+    if (v.result === "unmodified" || (v.result && v.result.value === "unmodified")) return "unmodified";
+    return v.success === true ? "sent" : "failed";
+  }
+
+  // Server counters (/api/office/saves/<id>) before the save and now -> true = stored, false = failed, null = wait.
+  function savedState(answer, before, now) {
+    if (answer === "failed") return false;
+    if (answer === "unmodified") return now.last_ok === true;
+    if (now.stored > before.stored) return true;
+    return now.failed > before.failed ? false : null;
   }
 
   // ---------------------------------------------------------------- the controller (browser only)
@@ -156,17 +179,49 @@
       const fullBtn = button("oc-full", "office.full", () => {
         if (full && full.card === card) exitFull(); else enterFull(card, fullBtn);
       });
-      const closeBtn = button("oc-close", "office.close", () => {
-        closeBtn.disabled = true; label(closeBtn, "office.closing");
+      const status = el("p", "oc-msg"); status.setAttribute("role", "status");
+      const finish = (key) => {
+        try { frame.contentWindow.postMessage(message("Action_Close"), root.location.origin); } catch { /* not loaded */ }
         if (full && full.card === card) exitFull();
-        fullBtn.remove();
-        try { for (const s of closeMessages()) frame.contentWindow.postMessage(s, root.location.origin); }
-        catch (err) { console.error("VVOffice close", err); }
-        setTimeout(() => {
-          frame.remove(); closeBtn.remove();
-          card.classList.add("is-closed");
-          card.appendChild(label(el("p", "oc-msg"), "office.closed"));
-        }, CLOSE_AFTER_MS);
+        frame.remove(); fullBtn.remove(); closeBtn.remove();
+        card.classList.add("is-closed"); label(status, key); card.appendChild(status);
+      };
+      let notSaved = false;   // the last save failed: the next click closes without saving
+      const closeBtn = button("oc-close", "office.close", () => {
+        if (notSaved) { finish("office.closedUnsaved"); return; }
+        closeBtn.disabled = true; label(closeBtn, "office.saving"); status.remove();
+        let timer = 0, over = false;
+        const done = (ok) => {
+          if (over) return;
+          over = true; clearTimeout(timer); root.removeEventListener("message", onAnswer);
+          if (!card.isConnected) return;          // the chat was cleared meanwhile
+          if (ok) { finish("office.closed"); return; }
+          notSaved = true; closeBtn.disabled = false; label(closeBtn, "office.closeAnyway");
+          label(status, "office.notSaved"); frame.before(status);   // the editor stays open with the text in it
+        };
+        const onAnswer = (e) => {
+          if (e.origin !== root.location.origin || e.source !== frame.contentWindow) return;
+          const answer = saveResult(e.data);
+          if (answer !== null) { root.removeEventListener("message", onAnswer); check(answer).catch(() => done(false)); }
+        };
+        const counters = async () => {
+          const r = await root.fetch(`/api/office/saves/${encodeURIComponent(ev.file_id)}`, { cache: "no-store" });
+          if (!r.ok) throw new Error(`saves ${r.status}`);
+          return r.json();
+        };
+        let before = null;
+        const check = async (answer) => {
+          while (!over) {
+            const ok = savedState(answer, before, await counters());
+            if (ok !== null) { done(ok); return; }
+            await new Promise((res) => setTimeout(res, 250));
+          }
+        };
+        timer = setTimeout(() => done(false), SAVE_TIMEOUT_MS);
+        counters().then((c) => {
+          before = c; root.addEventListener("message", onAnswer);
+          for (const s of saveMessages()) frame.contentWindow.postMessage(s, root.location.origin);
+        }).catch((err) => { console.error("VVOffice close", err); done(false); });
       });
       const actions = el("div", "oc-actions");
       actions.append(fullBtn, closeBtn); head.appendChild(actions);
@@ -185,5 +240,5 @@
     return { open, exitFull, cleanup, refreshTexts };
   }
 
-  return { STRINGS, safeAction, appKey, cardModel, closeMessages, create };
+  return { STRINGS, safeAction, appKey, cardModel, saveMessages, saveResult, savedState, create };
 });

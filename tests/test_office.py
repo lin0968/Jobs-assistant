@@ -194,3 +194,22 @@ def test_turn_opens_a_document_for_this_user(office_on, monkeypatch):
     assert e["app"] == "calc" and e["access_token"] not in e["action"] and g is not None
     f = server.S.office.storage().stat(g.user, e["file_id"])
     assert f.name.endswith(".ods")
+
+
+def test_save_counters_for_the_card(office_on):
+    c = office_on
+    office = server.S.office
+    assert c.get("/api/office/saves/" + "0" * 16).status_code == 401
+    assert login(c).status_code == 200
+    user = next(iter(server.S.sessions._sessions.values())).user if hasattr(server.S.sessions, "_sessions") else None
+    user = user or server.S.users.names()[0]
+    f, other = office.storage().create(user, "a.odt", b"1"), office.storage().create("somebody", "b.odt", b"1")
+    url, tok = f"/api/office/saves/{f.id}", office.tokens.issue(user, f.id)[0]
+    assert c.get(url).json() == {"stored": 0, "failed": 0, "last_ok": True}
+    assert c.get(f"/api/office/saves/{other.id}").status_code == 404
+    host = TestClient(server.app, client=("127.0.0.1", 5))      # no lifespan: not used as a context manager
+    put = lambda t, **h: host.post(f"/wopi/files/{f.id}/contents", params={"access_token": t}, content=b"2", headers=h)  # noqa: E731
+    assert put(tok, **{"x-cool-wopi-isautosave": "true"}).status_code == 200
+    assert c.get(url).json()["stored"] == 0                     # an autosave does not confirm the user's save
+    assert put(tok).status_code == 200 and c.get(url).json() == {"stored": 1, "failed": 0, "last_ok": True}
+    assert put("bad").status_code == 401 and c.get(url).json() == {"stored": 1, "failed": 1, "last_ok": False}

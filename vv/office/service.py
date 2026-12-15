@@ -19,7 +19,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from ..health import is_direct_loopback
 from .blank import EXT, blank
-from .storage import MAX_FILE_BYTES, OfficeFile, OfficeStorage, TooLarge
+from .storage import FILE_ID_RE, MAX_FILE_BYTES, OfficeFile, OfficeStorage, TooLarge
 from .tokens import TokenStore
 
 log = logging.getLogger("vision-voice.office")
@@ -47,6 +47,8 @@ class OfficeService:
         self.wopi_base = f"http://127.0.0.1:{app_port}/wopi/files/"
         self._client: httpx.AsyncClient | None = None
         self._ws: dict[str, int] = {}
+        # uploads seen per file: [explicit saves stored, failed uploads, was the last one stored]; for the card's "Saved"
+        self._saves: dict[str, list] = {}
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -119,6 +121,29 @@ class OfficeService:
 
         @r.post("/wopi/files/{file_id}/contents")
         async def put_file(file_id: str, request: Request):
+            count = self._saves.setdefault(file_id, [0, 0, True]) if FILE_ID_RE.match(file_id) and is_direct_loopback(request) \
+                else [0, 0, True]
+            try:
+                out = await store(file_id, request)
+            except BaseException:
+                count[1] += 1
+                count[2] = False
+                raise
+            count[2] = True
+            if request.headers.get("x-cool-wopi-isautosave", "").lower() != "true":
+                count[0] += 1
+            return out
+
+        @r.get("/api/office/saves/{file_id}")
+        async def saves(file_id: str, request: Request):
+            """The editor does not tell the page when an upload fails, so the card asks here before it says "Saved"."""
+            user = require_session(request).user
+            if not self.enabled or await asyncio.to_thread(self.storage().stat, user, file_id) is None:
+                raise HTTPException(404, "Not found.")
+            stored, failed, last_ok = self._saves.get(file_id, (0, 0, True))
+            return {"stored": stored, "failed": failed, "last_ok": last_ok}
+
+        async def store(file_id: str, request: Request):
             g = grant(request, file_id)
             data = await _body(request, MAX_FILE_BYTES)
             if not data:
