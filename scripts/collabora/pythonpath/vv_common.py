@@ -181,7 +181,7 @@ def fmt_num(v):
 
 
 def date_text(kind, lang, now=None):
-    t = now or time.localtime()
+    t = now or time.gmtime(time.time() + 8 * 3600)      # Taiwan time (UTC+8, no summer time); the jail has no tz data
     if lang == "zh":
         d, h = f"{t.tm_year}年{t.tm_mon}月{t.tm_mday}日", f"{t.tm_hour:02d}:{t.tm_min:02d}"
     else:

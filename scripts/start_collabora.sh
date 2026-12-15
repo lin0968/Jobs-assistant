@@ -9,6 +9,9 @@ APP_PORT="${1:-7870}"; PORT="${2:-9980}"
 command -v coolwsd >/dev/null || { echo "run scripts/install_collabora.sh first" >&2; exit 1; }
 WORK="/tmp/vv-collabora-$PORT"          # per instance: jails and cache on the container disk
 install -d -o cool -g cool -m 0750 "$WORK" "$WORK/jails" "$WORK/cache"
+# Voice editing runs our installed scripts (scripts/collabora) inside the editor: that needs macros enabled, with security
+# level 3 = only scripts from the installation, never macros inside a document. VV_OFFICE_VOICE=0 turns all of it off.
+MACROS=true; [ "${VV_OFFICE_VOICE:-1}" = 0 ] && MACROS=false
 opts=(
   --o:sys_template_path=/opt/cool/systemplate --o:child_root_path="$WORK/jails" --o:cache_files.path="$WORK/cache"
   --o:file_server_root_path=/usr/share/coolwsd
@@ -17,7 +20,7 @@ opts=(
   --o:storage.wopi.alias_groups[@mode]=groups
   --o:storage.wopi.alias_groups.group[0].host="http://127.0.0.1:$APP_PORT" --o:storage.wopi.alias_groups.group[0].host[@allow]=true
   --o:storage.wopi.max_file_size=52428800
-  --o:admin_console.enable=false --o:security.enable_macros_execution=false
+  --o:admin_console.enable=false --o:security.enable_macros_execution=$MACROS --o:security.macro_security_level=3
   --o:home_mode.enable=true --o:allow_update_popup=false --o:fetch_update_check=0
   --o:num_prespawn_children=1 --o:per_document.max_concurrency=2
   --o:logging.level=warning --o:zotero.enable=false
