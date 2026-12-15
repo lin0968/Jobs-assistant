@@ -38,8 +38,9 @@ class FakeAssistant:
         lang = language or "en"  # auto: English when unclear (vv/asr.py pick_language)
         return Transcript({"zh": "你好", "en": "hello", "nan": "汝好"}[lang], lang, len(pcm) / 16000, 0.01)
 
-    async def reply(self, text, image, history, speak=True, t0=None, language=None):
-        self.calls.append({"text": text, "image": image is not None, "language": language, "history": len(history)})
+    async def reply(self, text, image, history, speak=True, t0=None, language=None, memory=""):
+        self.calls.append({"text": text, "image": image is not None, "language": language, "history": len(history),
+                           **({"memory": memory} if memory else {})})
         yield Event("text", text="好的。")
         if speak:
             yield Event("audio", audio=np.zeros(2400, np.float32), sample_rate=24000)

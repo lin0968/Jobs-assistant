@@ -20,7 +20,7 @@ from typing import AsyncIterator, Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from .choose import choose
+from .choose import choose, sounds_like_edit
 from .compose import compose
 from .parse import Parsed, parse
 from .schema import APPS, ActionError, is_destructive, validate
@@ -50,7 +50,14 @@ DRAFT = ("草稿寫好了，說「復原」可以刪掉。", "Draft inserted. Sa
 NO_DRAFT = ("我寫不出這段文字，請換個說法再試一次。", "I couldn't write that text. Please try again.")
 CANCELLED = ("好，不做了。", "OK, I won't.")
 TOO_MANY = ("指令太多了，請稍等一下。", "That's a lot of commands. Please wait a moment.")
-UNCLEAR = ("你想怎麼改？", "What should I change?")
+UNCLEAR = ("我沒聽懂要怎麼改，請換個說法。", "I didn't catch that edit. Please say it another way.")
+# system note for a normal chat turn while a document is open: the chat model cannot edit and must not claim it did
+CHAT_NOTE = (
+    "使用者在編輯器裡開著一份文件。你看不到這份文件，也不能修改它。絕對不要說你已經修改、新增、刪除或將要修改文件裡的任何東西。"
+    "如果使用者像是要你修改文件，只要簡短回答：「" + UNCLEAR[0] + "」其他問題照常回答。",
+    "The user has a document open in the editor. You cannot see it and you cannot change it. Never say that you changed, added or "
+    "removed anything in it, or that you will. If the user seems to ask for a change in the document, only answer briefly: "
+    "\"" + UNCLEAR[1] + "\" Answer all other questions normally.")
 YES_NO = ("請說「好」或「取消」。", "Say yes or no.")
 
 _FN = {"sum": ("總和", "sum"), "average": ("平均", "average"), "min": ("最小值", "minimum"), "max": ("最大值", "maximum"),
@@ -242,6 +249,16 @@ class OfficeVoice:
         """No rule matched, but the sentence talks about editing: the model picks one of our own candidates (or none)."""
         actions = await choose(text, doc["app"], complete)
         return Command(Parsed("actions", doc["app"], actions)) if actions else None
+
+    @staticmethod
+    def unclear(text: str, doc: dict) -> Command | None:
+        """Nothing matched, but it sounds like an edit: say so instead of letting the chat model claim a change."""
+        return Command(Parsed("ask", doc["app"])) if sounds_like_edit(text) else None
+
+    @staticmethod
+    def chat_memory(block: str, lang: str) -> str:
+        """The memory block of a normal chat turn plus the note about the open document."""
+        return "\n\n".join(x for x in (block, _t(CHAT_NOTE, lang)) if x)
 
     # ---------------------------------------------------------------- running
     async def run(self, cmd: Command, *, token: str, user: str, lang: str, doc: dict | None,
