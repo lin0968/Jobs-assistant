@@ -58,6 +58,9 @@ or a slide, and clearing more than one cell.
   charts, columns, comments or tracked changes by voice.
 - Chinese drafts and names heard by speech recognition can be wrong: look, then say 「復原」.
 - Other Impress layouts and free text boxes, and formulas other than sum / average / min / max / count, are typed by hand.
+- The second document after each Collabora start takes about 20 s to open (its process starter miscounts at startup and is reset
+  after that time); a command sent before it is open can end with "the document did not answer" (12 s limit): nothing
+  was changed, say it again. Later documents open in about a second.
 - Our Collabora scripts use the `com.sun.star` UNO API, which Collabora marks as legacy and may remove in a later release. The
   editor's own notice about it is hidden (`hide_legacy_script_warning`), so nothing in the page will warn us: after every
   Collabora version change run `tests/test_office_scripts_*.py` and `tests/test_office_voice_e2e.py` before deploying.
