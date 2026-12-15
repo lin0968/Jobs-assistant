@@ -128,6 +128,7 @@ class Office(Session):
         self.page.wait_for_timeout(250)
 
     def read(self):
+        self.page.wait_for_function(LOADED, timeout=60000)      # a save before that is never answered
         self.save()
         return self.read_stored()
 
