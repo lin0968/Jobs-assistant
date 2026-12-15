@@ -46,7 +46,7 @@ def _is_text(sh):
 
 
 def _empty(sh):
-    return getattr(sh, "IsEmptyPresentationObject", False) or not sh.getString()
+    return getattr(sh, "IsEmptyPresentationObject", False) or not sh.getString().strip()
 
 
 def _by_type(page, types):
@@ -107,6 +107,22 @@ def prepare(doc, ctx):
     if sh is not None:
         _dispatch(doc, ctx, ".uno:SelectObject")
         doc.getCurrentController().select(sh)
+
+
+def _snapshot(doc, ctx, sh):
+    """Make the next change of this box undoable. Text changes through the API are not recorded by Impress; a character command on
+    the selected box is, together with the whole old text. So: set its letter spacing to the value it has. An empty box has no
+    text to record, so it gets a blank first (undo goes back to that; without it the text would stay)."""
+    import uno
+    if _empty(sh):
+        if hasattr(sh, "IsEmptyPresentationObject"):
+            sh.IsEmptyPresentationObject = False
+        sh.setString(" ")
+    ctrl, before = doc.getCurrentController(), _selected(doc)
+    ctrl.select(sh)
+    _dispatch(doc, ctx, ".uno:Spacing", Spacing=uno.Any("short", sh.getPropertyValue("CharKerning") or 0))
+    ctrl.select(before if before is not None else
+                ctx.getServiceManager().createInstanceWithContext("com.sun.star.drawing.ShapeCollection", ctx))
 
 
 def _add(doc, page, kind, x, y, w, h):
@@ -171,7 +187,8 @@ def _boxes(doc, a, filled=True):
     return got
 
 
-def _fill(doc, sh, text):
+def _fill(doc, ctx, sh, text):
+    _snapshot(doc, ctx, sh)
     sh.setString(text.rstrip("\n"))
     if hasattr(sh, "IsEmptyPresentationObject"):
         sh.IsEmptyPresentationObject = False
@@ -192,18 +209,23 @@ def _new_slide(doc, ctx, a):
     page = _page(doc)
     reset(doc)
     if a.get("title"):
-        _fill(doc, _need_title(doc), a["title"])
+        _fill(doc, ctx, _need_title(doc), a["title"])
     if a.get("body"):
-        _fill(doc, _need_body(doc), a["body"])
+        _fill(doc, ctx, _need_body(doc), a["body"])
     return {"value": str(page.Number)}
 
 
 def _set_title(doc, ctx, a):
-    return _fill(doc, _need_title(doc), a["text"])
+    sh = _need_title(doc)
+    plain = sh.getShapeType() not in TITLE and _empty(sh)
+    out = _fill(doc, ctx, sh, a["text"])
+    if plain:                                               # an ordinary box (blank presentation) has body size
+        common.set_size(_whole(sh), {"abs": 40})
+    return out
 
 
 def _set_body(doc, ctx, a):
-    return _fill(doc, _need_body(doc), a["text"])
+    return _fill(doc, ctx, _need_body(doc), a["text"])
 
 
 def _goto_slide(doc, ctx, a):
@@ -231,7 +253,8 @@ def _insert_text(doc, ctx, a):
         if sh is None or sh == _title(_page(doc)):
             sh = _need_body(doc)
     if _empty(sh):
-        return _fill(doc, sh, text)
+        return _fill(doc, ctx, sh, text)
+    _snapshot(doc, ctx, sh)
     old = sh.getString()
     cur = sh.createTextCursor()
     cur.gotoEnd(False)
@@ -264,6 +287,7 @@ def _whole(sh):
 def _format(doc, ctx, a):
     out = {}
     for sh in _boxes(doc, a):
+        _snapshot(doc, ctx, sh)
         cur = _whole(sh)
         common.set_chars(cur, a)
         if a.get("highlight") is not None:
@@ -279,6 +303,7 @@ def _para(doc, ctx, a):
     if a.get("style") is not None or a.get("spacing") is not None:
         raise ActionError("unsupported")
     for sh in _boxes(doc, a, filled=a.get("list") is not None):
+        _snapshot(doc, ctx, sh)
         if a.get("align"):
             from com.sun.star.style.ParagraphAdjust import BLOCK, CENTER, LEFT, RIGHT
             _whole(sh).ParaAdjust = {"left": LEFT, "center": CENTER, "right": RIGHT, "justify": BLOCK}[a["align"]]
@@ -311,6 +336,7 @@ def _list(sh, kind):
 
 def _clear_format(doc, ctx, a):
     for sh in _boxes(doc, a):
+        _snapshot(doc, ctx, sh)
         _whole(sh).setAllPropertiesToDefault()
     return {}
 

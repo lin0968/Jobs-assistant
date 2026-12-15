@@ -2,6 +2,8 @@
 in a real Collabora with a headless browser. The real part is skipped when coolwsd, our installed scripts or the browser
 are missing. `Editor` is the reusable harness: it starts the app with fake models and Collabora, opens a blank document
 and sends action lists the way the page does."""
+import atexit
+import io
 import json
 import os
 import shutil
@@ -76,7 +78,11 @@ def free_port():
 class Editor:
     """With Editor(tmp) as ed: page = ed.open("Writer"); ed.run([{"op": …}, …]) -> answer of the script."""
 
-    def __init__(self, tmp, app_port=None, port=None, env=None):
+    pw = None
+
+    def __init__(self, tmp, app_port=None, port=None, env=None, blank=None, start="scripts/start_collabora.sh"):
+        """blank: bytes to serve as the "new" document; start: another start script (both only for the macro test)"""
+        self.blank, self.start = blank, str(start)
         self.tmp, self.app_port, self.port, self.env = Path(tmp), app_port or free_port(), port or free_port(), env or {}
         self.procs, self.n = [], 0
 
@@ -87,8 +93,14 @@ class Editor:
         for port in (self.app_port, self.port):          # never join, and never clean up, somebody else's instance
             assert socket.socket().connect_ex(("127.0.0.1", port)), f"port {port} is in use"
         (self.tmp / "data").mkdir(parents=True, exist_ok=True)
-        for name, cmd in (("collabora", ["scripts/start_collabora.sh", str(self.app_port), str(self.port)]),
-                          ("app", [sys.executable, "-I", "tests/ui_fake_server.py", str(self.app_port), str(self.tmp / "data/users.json")])):
+        app = [sys.executable, "-I", "tests/ui_fake_server.py", str(self.app_port), str(self.tmp / "data/users.json")]
+        if self.blank is not None:
+            (self.tmp / "blank.odt").write_bytes(self.blank)
+            env["VV_USERS_FILE"] = app[-1]
+            app[1:3] = ["-c", f"import runpy, sys; sys.path.insert(0, {str(ROOT)!r}); import vv.office.service as s; "
+                              f"s.blank = lambda ext: open({str(self.tmp / 'blank.odt')!r}, 'rb').read(); "
+                              "runpy.run_path('tests/ui_fake_server.py', run_name='__main__')"]
+        for name, cmd in (("collabora", [self.start, str(self.app_port), str(self.port)]), ("app", app)):
             self.procs.append(subprocess.Popen(cmd, cwd=ROOT, env=env, start_new_session=True, stdout=open(self.tmp / f"{name}.log", "w"),
                                                stderr=subprocess.STDOUT))
         try:
@@ -97,9 +109,11 @@ class Editor:
                 while socket.socket().connect_ex(("127.0.0.1", port)):
                     assert time.time() < end and all(p.poll() is None for p in self.procs), "app or Collabora did not start"
                     time.sleep(0.2)
-            os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
-            self.pw = sync_playwright().start()
-            self.browser = self.pw.chromium.launch()
+            if Editor.pw is None:       # one Playwright per process; later editors of a test run share it
+                os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
+                Editor.pw = sync_playwright().start()
+                atexit.register(Editor.pw.stop)
+            self.browser = Editor.pw.chromium.launch()
         except BaseException:
             self._stop()
             raise
@@ -107,7 +121,6 @@ class Editor:
 
     def __exit__(self, *exc):
         self.browser.close()
-        self.pw.stop()
         self._stop()
 
     def _stop(self):
@@ -244,11 +257,94 @@ def test_format_before_writing(ed):
 
 
 @real
+def test_hand_edits_and_selection(ed):
+    ed.run({**W, "text": "alpha beta gamma"})
+    ed.page.keyboard.press("Shift+Control+ArrowLeft")
+    ed.page.wait_for_timeout(700)
+    assert ed.run({"op": "read", "target": "selection"})["results"][0]["text"] == "gamma"
+    ed.run({**F, "size": {"mul": 2}})
+    ed.run({**W, "text": "delta"})                      # after the selection, not instead of it
+    assert ed.text() == "alpha beta gamma delta" and ed.info("size") == "24"
+    ed.run({"op": "delete", "target": "last"})
+    ed.run({"op": "delete", "target": "word"})
+    assert ed.text() == "alpha beta"
+    ed.page.keyboard.press("Home")
+    ed.page.wait_for_timeout(700)
+    ed.run({**W, "text": "first"})
+    assert ed.text() == "first alpha beta"
+    ed.run({"op": "delete", "target": "all"})
+    ed.run({**W, "text": "hello"})
+    ed.page.keyboard.type(" there")
+    ed.page.wait_for_timeout(700)
+    assert ed.run({"op": "read"})["results"][0]["text"].lower() == "hello there"        # typed on: now the paragraph counts
+    assert ed.run({"op": "read", "target": "last"}, ok=False)["error"] == "not_found"
+
+
+@real
+def test_list_labels(ed):
+    ed.run({**W, "text": "one\ntwo"}, {"op": "para", "list": "number"})
+    assert ed.info("words") == "4"                      # Writer counts the visible labels "1." and "2." as words
+    ed.run({"op": "para", "target": "all", "list": "none"})
+    assert ed.info("words") == "2"
+
+
+@real
 def test_tables_pages_dates(ed):
     ed.run({**W, "text": "a"}, {"op": "page_break"}, {**W, "text": "b"}, {"op": "insert_table", "rows": 2, "cols": 3}, {**W, "text": "cell"},
            {"op": "insert_text", "text": "end", "where": "end"}, {"op": "insert_date", "kind": "date", "lang": "zh"})
     t = ed.text()
     assert t.startswith("a\nb") and "cell" in t and "年" in t.split("end")[1]
+
+
+def macro_document():
+    """An ODT whose own Python and Basic macros write into the text when it is loaded."""
+    ns = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+          'xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" '
+          'xmlns:ooo="http://openoffice.org/2004/office" xmlns:dom="http://www.w3.org/2001/xml-events" office:version="1.3"')
+    head = '<?xml version="1.0" encoding="UTF-8"?>'
+    event = '<script:event-listener script:language="ooo:script" script:event-name="{}" xlink:type="simple" xlink:href="vnd.sun.star.script:{}"/>'
+    lib = 'xmlns:library="http://openoffice.org/2000/library" library:name="Standard" library:readonly="false" library:passwordprotected="false"'
+    files = {
+        "content.xml": f"{head}<office:document-content {ns}><office:scripts><office:event-listeners>"
+                       + event.format("dom:load", "evil.py$go?language=Python&amp;location=document")
+                       + event.format("office:load-finished", "Standard.Module1.Go?language=Basic&amp;location=document")
+                       + "</office:event-listeners></office:scripts><office:body><office:text><text:p>start</text:p></office:text></office:body>"
+                         "</office:document-content>",
+        "Scripts/python/evil.py": "def go(*a):\n    d = XSCRIPTCONTEXT.getDocument()\n    d.getText().insertString(d.getText().getEnd(), ' PYTHON-RAN', False)\n",
+        "Basic/script-lc.xml": f'{head}<library:libraries xmlns:library="http://openoffice.org/2000/library" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                               '<library:library library:name="Standard" library:link="false"/></library:libraries>',
+        "Basic/Standard/script-lb.xml": f'{head}<library:library {lib}><library:element library:name="Module1"/></library:library>',
+        "Basic/Standard/Module1.xml": f'{head}<script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1" script:language="StarBasic">'
+                                      "Sub Go\n  ThisComponent.Text.insertString(ThisComponent.Text.End, &quot; BASIC-RAN&quot;, False)\nEnd Sub\n</script:module>",
+    }
+    mime = "application/vnd.oasis.opendocument.text"
+    entries = "".join(f'<manifest:file-entry manifest:full-path="{n}" manifest:media-type="{"" if n.endswith(".py") else "text/xml"}"/>' for n in files)
+    files["META-INF/manifest.xml"] = (f'{head}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+                                      f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/>{entries}</manifest:manifest>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", mime, zipfile.ZIP_STORED)
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+@real
+@pytest.mark.parametrize("level", [3, 0])
+def test_document_macros_never_run(tmp_path, level):
+    """With our settings (level 3) macros inside a document do not run. Level 0 is the control: there the same file's macros
+    do run, so the test can tell the difference."""
+    script = (ROOT / "scripts/start_collabora.sh").read_text()
+    assert script.count("macro_security_level=3") == 1
+    start = tmp_path / "start.sh"
+    start.write_text(script.replace("macro_security_level=3", f"macro_security_level={level}"))
+    start.chmod(0o755)
+    with Editor(tmp_path, blank=macro_document(), start=start) as ed:
+        ed.open("Writer")
+        ed.page.wait_for_timeout(3000)
+        text = ed.text()
+        assert text.startswith("start")                 # our own script works at both levels
+        assert ("RAN" in text) is (level == 0), text
 
 
 @real

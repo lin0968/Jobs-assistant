@@ -125,6 +125,16 @@ def _show(doc, obj):
     doc.getCurrentController().select(obj)
 
 
+def prepare(doc, ctx):
+    """Finish typing in a cell (moving away and back enters it): an open edit would overwrite what we write, and undo during it
+    ends the editor session. Called by the dispatcher before the undo context, and by run()."""
+    sel = doc.getCurrentSelection()
+    if sel is not None and hasattr(sel, "getRangeAddress"):
+        c, r, _, _ = _box(sel)
+        _show(doc, _sheet(doc).getCellByPosition(c, r + 1 if r + 1 < MAX_ROW else r - 1))
+        _show(doc, sel)
+
+
 def _type(cell):
     return cell.getType().value        # EMPTY VALUE TEXT FORMULA
 
@@ -604,4 +614,6 @@ def run(doc, ctx, action):
     fn = OPS.get(action.get("op"))
     if fn is None:
         raise ActionError("unsupported")
+    if action["op"] not in common.READ_ONLY:
+        prepare(doc, ctx)
     return fn(doc, ctx, action)
