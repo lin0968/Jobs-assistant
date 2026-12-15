@@ -197,7 +197,7 @@ test("printer_status: from vvPrint, or no desktop printer", async () => {
   const n = harness();
   await n.core.apply({ type: "docs", op: "printer_status" });
   assert.equal(n.calls.notify.at(-1).k, "docs.noDesktopPrinter");
-  const b = fakeBridge(); b.getSettings = async () => ({ printer: "" });
+  const b = fakeBridge(); b.getSettings = async () => ({ printer: "" }); b.listPrinters = async () => [];
   const e = harness({ bridge: b });
   await e.core.apply({ type: "docs", op: "printer_status" });
   assert.equal(e.calls.notify.at(-1).k, "docs.noPrinterSet");
@@ -230,4 +230,26 @@ test("delete_confirm shows the voice hint; summary/ask answers (op none) need no
   assert.equal(calls.deleteHint, 7);
   assert.equal(await core.apply({ type: "docs", op: "none", data: { doc_id: DOC.id } }), true);
   assert.equal(calls.fetch.length, 0);
+});
+
+test("no printer chosen yet: the listPrinters() default is used for the card and the job", async () => {
+  const b = fakeBridge();
+  b.getSettings = async () => ({ printer: "", duplex: "simplex", color: true });
+  b.listPrinters = async () => [{ name: "Other", isDefault: false }, { name: "Brother HL", displayName: "Brother", isDefault: true, status: "ready" }];
+  const { core, calls } = harness({ bridge: b });
+  await core.showCard(DOC, {});
+  assert.equal(calls.card[0].printer, "Brother HL");
+  await core.printJob(JOB, DOC);
+  assert.equal(b.jobs[0].printer, "Brother HL");
+  assert.equal((await D.effectiveSettings(null)), null);
+});
+
+test("a failed desktop print followed by a retry tap posts a new print-job (tokens work once)", async () => {
+  const b = fakeBridge({ ok: false, error: "offline" });
+  const { core, calls } = harness({ bridge: b });
+  await core.showCard(DOC, {});
+  await core.confirmPrint();
+  await core.showCard(DOC, {});
+  await core.confirmPrint();
+  assert.equal(calls.fetch.filter((f) => f.url.endsWith("/print-job")).length, 2);
 });

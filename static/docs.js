@@ -130,6 +130,22 @@
     return { copies, pages: typeof o.pages === "string" ? o.pages.trim() : "", duplex, color: o.color !== false };
   }
 
+  // vvPrint settings with the printer filled in: getSettings().printer is "" until the user picks one, then the
+  // listPrinters() entry with isDefault is used. null without a bridge.
+  async function effectiveSettings(b) {
+    if (!b || typeof b.getSettings !== "function") return null;
+    let s;
+    try { s = Object.assign({}, await b.getSettings()); } catch (e) { s = {}; }
+    if (!s.printer && typeof b.listPrinters === "function") {
+      try {
+        const list = (await b.listPrinters()) || [];
+        const d = list.find((p) => p && p.isDefault);
+        if (d) s.printer = d.name;
+      } catch (e) { /* no list */ }
+    }
+    return s;
+  }
+
   // The logic without the DOM. deps: { fetch, vvPrint(): bridge|null, env(): {ua, coarse}, origin,
   //   ui: { card(doc, opts, printerLabel) -> void, closeCard(), choose(list), library(q), preview(doc),
   //         notify(key, vars, isError), browserPrint(url), phonePrint(url) -> bool } }
@@ -139,11 +155,7 @@
     const path = () => printPath(Object.assign({ vvPrint: bridge() }, deps.env ? deps.env() : {}));
     let pending = null;   // { doc, opts } while the card is shown
 
-    async function printerSettings() {
-      const b = bridge();
-      if (!b || typeof b.getSettings !== "function") return null;
-      try { return await b.getSettings(); } catch (e) { return null; }
-    }
+    async function printerSettings() { return effectiveSettings(bridge()); }
     async function printerLabel() {
       const p = path();
       if (p === "desktop") {
@@ -496,13 +508,12 @@
   function apply(action) { return init().apply(action); }
   // Default printer name for the turn form (desktop app only), or "".
   async function printerName() {
-    const b = win && win.vvPrint;
-    if (!b || typeof b.getSettings !== "function") return "";
-    try { const s = await b.getSettings(); return (s && s.printer) || ""; } catch (e) { return ""; }
+    const s = await effectiveSettings(win && win.vvPrint);
+    return (s && s.printer) || "";
   }
 
   return {
-    STRINGS, UPLOAD_ACCEPT, printPath, errorKey, printErrorKey, fmtSize, defaultOpts, createCore, typeIcon,
+    STRINGS, UPLOAD_ACCEPT, printPath, effectiveSettings, errorKey, printErrorKey, fmtSize, defaultOpts, createCore, typeIcon,
     init, apply, startPrint, openPreview, upload, uploadFiles, printerName, toast, docLine,
     onChange: (fn) => page.onChange.push(fn),
     takeQuery: () => { const q = page.libraryQuery; page.libraryQuery = null; return q; },
