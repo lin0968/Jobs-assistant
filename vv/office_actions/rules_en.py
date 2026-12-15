@@ -223,8 +223,8 @@ TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
     (r"(?:a |an |the |as |into )*(?:sub-? ?heading|sub-? ?title)", _const("para", "style", "heading2")),
     (r"(?:(?:a|an|the|as|into|main|big|document|page) )*(title|heading|headline)(?: style)?", _as_style),
     (r"(?:a |the |as )*(?:(?:normal|plain|regular|standard|ordinary)(?: (?:body )?(?:text|paragraph|style))?|body text)", _const("para", "style", "normal")),
-    (r"(?:a |an |the |as )*(?:bullet(?:ed)?[- ]?(?:points?)?(?: list)?|bullets|unordered list)(?: style)?", _const("para", "list", "bullet")),
-    (r"(?:a |an |the |as )*(?:number(?:ed)? list|numbering|ordered list|numbered)", _const("para", "list", "number")),
+    (r"(?:a |an |the |as )*(?:bullet(?:ed)?[- ]?(?:points?)?(?: lists?)?|bullets|unordered lists?)(?: style)?", _const("para", "list", "bullet")),
+    (r"(?:a |an |the |as )*(?:number(?:ed)? lists?|numbering|ordered lists?|numbered)", _const("para", "list", "number")),
     (r"(?:a |the )*list(?: formatting)?", lambda s, m: s.para.update(list="none") if s.neg and s.app != "calc" else False),
     (rf"({FONT})(?: (?:font|typeface))?", _font), (FONT_OTHER, _font_other),
     (r"make|turn|set|change|paint|let|have|give|put|use|apply|switch|convert|format|mark|start|render|show|add|adjust|do|want", _verb),
@@ -396,7 +396,7 @@ _KIND = r"(percent(?:age)?s?|%|(?:new )?taiwan(?:ese)? dollars?|nt ?\$|nt dollar
 C_PUT = R(rf"{_V} (?:(?:the )?(?:number|value|text|word|words) )?((?:(?! (?:in|into|to|at) (?:cell )?{CELL}).)+?) (?:in|into|to|at|inside|on) (?:the )?(?:cell )?({CELL})")
 C_PUT2 = R(rf"(?:in|into|at) (?:the )?(?:cell )?({CELL}),? (?:{_V}|please {_V}) (?:the )?(?:(?:number|value|text|word) )?(.+)")
 C_SET = R(rf"(?:(?:set|change|make|update) )?(?:the )?(?:value of )?(?:cell )?({CELL})(?:'s value)? (?:to|equals?|=|as|is|should be|equal to|:) ?(?:the )?(?:(?:number|value|text|word) )?(.+)")
-C_PUT3 = R(rf"(.+?) (?:in|into) (?:cell )?({CELL})")
+C_PUT3 = R(rf"((?:(?! (?:in|into) (?:cell )?{CELL}).)+?) (?:in|into) (?:cell )?({CELL})")
 C_FN = R(rf"(?:(?:insert|calculate|compute|find|get|give me|show(?: me)?|add|put|do|work out|tell me|what(?:'s| is)|make|create|enter|write|place) )?(?:me )?(?:the |a )?({_FNW})(?: (?:value|formula|up|number|total|function))*(?: (?:of|for|in|from|on|the))*(?: (?:all )?(?:the )?(?:numbers|values|entries|cells|data|figures)(?: (?:in|of|from))?)? ?(.*?)")
 C_ADDUP = R(r"(?:add|sum|total|tally)(?: up)?(?: (?:all )?(?:the )?(?:numbers|values|cells|figures)(?: (?:in|of|from))?)? ?(.*?)(?: (?:up|together))?")
 C_OUT = R(rf"(.+?),? (?:(?:and )?(?:put|write|place|store|show|insert)(?: (?:it|the result|that|the answer|the total|the sum))? )?(?:in|into|at|to) (?:cell )?({CELL})")
@@ -404,7 +404,7 @@ C_OUT2 = R(rf"(?:in|into) (?:cell )?({CELL}),? (.+)")
 C_FMT = R(rf"(?:format|show|display|set|make|turn|change|convert)(?: the (?:format|numbers) (?:of|in))? ?(.*?)(?: format)? (?:as|to|into|in|with|a) (?:an? )?{_KIND}(?: (?:format|values?|formatting|numbers?))?(?:,? (?:with|and|to) ({NE}|no) (?:decimals?|decimal (?:places?|digits?)|digits?))?")
 C_FMT3 = R(rf"(?:format|show|display|set|make|round) ?(.*?) (?:with|to) ({NE}|no) (?:decimals?|decimal (?:places?|digits?))")
 C_FMT4 = R(rf"(?:use |apply )?{_KIND} (?:format(?:ting)?)(?: (?:for|to|on|in) (.+))?")
-C_WIDTH = R(rf"(?:make|set|change|adjust|auto-?(?:fit|size)|resize|widen|fit)(?: the)?(?: width of)? ?(.*?)(?:'s)?(?: width| wider| automatically| auto-?fit| fit| to fit(?: the (?:content|text))?| to (?:auto(?:matic)?))*(?: (?:to |= ?)?({NE}) ?(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?)(?: wide)?)?")
+C_WIDTH = R(rf"(?:make|set|change|adjust|auto[- ]?(?:fit|size)|resize|widen|fit)(?: the)?(?: width of)? ?(.*?)(?:'s)?(?: width| wider| automatically| auto-?fit| fit| to fit(?: the (?:content|text))?| to (?:auto(?:matic)?))*(?: (?:to |= ?)?({NE}) ?(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?)(?: wide)?)?")
 C_SORT = R(r"(?:sort|order|arrange)(?: (?:it|this|the (?:data|table|sheet|rows|list|cells)|everything|them))?(?: ?(.+?))??(?: (?:by|on|according to|based on) (?:the )?(?:values? (?:in|of) )?(.+?))??(?:,? ?(?:in )?((?:from )?(?:ascending|a to z|a-z|(?:smallest|lowest|low|small|least)(?: (?:to|first) ?(?:the )?(?:largest|highest|high|large|big)?)?)|(?:from )?(?:descending|z to a|z-a|(?:largest|highest|biggest|high|large|big|most)(?: (?:to|first) ?(?:the )?(?:smallest|lowest|low|small)?)?)|reverse)(?: order)?)?")
 C_INS = R(rf"(?:insert|add|create|make|put(?: in)?) (?:(a|an|another|one|{NE}) )?(?:new |empty |blank |more |extra )*(rows?|columns?)(?: (?:here|at|above|below|under|before|after|to the (?:left|right) of|(?:on|to) the (left|right)(?: of)?|as|over))*(?: ?(.+))?")
 C_DEL = R(rf"(?:delete|remove|erase|get rid of|drop) (?:(?:this|the(?: current)?|that|current|the selected) (row|column)s?|(.+))")
@@ -435,13 +435,13 @@ def _rng(o, f):
     f = re.sub(r"^(?:all )?(?:the )?(?:numbers|values|cells|data) (?:in|of|from) ", "", f.strip())
     if not f or re.fullmatch(r"(?:it|this|that|them|these|those|here|the selection|(?:the |this |these |my )?(?:selected |current )*(?:cells?|range|numbers?|values?|selection|data|column|row|area))", f):
         return (None,)
-    r = range_of(f)
+    r = range_of(f) or (range_of("column " + f) if re.fullmatch(r"[a-z]", f) else None)
     return (r,) if r else None
 
 
 def formula(o, f):
     cell = None
-    if m := C_OUT2.fullmatch(f):
+    if (m := C_OUT2.fullmatch(f)) and not re.match(r"(?:write|type|enter|put) \S+$", m[2]):
         cell, f = cellref(m[1]), m[2]
     for rx in (C_FN, C_ADDUP):
         m = rx.fullmatch(f)
