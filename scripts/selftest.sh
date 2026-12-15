@@ -71,6 +71,7 @@ echo "== fast tests"
 run_check "pytest (auth, proxy, profiles, server smoke)" "$PY" -m pytest -q tests/
 run_check "users file / migration / Caddy scripts" bash tests/test_add_web_user.sh
 run_check "supervisor (start_runpod.sh)" bash tests/test_start_runpod.sh
+run_check "LibreOffice install at pod start" bash tests/test_install_libreoffice.sh
 run_check "pod bootstrap / stub" bash tests/test_pod_bootstrap.sh
 run_check "maintenance loop" bash tests/test_pod_maintenance.sh
 run_check "backup / restore" bash tests/test_backup_restore.sh

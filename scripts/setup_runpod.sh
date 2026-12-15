@@ -9,10 +9,10 @@
 #
 # Steps: GPU check -> LibreOffice headless (apt) -> uv (pinned, sha256) -> Python 3.12 -> .venv with the pinned
 #        packages -> models (pinned) -> Breeze-ASR-26 download + fp16 conversion -> users file check -> selftest.
-# LibreOffice (writer/calc/impress -nogui, ~113 MB download, ~375 MB installed, MPL-2.0) converts Office files to
-# PDF for the Documents library. It lives on the container disk, which is reset on pod start, so this step runs on
-# every setup run (skipped when soffice is already there). VV_SKIP_LIBREOFFICE=1 skips it: then only PDF, TXT and
-# images can be uploaded to the library.
+# LibreOffice (writer/calc/impress -nogui, ~174 MB download with the CJK fonts, MPL-2.0) converts Office files to
+# PDF for the Documents library. It lives on the container disk, which is reset on pod start, so
+# start_runpod.sh start also runs scripts/install_libreoffice.sh (from a package cache in .cache/apt-libreoffice).
+# VV_SKIP_LIBREOFFICE=1 skips it: then only PDF, TXT and images can be uploaded to the library.
 # CUDA: the pinned stack (vLLM 0.34.0, torch 2.14.0) needs a driver with CUDA >= 13.0. On a CUDA 12.9 host the
 # script falls back to vLLM 0.32.0 (+cu129) with the other packages at the pinned versions (UNTESTED fallback;
 # the selftest checks it). Below CUDA 12.9 it stops: pick a pod with a newer driver (RunPod "CUDA version" filter).
@@ -52,25 +52,8 @@ echo "package variant: $VARIANT"
 
 # ---------------------------------------------------------------- 1b. LibreOffice headless (Documents library)
 step "LibreOffice headless (Office -> PDF for the Documents library)"
-LO_PKGS=(libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui fonts-noto-cjk)
-if [[ "${VV_SKIP_LIBREOFFICE:-0}" == 1 ]]; then
-  echo "skipped (VV_SKIP_LIBREOFFICE=1): only PDF, TXT and images can be uploaded to the Documents library"
-elif command -v soffice >/dev/null 2>&1; then
-  echo "already installed: $(command -v soffice)"
-elif ! command -v apt-get >/dev/null 2>&1; then
-  echo "warning: apt-get not found; install LibreOffice headless by hand (Office uploads are disabled until then)"
-else
-  export DEBIAN_FRONTEND=noninteractive
-  # apt-get update only when the package lists are missing (the container disk starts without them).
-  if ! apt-cache show "${LO_PKGS[0]}" >/dev/null 2>&1; then
-    apt-get update -qq || echo "warning: apt-get update failed"
-  fi
-  if apt-get install -y -qq --no-install-recommends "${LO_PKGS[@]}"; then
-    echo "installed: $(command -v soffice || echo 'soffice not on PATH?')"
-  else
-    echo "warning: LibreOffice install failed; Office uploads are disabled (PDF, TXT and images still work)"
-  fi
-fi
+bash scripts/install_libreoffice.sh \
+  || echo "warning: LibreOffice is not installed; Word, Excel and PowerPoint uploads are refused until it is"
 
 # ---------------------------------------------------------------- 2. uv (pinned release, sha256-checked)
 step "uv $UV_VERSION"

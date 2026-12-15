@@ -51,7 +51,12 @@ data/docs/<user>/            mode 0700, one directory per user (user name checke
   is taken from the TXT itself).
 - Images: Pillow, one page, fitted to A4. No OCR (images and scanned PDFs have `has_text=false`).
 - Text layer: pypdf, per page, joined with "\f"; page count from the PDF.
-- Install: `scripts/setup_runpod.sh` step 1b (`libreoffice-{writer,calc,impress}-nogui` + `fonts-noto-cjk`, about
+- Install at every pod start (the container disk is reset): `scripts/start_runpod.sh start` launches
+  `scripts/install_libreoffice.sh` in the background, so the app never waits for it and starts even if it fails. It
+  does nothing when the packages are there; otherwise it installs them from `.cache/apt-libreoffice/` on the volume
+  (166 MB, sha256-checked, no network, ~15 s) or, without a usable cache, downloads them (~1 min) and stores the cache.
+  Until it has finished, Office uploads return 422. Log: `logs/libreoffice.log`.
+- Also run by `scripts/setup_runpod.sh` step 1b (`libreoffice-{writer,calc,impress}-nogui` + `fonts-noto-cjk`, about
   375 MB, MPL-2.0); skip with `VV_SKIP_LIBREOFFICE=1` (then Office uploads return 422 convert_failed).
 
 ## HTTP API

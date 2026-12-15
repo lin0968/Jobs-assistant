@@ -143,10 +143,21 @@ supervise() {
 lock_held() { [[ -f "$RUN/supervisor.lock" ]] && ! flock -n "$RUN/supervisor.lock" true 2>/dev/null; }
 is_running() { [[ -n "$(sup_pid)" ]] || lock_held; }
 
+# LibreOffice for Office uploads: the container disk is reset on every pod start, so each start checks for it and
+# reinstalls it from the cache on the volume. Detached and time-limited: the app never waits for it and starts even
+# if it fails (log: logs/libreoffice.log). VV_LO_INSTALL_CMD: testing only.
+install_libreoffice() {
+  [[ -n "${VV_APP_CMD:-}" && -z "${VV_LO_INSTALL_CMD:-}" ]] && return 0
+  local cmd="${VV_LO_INSTALL_CMD:-bash $APP/scripts/install_libreoffice.sh}"
+  setsid timeout -k 60 1800 bash -c "$cmd" < /dev/null > /dev/null 2>&1 8>&- 9>&- &
+  return 0
+}
+
 cmd_start() {
   if is_running; then echo "already running (supervisor pid $(sup_pid || true))"; return 0; fi
   [[ -n "${VV_APP_CMD:-}" || -x "$APP/.venv/bin/python" ]] || { echo "error: .venv missing: run scripts/setup_runpod.sh" >&2; exit 1; }
   [[ -n "${VV_APP_CMD:-}" || -s "$APP/data/users.json" ]] || echo "warning: no users yet: bash scripts/add_web_user.sh"
+  install_libreoffice
   setsid bash "$0" _supervise < /dev/null > /dev/null 2>&1 &
   for _ in $(seq 1 50); do is_running && break; sleep 0.1; done
   if is_running; then

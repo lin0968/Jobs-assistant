@@ -17,11 +17,7 @@
   simplex|long|short, color bool) and `DocError("not_found")` for an unknown document. It touches the document.
 
 ## For ops / coordinator
-- LibreOffice is installed by `scripts/setup_runpod.sh` (step 1b). The container disk is reset on pod start, and
-  `scripts/pod_bootstrap.sh` / `pod_autostart.sh` only run setup when the venv is missing or stale, so after a
-  normal restart **soffice is gone** until setup runs again. Needed (not in D1's files): run the same idempotent
-  step on every start (e.g. call a small `scripts/install_libreoffice.sh` from pod_bootstrap.sh, or run
-  `setup_runpod.sh` step 1b on boot). Without it Office uploads return 422 and TXT uses the Pillow renderer.
+- Done (2026-12-15): `start_runpod.sh start` installs LibreOffice on every pod start, see docs/DOCUMENTS.md.
 - `unshare -n` is not permitted in the RunPod containers: no network isolation for LibreOffice there
   (docs/DOCUMENTS.md lists the remaining layers). Conversion does run as `nobody` (verified on the dev pod).
 - Optional env: `VV_DOCS_SECRET` (else per-process random), `VV_DOCS_MAX_MB`, `VV_DOCS_QUOTA_MB`,
