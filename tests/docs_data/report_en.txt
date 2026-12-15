@@ -1,0 +1,17 @@
+Northwind Gadgets Inc.
+Quarterly Report, Third Quarter 2026
+
+1. Highlights
+Northwind Gadgets had a strong third quarter. Customer count grew to 18,400 and the new smart thermostat line shipped in all regions on schedule.
+
+2. Financial results
+Q3 revenue was $12.4 million, up 18% from $10.5 million in Q3 2025. Gross margin improved to 41% from 37%. Operating expenses were $3.9 million. Net income was $1.1 million.
+
+3. Operations
+The Kaohsiung assembly plant reached full capacity in August. Average delivery time fell from nine days to six days. Two new warehouse sites opened in Rotterdam and Austin.
+
+4. Outlook
+For the fourth quarter the company expects revenue between $13.0 million and $13.6 million. Hiring will focus on support and firmware engineering. The board approved a share buyback of up to $2 million.
+
+5. Risks
+Component prices, especially for sensors, remain volatile. A delay in the EU certification of the thermostat could move some sales into next year.
