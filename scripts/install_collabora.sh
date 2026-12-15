@@ -3,6 +3,7 @@
 # Idempotent: only refreshes our own scripts when the pinned version is installed. Packages are cached under /workspace, because the
 # serving pod's container disk is reset on every start: later installs need no download.
 #   scripts/install_collabora.sh          (as root)
+#   scripts/install_collabora.sh cache    only complete the package cache (downloads what is missing, installs nothing)
 # Start it with scripts/start_collabora.sh. The package does not start a public service: there is no systemd in the
 # pod, and start_collabora.sh binds to 127.0.0.1 only.
 set -euo pipefail
@@ -39,21 +40,26 @@ install_scripts() {
 
 all=true
 for p in "${PKGS[@]}"; do v="$VERSION"; [ "$p" = fonts-noto-cjk ] && v=""; installed "$p" "$v" || all=false; done
-if $all; then
+if $all && [ "${1:-}" != cache ]; then
   install_scripts
   echo "Collabora CODE $VERSION is already installed"; exit 0
 fi
 
-# the signed repository, only needed when something must be downloaded
+# The signed repository, only needed when something must be downloaded. && chains: also called where set -e is off.
+tmp=""; repo_ready=false
 use_repo() {
-  [ -n "${tmp:-}" ] && return 0
-  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL --retry 3 "$KEY_URL" -o "$tmp/key.gpg"
+  $repo_ready && return 0
+  [ -n "$tmp" ] || { tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT; }
+  curl -fsSL --retry 3 "$KEY_URL" -o "$tmp/key.gpg" || return 1
   gpg --homedir "$tmp" --show-keys --with-colons --with-subkey-fingerprint "$tmp/key.gpg" 2>/dev/null | grep -q "^fpr:.*:$KEY_FPR:" \
     || { echo "unexpected signing key, stopping" >&2; exit 1; }
-  install -m 0644 "$tmp/key.gpg" "$KEYRING"
-  printf 'Types: deb\nURIs: %s\nSuites: ./\nSigned-By: %s\n' "$REPO" "$KEYRING" > "$LIST"
-  apt-get "${LOCK[@]}" update -q
+  install -m 0644 "$tmp/key.gpg" "$KEYRING" \
+    && printf 'Types: deb\nURIs: %s\nSuites: ./\nSigned-By: %s\n' "$REPO" "$KEYRING" > "$LIST" \
+    && apt-get "${LOCK[@]}" update -q && repo_ready=true
+}
+add_to_cache() {           # $1 = package, $2 = package[=version]; apt checks the file against the signed index
+  use_repo && rm -rf "${tmp:?}/add" && mkdir -p "$tmp/add" && (cd "$tmp/add" && apt-get download -q "$2") \
+    && cp "$tmp"/add/*.deb "$CACHE/" && (cd "$CACHE" && sha256sum ./"$1"_*.deb >> SHA256SUMS)
 }
 
 mkdir -p "$CACHE"
@@ -70,14 +76,13 @@ fi
 # Packages missing in the cache: an older cache without the voice editing ones, or already on this pod's image but perhaps
 # not on the next one. Exactly the version of the cached core package.
 core="$(basename "$(ls "$CACHE"/collaboraofficebasis-core_*.deb 2>/dev/null | head -1)" .deb)"; core="${core#*_}"; core="${core%_*}"
+complete=true
 for p in fonts-noto-cjk "${VOICE[@]}"; do
   ls "$CACHE/${p}"_*.deb >/dev/null 2>&1 && continue
-  use_repo
   want="$p"; [ "$p" = fonts-noto-cjk ] || [ -z "$core" ] || want="$p=$core"
-  mkdir -p "$tmp/add"; (cd "$tmp/add" && rm -f ./*.deb && apt-get download -q "$want")      # apt checks it against the signed index
-  cp "$tmp"/add/*.deb "$CACHE/"
-  (cd "$CACHE" && sha256sum ./"${p}"_*.deb >> SHA256SUMS)
+  add_to_cache "$p" "$want" || { complete=false; echo "could not download $p: going on without it (voice editing needs pyuno and the script provider)" >&2; }
 done
+if [ "${1:-}" = cache ]; then $complete && echo "the package cache in $CACHE is complete"; exit; fi
 # The cache holds the packages that were missing on the first pod; if another image lacks more, apt fetches them.
 opts=(-y -q --no-install-recommends -o Dpkg::Options::=--force-confold)
 # fonts first: the coolwsd package copies the system fonts into its chroot template while it is configured
