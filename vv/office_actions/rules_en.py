@@ -205,6 +205,7 @@ TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
     (rf"({NE})[- ]?(?:points?|pts?|px)(?: (?:font|size|type))?", _size("abs", lambda m: num(m[1]))),
     (r"increase|enlarge|grow|raise|boost|scale up|blow up", lambda s, m: (_verb(s, m), _set("dir", 1)(s, m)) and None),
     (r"decrease|reduce|shrink|lower|scale down", lambda s, m: (_verb(s, m), _set("dir", -1)(s, m)) and None),
+    (r"(?:(?:is|are|looks?) )?(?:much |way |far |a bit )?too (?:small|tiny|little)", _size("add", lambda m: 2)), (r"(?:(?:is|are|looks?) )?(?:much |way |far |a bit )?too (?:big|large|huge)", _size("add", lambda m: -2)),
     (r"bold(?:face|faced|ed)?(?: (?:text|font|type|letters|face|print))?", _flag("bold")), (r"italics?|italici[sz]ed?|slanted", _flag("italic")),
     (r"underlin(?:e|ed|ing)", _flag("underline")), (r"strike-? ?(?:it )?(?:through|out)|strikethrough|struck (?:through|out)|cross(?:ed)? (?:it )?out", _flag("strike")),
     (rf"({COLOR_EN}) (?:background|highlight(?:er|ing)?|shading|marker|fill|backdrop)(?: colou?r)?", _hl_color),
@@ -389,7 +390,7 @@ _FN = {"sum": "sum", "total": "sum", "add": "sum", "average": "average", "mean":
 _FNW = r"(?:sum|total|average|mean|avg|min(?:imum)?|max(?:imum)?|smallest|lowest|largest|highest|biggest|greatest|count)"
 _V = r"(?:put|enter|type|write|insert|set|add|input|place|fill in|fill|store|key in)"
 _KIND = r"(percent(?:age)?s?|%|(?:new )?taiwan(?:ese)? dollars?|nt ?\$|nt dollars?|ntd|twd|(?:us )?dollars?|usd|\$|currency|money|dates?|numbers?|numeric|plain text|text)"
-C_PUT = R(rf"{_V} (?:(?:the )?(?:number|value|text|word|words) )?((?:(?! and .* in ).)+?) (?:in|into|to|at|inside|on) (?:the )?(?:cell )?({CELL})")
+C_PUT = R(rf"{_V} (?:(?:the )?(?:number|value|text|word|words) )?((?:(?! (?:in|into|to|at) (?:cell )?{CELL}).)+?) (?:in|into|to|at|inside|on) (?:the )?(?:cell )?({CELL})")
 C_PUT2 = R(rf"(?:in|into|at) (?:the )?(?:cell )?({CELL}),? (?:{_V}|please {_V}) (?:the )?(?:(?:number|value|text|word) )?(.+)")
 C_SET = R(rf"(?:(?:set|change|make|update) )?(?:the )?(?:value of )?(?:cell )?({CELL})(?:'s value)? (?:to|equals?|=|as|is|should be|equal to|:) ?(?:the )?(?:(?:number|value|text|word) )?(.+)")
 C_PUT3 = R(rf"(.+?) (?:in|into) (?:cell )?({CELL})")
@@ -627,7 +628,7 @@ COMPOSE = R(rf"(?:me |us )?(?:(?:a|an|another|some|one|my|our|{NE})\b(?: (?!and\
 COMPOSE_MAKE = R(rf"(?:create|make|generate|compose|draft|prepare|come up with)\s+((?:me |us )?(?:(?:a|an|another|some|{NE})\b(?: [\w'-]+){{0,4}}? )?{_NOUN} (?:about|for|to|on|of|explaining|describing|that|thanking|inviting)\b.*)")
 DRAFT = R(rf"(?:compose|draft)\s+((?:me )?(?:a|an|the|my|our)\b.*)")
 CODE = R(r".*\b(?:python|javascript|java|c\+\+|sql|html|css|bash|shell|code|function|script in|program|programme|regex|algorithm|class)\b")
-JUNK = R(r"(?:it|that|this|them|something|anything|what i (?:say|said|tell)|what you|like|in (?:chinese|english|spanish|taiwanese|mandarin)|back|off|well|better|properly|about it|again|faster|here|there|a file|of|2 diabetes|the (?:document|file))\b(?: (?:down|again|please|here|in|there|out))*[?]?$|(?:of|off|like|back to)\b")
+JUNK = R(r"(?:(?:some )?(?:python |computer )?(?:code|programs?|poems|stories|songs|essays|letters|music)[?]?$|it|that|this|them|something|anything|what i (?:say|said|tell)|what you|like|in (?:chinese|english|spanish|taiwanese|mandarin)|back|off|well|better|properly|about it|again|faster|here|there|a file|of|2 diabetes|the (?:document|file))\b(?: (?:down|again|please|here|in|there|out))*[?]?$|(?:of|off|like|back to)\b")
 END = R(r"(.+?),? (?:(?:at|to|on) the (?:very )?(?:end|bottom)(?: of (?:the|this|my) (?:document|page|text|file))?|(?:(?:in|on|as) a (?:new|separate|fresh) (?:paragraph|line)|on the next line)|(?:in(?:to|side)?|on|to) (?:the|this|my) (?:document|doc|page|writer|file|slide|text)|in (?:writer|impress)|here|at the cursor|(?:for me|please|thank you|thanks))[.!]?")
 PRE_END = R(r"(?:(?:at|to) the (?:very )?(?:end|bottom)(?: of the (?:document|page|text))?|(?:in|on) a (?:new|separate) (?:paragraph|line)|on the next line|(?:here|in (?:the|this) document))[, ]+(?=(?:write|type|add|insert|put|enter)\b)")
 SUFFIX = R(r"(.+?),? ((?:in|with|as|using)(?: (?:a|an|the))? .{2,60})$")

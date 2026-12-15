@@ -79,6 +79,8 @@ async def compose(complete, spec: dict) -> str | None:
     length = spec.get("length") if spec.get("length") in _SHAPE else "paragraph"
     if complete is None or not request:
         return None
+    if not re.match(r"(?:write|draft|compose|make|create)\b|[幫帮請请]?我?[寫写擬拟]", request, re.I):    # the parser gives "a letter to …"
+        request = f"請寫{request}" if lang == "zh" else f"Write {request}"
     system = _SYSTEM[lang].format(shape=_SHAPE[length][0 if lang == "zh" else 1])
     try:
         raw = await asyncio.wait_for(complete(system, request, MAX_TOKENS), TIMEOUT_S)

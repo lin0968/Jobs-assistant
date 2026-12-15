@@ -171,3 +171,8 @@ def test_steals_nothing_from_other_commands():
     stolen = [(t, a) for t in texts if t and (parse_command(t) or parse_docs(t) or detect_music_intent(t).kind in ("music", "control"))
               for a in (None, "writer", "calc", "impress") if parse(t, a)]
     assert stolen == []
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_blind_sets_stay_solved(lang):
+    assert [r["text"] for r in rows(lang) if judge(r) != "ok"] == []

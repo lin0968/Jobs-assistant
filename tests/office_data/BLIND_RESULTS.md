@@ -11,3 +11,7 @@ Scorer: `python -m tests.test_office_actions_parse` (kind, app and normalised ac
 | en | 73/75 | 22/25 | 16/16 | 7/7 | 118/123 (95.9 %) |
 
 Expectations outside the catalogue (invalid): 0.
+
+## After fixing the faults found (same sentences, so no longer blind)
+
+zh 113/113, en 123/123. These sentences are now a regression set; a new blind set is needed for a new estimate.

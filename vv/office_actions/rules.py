@@ -30,7 +30,7 @@ class Scan:
         self.app, self.fmt, self.para = app, {}, {}
         self.target, self.tkind = None, None     # tkind: gen (the font), pron (this), named
         self.verb = self.to = self.neg = self.al = self.hl = self.sized = self.colored = self.strong = False
-        self.dir = 0
+        self.dir, self.first = 0, None
 
     def set_target(self, t: dict, kind: str):
         if self.target is not None and not (self.tkind == "gen" or (self.tkind == "pron" and kind == "named" and not (self.fmt or self.para))):
@@ -65,6 +65,7 @@ def scan(f: str, app: str, tokens) -> Scan | None:
             m = rx.match(f, pos)
             if m and m.end() > pos and fn(s, m) is not False:
                 pos = m.end()
+                s.first = s.first or ("para" if s.para else "format" if s.fmt else None)
                 break
         else:
             return None
@@ -100,7 +101,7 @@ def scan_actions(o: str, f: str, app: str, tokens, loose=False) -> list | None:
         out.append({"op": "format", **t, **s.fmt})
     if s.para:
         out.append({"op": "para", **t, **s.para})
-    return checked(out, app)
+    return checked(out[::-1] if s.first == "para" else out, app)      # in spoken order
 
 
 def where(t: dict, app: str) -> dict | None:
