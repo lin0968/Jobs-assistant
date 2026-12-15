@@ -545,6 +545,8 @@ async def turn(request: Request,
 
     async def open_office(app_: str, lang_: str) -> dict:
         ev = await S.office.open_new(app_, sess.user, lang_, page_origin)
+        if ev.get("file_id"):
+            S.office_voice.opened(sess.token, ev["file_id"])     # a command that comes soon waits for the editor to load
         return ev if voice_on else {**ev, "voice": False}      # the card hides its "say what to change" hint
 
     async def events():

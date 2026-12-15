@@ -34,7 +34,7 @@ class Page:
         old = server.S.office_voice
         monkeypatch.setattr(old, "enabled", True)
         self.voice = old
-        for d in (old._pending, old._waiting, old._used):
+        for d in (old._pending, old._waiting, old._used, old._opened):
             d.clear()
         monkeypatch.setattr(sess_mod, "parse", self._parse)
 
@@ -533,3 +533,24 @@ def test_office_event_says_when_voice_editing_is_off(page, monkeypatch):
     monkeypatch.setattr(page.voice, "enabled", False)
     ev = page.turn("open Writer")[0][0]
     assert ev["type"] == "office" and ev["voice"] is False and ev["file_id"]
+
+
+def test_fresh_document_gets_the_long_timeout_until_its_first_answer(page, monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(page.voice, "clock", lambda: t[0])
+    page.says("write hello", actions=HELLO)
+    ms = lambda d: next(e for e in page.turn("write hello", d)[0] if e["type"] == "office_actions")["timeout_ms"]  # noqa: E731
+    new = lambda: {"app": "writer", "file_id": page.turn("open Writer")[0][0]["file_id"]}  # noqa: E731
+    a = new()
+    page.answer = {"ok": False, "error": "timeout"}
+    assert ms(a) == 45000                                   # still loading: the next command waits as long
+    page.answer = {"ok": True, "results": []}
+    t[0] += 20
+    assert ms(a) == 45000 and ms(a) == 12000                # answered once: normal from now on
+    b = new()
+    t[0] += 60
+    assert ms(b) == 12000
+    c = new()
+    assert page.voice._timeout_ms("another-session", c["file_id"]) == 12000
+    d = page.turn("write hello")[0][0]                      # opened by the command itself and answered
+    assert ms({"app": "writer", "file_id": d["file_id"]}) == 12000

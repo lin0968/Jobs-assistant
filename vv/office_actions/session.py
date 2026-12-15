@@ -29,6 +29,7 @@ log = logging.getLogger("vision-voice.office")
 
 CONFIRM_S = 60                   # a question waits this long for "yes"
 TIMEOUT_MS, OPEN_TIMEOUT_MS = 12_000, 45_000
+FRESH_S = 60                     # a document opened this recently may still be loading: OPEN_TIMEOUT_MS
 GRACE_S = 2.0                    # the page reports its own timeout first
 RATE_LIMIT, RATE_WINDOW_S = 40, 60.0
 MAX_RESULT_BYTES = 64 * 1024
@@ -212,6 +213,7 @@ class OfficeVoice:
         self.clock = clock               # same clock as DocsExecutor: which question is newer
         self._pending: dict[str, Pending] = {}          # session token -> the destructive command waiting for "yes"
         self._waiting: dict[str, _Waiting] = {}         # command id -> the turn waiting for the page
+        self._opened: dict[str, tuple[str, float]] = {}  # file id -> (session, time opened) until its first answer
         self._used: dict[str, deque] = {}               # user -> times of the last commands
 
     # ---------------------------------------------------------------- state
@@ -221,6 +223,15 @@ class OfficeVoice:
         for k in [k for k, p in self._pending.items() if now - p.created > CONFIRM_S]:
             del self._pending[k]
         return self._pending.pop(token, None)
+
+    def opened(self, token: str, file_id: str) -> None:
+        now = self.clock()
+        self._opened = {k: v for k, v in self._opened.items() if now - v[1] < FRESH_S}
+        self._opened[file_id] = (token, now)
+
+    def _timeout_ms(self, token: str, file_id: str) -> int:
+        owner, t = self._opened.get(file_id, ("", 0.0))
+        return OPEN_TIMEOUT_MS if owner == token and self.clock() - t < FRESH_S else TIMEOUT_MS
 
     def allow(self, user: str) -> bool:
         now, q = self.clock(), self._used.setdefault(user, deque())
@@ -283,7 +294,7 @@ class OfficeVoice:
             log.info("office voice: rate limit")
             yield say(TOO_MANY)
             return
-        timeout, done = TIMEOUT_MS, None
+        timeout, done = None, None
         if p.kind == "confirm":
             app, file_id, actions = cmd.pending.app, cmd.pending.file_id, cmd.pending.actions
         else:
@@ -314,6 +325,7 @@ class OfficeVoice:
                     yield say(NO_DRAFT)
                     return
                 actions, done = validate(draft(app, text), app), say(DRAFT)
+        timeout = timeout or self._timeout_ms(token, file_id)
         cid, t0 = secrets.token_hex(8), time.perf_counter()
         self._waiting[cid] = w = _Waiting(token, asyncio.get_running_loop().create_future())
         try:
@@ -324,6 +336,8 @@ class OfficeVoice:
                 res = {"ok": False, "error": "timeout", "results": []}
         finally:
             self._waiting.pop(cid, None)
+        if res["error"] != "timeout":
+            self._opened.pop(file_id, None)      # loaded
         log.info("office voice: app=%s ops=%s result=%s wait=%.2fs", app, _ops(actions), res["error"] or "ok", time.perf_counter() - t0)
         yield say(ERRORS[res["error"]]) if not res["ok"] else done or spoken(actions, res["results"], lang)
 
