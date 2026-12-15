@@ -1,0 +1,123 @@
+{"text": "Write hello.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "hello"}]}}
+{"text": "Type good morning.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "good morning"}]}}
+{"text": "Can you write I love Taiwan?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "I love Taiwan"}]}}
+{"text": "Please write I will be back on Monday morning.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "I will be back on Monday morning."}]}}
+{"text": "Write black and white.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "black and white"}]}}
+{"text": "Write Room 24.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Room 24"}]}}
+{"text": "Write thank you at the end of the document.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "thank you", "where": "end"}]}}
+{"text": "Please type Happy Birthday Anna.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Happy Birthday Anna"}]}}
+{"text": "Insert the words best regards.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "best regards"}]}}
+{"text": "Make it bold.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "bold": true}]}}
+{"text": "Can you underline this, please?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "underline": true}]}}
+{"text": "Please put this in italics.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "italic": true}]}}
+{"text": "Make the last paragraph italic.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "last_paragraph", "italic": true}]}}
+{"text": "Underline the title.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "title", "underline": true}]}}
+{"text": "Remove the underline.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "underline": false}]}}
+{"text": "Bold and italic, please.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "bold": true, "italic": true}]}}
+{"text": "Make the word total bold.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "text", "find": "total", "bold": true}]}}
+{"text": "Change the font size to 24.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"abs": 24}}]}}
+{"text": "Make it eighteen point.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"abs": 18}}]}}
+{"text": "Set the font size of the whole document to twelve.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "all", "size": {"abs": 12}}]}}
+{"text": "Make it twice as big.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"mul": 2}}]}}
+{"text": "Double the size of the title.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "title", "size": {"mul": 2}}]}}
+{"text": "Can you make this half the size?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"mul": 0.5}}]}}
+{"text": "Make it three times as big.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"mul": 3}}]}}
+{"text": "Make it a little bigger.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"add": 2}}]}}
+{"text": "Please make the text smaller.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"add": -2}}]}}
+{"text": "Make it much bigger.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"add": 8}}]}}
+{"text": "Increase the font size by four points.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"add": 4}}]}}
+{"text": "Can you make it blue?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "color": "#0000FF"}]}}
+{"text": "Color the last paragraph green.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "last_paragraph", "color": "#00A933"}]}}
+{"text": "Change the color of the first paragraph to purple.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "first_paragraph", "color": "#800080"}]}}
+{"text": "Highlight this in yellow.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "highlight": "#FFFF00"}]}}
+{"text": "Change the font to Arial.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "font": "Liberation Sans"}]}}
+{"text": "Clear the formatting.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "clear_format"}]}}
+{"text": "Center the title.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "title", "align": "center"}]}}
+{"text": "Align this to the right, please.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "align": "right"}]}}
+{"text": "Justify the whole document.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "all", "align": "justify"}]}}
+{"text": "Make this heading one.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "style": "heading1"}]}}
+{"text": "Turn this into a heading two.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "style": "heading2"}]}}
+{"text": "Turn this into a bullet list.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "list": "bullet"}]}}
+{"text": "Can you make this a numbered list?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "list": "number"}]}}
+{"text": "Use one and a half line spacing.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "spacing": 1.5}]}}
+{"text": "Undo that.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "undo"}]}}
+{"text": "Undo the last two changes.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "undo", "count": 2}]}}
+{"text": "Can you redo that, please?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "redo"}]}}
+{"text": "Delete the last paragraph.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "delete", "target": "last_paragraph"}]}}
+{"text": "Replace Monday with Tuesday everywhere.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "replace", "find": "Monday", "with": "Tuesday", "all": true}]}}
+{"text": "Read me the whole document.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "read", "target": "all"}]}}
+{"text": "How many words are in this document?", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "info", "what": "words"}]}}
+{"text": "Start a new paragraph.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "new_paragraph"}]}}
+{"text": "Insert a table with three rows and four columns.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_table", "rows": 3, "cols": 4}]}}
+{"text": "Insert a page break here.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "page_break"}]}}
+{"text": "Write hello and make it bold.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "hello"}, {"op": "format", "bold": true}]}}
+{"text": "Write welcome in blue and italics.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "welcome"}, {"op": "format", "color": "#0000FF", "italic": true}]}}
+{"text": "Write Meeting Notes, make it bold and center it.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Meeting Notes"}, {"op": "format", "bold": true}, {"op": "para", "align": "center"}]}}
+{"text": "Make the title bigger and orange.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "title", "size": {"add": 2}, "color": "#FF8000"}]}}
+{"text": "Type Hello World and make it twice as big.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Hello World"}, {"op": "format", "size": {"mul": 2}}]}}
+{"text": "Center the title and underline it.", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "title", "align": "center"}, {"op": "format", "target": "title", "underline": true}]}}
+{"text": "Change the font size.", "app": "writer", "expect": {"kind": "ask", "app": "writer"}}
+{"text": "Write a short paragraph about the history of Taipei.", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "Write a letter to my landlord about the broken heater.", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "Can you write a poem about autumn?", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "Please write a thank you email to my teacher.", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "Put 100 in A1.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "A1", "value": 100}]}}
+{"text": "Write two hundred and fifty in cell B3.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "B3", "value": 250}]}}
+{"text": "Enter apples in cell A2.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "A2", "value": "apples"}]}}
+{"text": "Can you set C4 to 3.5?", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "C4", "value": 3.5}]}}
+{"text": "Sum column B.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "sum", "range": "B:B"}]}}
+{"text": "Add up A1 to A10, please.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "sum", "range": "A1:A10"}]}}
+{"text": "Calculate the average of column C.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "average", "range": "C:C"}]}}
+{"text": "Put the sum of B2 to B8 in B9.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "sum", "range": "B2:B8", "cell": "B9"}]}}
+{"text": "Find the maximum of C1 to C20.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "max", "range": "C1:C20"}]}}
+{"text": "Make column B bold.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "B:B", "bold": true}]}}
+{"text": "Make the text in A1 red.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "A1", "color": "#FF0000"}]}}
+{"text": "Highlight B2 to B5 in yellow.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "B2:B5", "highlight": "#FFFF00"}]}}
+{"text": "Set the font size of A1 to sixteen.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "A1", "size": {"abs": 16}}]}}
+{"text": "Center column A.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "para", "range": "A:A", "align": "center"}]}}
+{"text": "Format column C as a percentage.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "number_format", "range": "C:C", "kind": "percent"}]}}
+{"text": "Show column D in US dollars.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "number_format", "range": "D:D", "kind": "usd"}]}}
+{"text": "Go to cell D5.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "goto", "cell": "D5"}]}}
+{"text": "Sort by column B in descending order.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "sort", "by": "B", "desc": true}]}}
+{"text": "Delete row seven.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "delete_row", "at": 7}]}}
+{"text": "Please clear the cells A1 to C10.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "clear_cells", "range": "A1:C10"}]}}
+{"text": "Make row one bold and center it.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "1:1", "bold": true}, {"op": "para", "range": "1:1", "align": "center"}]}}
+{"text": "Undo the last change.", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "undo"}]}}
+{"text": "Add a new slide.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide"}]}}
+{"text": "Can you add a blank slide?", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide", "layout": "blank"}]}}
+{"text": "Add a new slide with the title Next Steps.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide", "title": "Next Steps"}]}}
+{"text": "Set the title to Our Summer Plans.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_title", "text": "Our Summer Plans"}]}}
+{"text": "Change the title to Quarterly Results.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_title", "text": "Quarterly Results"}]}}
+{"text": "Set the body text to Coming Soon.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_body", "text": "Coming Soon"}]}}
+{"text": "Go to the next slide.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "next"}]}}
+{"text": "Go back to the first slide, please.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "first"}]}}
+{"text": "Go to slide four.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": 4}]}}
+{"text": "Delete slide three.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "delete_slide", "at": 3}]}}
+{"text": "Delete this slide.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "delete_slide"}]}}
+{"text": "Make the title bold.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "format", "target": "title", "bold": true}]}}
+{"text": "Make the title twice as big and red.", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "format", "target": "title", "size": {"mul": 2}, "color": "#FF0000"}]}}
+{"text": "Write hello.", "app": null, "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "hello"}]}}
+{"text": "Type good evening everyone.", "app": null, "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "good evening everyone"}]}}
+{"text": "Open Writer and write Shopping List.", "app": null, "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Shopping List"}]}}
+{"text": "Open Calc and put 50 in A1.", "app": null, "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "A1", "value": 50}]}}
+{"text": "Write a letter to my bank in a new document.", "app": null, "expect": {"kind": "compose", "app": "writer"}}
+{"text": "Write a poem about the sea.", "app": null, "expect": null}
+{"text": "Write a Python function that reverses a string.", "app": null, "expect": null}
+{"text": "Yes, please.", "app": "writer", "pending": true, "expect": {"kind": "confirm", "app": "writer"}}
+{"text": "No, cancel that.", "app": "calc", "pending": true, "expect": {"kind": "cancel", "app": "calc"}}
+{"text": "What's the tallest mountain in Japan?", "app": "writer", "expect": null}
+{"text": "What's the weather like tomorrow?", "app": "calc", "expect": null}
+{"text": "Play some jazz.", "app": "writer", "expect": null}
+{"text": "Play Yesterday by the Beatles.", "app": "impress", "expect": null}
+{"text": "Next song, please.", "app": "writer", "expect": null}
+{"text": "Stop.", "app": "writer", "expect": null}
+{"text": "Set a timer for ten minutes.", "app": "writer", "expect": null}
+{"text": "Remember that my dentist appointment is on Friday.", "app": "calc", "expect": null}
+{"text": "How are you today?", "app": "writer", "expect": null}
+{"text": "Thank you, that looks great.", "app": "impress", "expect": null}
+{"text": "Who wrote Pride and Prejudice?", "app": "writer", "expect": null}
+{"text": "Print this document.", "app": "writer", "expect": null}
+{"text": "What does italic mean?", "app": "writer", "expect": null}
+{"text": "Open Calc.", "app": "writer", "expect": null}
+{"text": "Tell me a joke.", "app": "impress", "expect": null}
+{"text": "Turn the volume down.", "app": "writer", "expect": null}
