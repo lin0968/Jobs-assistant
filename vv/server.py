@@ -400,14 +400,17 @@ def _docs_executor() -> DocsExecutor | None:  # docs-commands
             from .docs import DocStore   # C1 (docs-library branch)
         except ImportError:
             return None
-        qa = None
         try:
-            from .docqa import DocQA   # C5 (docs-qa branch); optional
-            store = DocStore(data_dir_for(S.users.path))
-            if S.assistant is not None and hasattr(getattr(S.assistant, "llm", None), "complete"):
-                qa = DocQA(store, S.assistant.llm.complete)
-        except ImportError:
-            store = DocStore(data_dir_for(S.users.path))
+            store, qa = DocStore(data_dir_for(S.users.path)), None
+            try:
+                from .docqa import DocQA   # C5 (docs-qa branch); optional
+                if S.assistant is not None and hasattr(getattr(S.assistant, "llm", None), "complete"):
+                    qa = DocQA(store, S.assistant.llm.complete)
+            except ImportError:
+                pass
+        except Exception:  # noqa: BLE001 - a broken store must not break normal chat turns
+            log.exception("document store unavailable")
+            return None
         S.docs = DocsExecutor(store, qa=qa)
     return S.docs
 
