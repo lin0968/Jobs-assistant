@@ -91,4 +91,8 @@
   .vvd-acts { width: 100%; justify-content: space-between; }
   .vvd-card { border-radius: 18px 18px 0 0; align-self: flex-end; }
   .vvd-overlay:not(.vvd-preview-ov) { padding-bottom: 0; align-items: flex-end; }
+  /* preview: title on its own row, the tools together in one row below (they wrapped 4+4 before) */
+  .vvd-toolbar .vvd-title { flex-basis: 100%; }
+  .vvd-toolbar { gap: .25rem; }
+  .vvd-tool { min-width: 2.2rem; padding: 0 .35rem; }
 }
