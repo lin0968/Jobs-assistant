@@ -6,6 +6,8 @@
 #   3. deploy key + pinned GitHub host keys   7. start the app (start_runpod.sh start), wait for /login (10 min)
 #   4. clone VV_DEPLOY_BRANCH if the repo is  8. start the maintenance loop (scripts/pod_maintenance.sh loop)
 #      missing; setup if .venv is missing or stale (marker vs requirements.lock.txt)
+# Office feature (VV_OFFICE=1): installed and started by step 7, inside start_runpod.sh; a failure there is logged and
+# does not stop the assistant.
 # Progress: run/bootstrap.json {"phase": waiting_mount|repo|installing|models|users|starting|ready|error, ...}.
 # Log: /tmp/vv-autostart.log and logs/autostart.log. Every exit path logs its reason (never exits silently).
 # VV_AUTOSTART=0 (environment or runpod.env): repair steps run, the app and the loop are not started.

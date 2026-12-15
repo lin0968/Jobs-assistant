@@ -103,5 +103,38 @@ for _ in $(seq 1 100); do [[ "$(nsup)" == 0 ]] && break; sleep 0.1; done
 check "foreign process still alive at the end" 'kill -0 "$other" 2>/dev/null'
 kill "$other" 2>/dev/null
 
+echo "== office feature (VV_OFFICE=1) never blocks the app"
+cat > "$T/office.py" <<'EOF'
+import http.server, os, signal, sys
+if os.environ["VV_PORT"] == sys.argv[1]: sys.exit("same port")
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+signal.signal(signal.SIGINT, lambda *a: (open(sys.argv[2], "w").write("saved"), os._exit(0)))
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+EOF
+export VV_OFFICE=1 VV_OFFICE_PORT=17891
+cpid() { cut -d" " -f1 "$VV_RUN_DIR/collabora.pid" 2>/dev/null; }
+app_office() { grep -qx "VV_OFFICE=$1" "$T/app.env"; }
+export VV_APP_CMD="bash $T/app.sh"; printf 'env > %s/app.env\nexec %s %s/dummy.py normal\n' "$T" "$PY" "$T" > "$T/app.sh"
+VV_OFFICE_INSTALL_CMD=true VV_OFFICE_START_CMD="$PY $T/office.py 17891 $T/int" bash $S start >/dev/null; wait_ready
+c="$(cpid)"; check "Collabora started first, app has VV_OFFICE=1" 'app_office 1 && kill -0 "$c"'
+out="$(bash $S status)"; check "status shows the office feature" '[[ "$out" == *"office:     running (Collabora pid $c)"* ]]'
+bash $S stop >/dev/null; check "stop ends Collabora with SIGINT" '[[ -f "$T/int" ]] && ! kill -0 "$c" 2>/dev/null && [[ ! -f "$VV_RUN_DIR/collabora.pid" ]]'
+VV_OFFICE_INSTALL_CMD=false VV_OFFICE_START_CMD=false bash $S start >/dev/null; wait_ready
+check "install fails: noted, app runs with VV_OFFICE=0" 'app_office 0 && grep -q "office: install failed" "$VV_LOG_DIR/app.log" && grep -q "starting the app without the office feature" "$VV_LOG_DIR/app.log"'
+bash $S stop >/dev/null
+VV_OFFICE_INSTALL_CMD=true VV_OFFICE_START_CMD=false bash $S start >/dev/null; wait_ready
+check "start fails: noted, app runs with VV_OFFICE=0" 'app_office 0 && grep -q "office: Collabora did not start" "$VV_LOG_DIR/app.log"'
+bash $S stop >/dev/null
+"$PY" -m http.server 17891 --bind 127.0.0.1 >/dev/null 2>&1 & other=$!
+for _ in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:17891/ && break; sleep 0.1; done
+VV_OFFICE_INSTALL_CMD=true VV_OFFICE_START_CMD=false bash $S start >/dev/null; wait_ready
+check "port taken by another process: app runs, that process is left alone" 'app_office 0 && grep -q "used by another process" "$VV_LOG_DIR/app.log"'
+bash $S stop >/dev/null; check "foreign process on the port survives the stop" 'kill -0 "$other"'; kill "$other"
+VV_OFFICE_INSTALL_CMD="sleep 5" VV_OFFICE_START_CMD=false bash $S start >/dev/null; sleep 0.5; t0=$(date +%s); bash $S stop >/dev/null
+check "stop during the install is quick" '(( $(date +%s) - t0 <= 3 )) && [[ "$(nsup)" == 0 ]]'
+
 echo; echo "passed $pass, failed $fail"
 [[ $fail -eq 0 ]]

@@ -637,6 +637,10 @@ async function send({ audio, audioName, text, image, rest = null }) {
           const first = ev.status === "ok" ? VVMusic.cleanResults(ev)[0] : null;
           if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0, mode: ev.mode };
           els.log.scrollTop = els.log.scrollHeight;
+        } else if (ev.type === "office") {
+          if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
+          office.open(ev, botLi.querySelector(".body"));
+          els.log.scrollTop = els.log.scrollHeight;
         } else if (ev.type === "command") {
           if (ev.action && ev.action.type === "docs") { if (window.VVDocs) VVDocs.apply(ev.action); }   // docs-ui
           else if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
@@ -729,7 +733,7 @@ els.reset.addEventListener("click", async () => {
   st.pendingMusic = null; music.stop();
   try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
   releaseChatMedia();
-  els.log.replaceChildren(); setHeard(""); sys(I.t("sys.newChat"));
+  els.log.replaceChildren(); office.cleanup(); setHeard(""); sys(I.t("sys.newChat"));
 });
 els.logout.addEventListener("click", async () => {
   stopPlayback(); if (st.abort) st.abort.abort();
@@ -807,10 +811,13 @@ function onLangChange() {
   for (const o of els.cameraSelect.options) if (o.dataset.n) o.text = I.one("cam.numbered", undefined, { n: o.dataset.n });
 }
 I.onChange(onLangChange);
-I.onChange(() => { music.refreshTexts(); VVSections.refresh(); });
+I.onChange(() => { music.refreshTexts(); office.refreshTexts(); VVSections.refresh(); });
 
 // Assistant commands (commands.js): timer/stopwatch badge and alert in the page; nothing fires without an open page.
 const cmdPage = self.VVCommands ? VVCommands.mount(document.body, () => I.getLang()) : null;
+
+// Office card (office.js): the embedded document editor.
+const office = VVOffice.create({ t: (k) => I.t(k) });
 
 // ---------------------------------------------------------------- music (YouTube card and embedded player, music.js)
 // While a song plays the machine is in "music": voice detection is paused so the music cannot trigger it. Pausing
