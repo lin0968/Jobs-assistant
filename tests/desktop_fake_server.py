@@ -60,6 +60,56 @@ server.S.users = auth.UserStore(users)
 server.app.router.lifespan_context = _no_lifespan
 
 
+def _fake_pdf(pages: int) -> bytes:
+    """A small valid PDF with `pages` pages (each shows its page number) built with pypdf."""
+    import io
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    w = PdfWriter()
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica")})
+    for i in range(pages):
+        page = w.add_blank_page(595, 842)
+        content = DecodedStreamObject()
+        content.set_data(f"BT /F1 48 Tf 100 700 Td (Page {i + 1}) Tj ET".encode())
+        page[NameObject("/Contents")] = w._add_object(content)
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): w._add_object(font)})})
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+# Fake print-job downloads for the desktop printing tests (contract C1 shape: GET /api/docs/print/<token>, the
+# PDF once, then 410). Tokens: "pdf-<x>" -> a 2-page PDF; "html-<x>" -> an HTML page (not a PDF);
+# "fakepdf-<x>" -> Content-Type application/pdf without the %PDF- magic; "redir-<x>" -> 302 to another origin.
+# Inserted first so a real docs router (if present) does not shadow it in the tests.
+_used_tokens: set[str] = set()
+
+
+async def _fake_print_job(token: str):
+    from fastapi.responses import RedirectResponse, Response
+
+    if token in _used_tokens:
+        return Response(status_code=410)
+    _used_tokens.add(token)
+    print(f"GET print job {token}", flush=True)
+    if token.startswith("pdf-"):
+        return Response(_fake_pdf(2), media_type="application/pdf")
+    if token.startswith("html-"):
+        return Response(b"<html><body>not a pdf</body></html>", media_type="text/html")
+    if token.startswith("fakepdf-"):
+        return Response(b"<html>not really</html>", media_type="application/pdf")
+    if token.startswith("redir-"):
+        return RedirectResponse("http://127.0.0.2:9/x.pdf", status_code=302)
+    return Response(status_code=410)
+
+
+server.app.add_api_route("/api/docs/print/{token}", _fake_print_job, methods=["GET"])
+server.app.router.routes.insert(0, server.app.router.routes.pop())
+
+
 @server.app.middleware("http")
 async def log_origin(request, call_next):  # lets the test see the Origin header the desktop app sends
     resp = await call_next(request)

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Hidden print window of the desktop app: renders one PDF (pdf.js) or the test page for silent printing.
+     Local files only (the session blocks all network requests); the PDF arrives as bytes over IPC. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self' data: blob:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:">
+<title>Print</title>
+<style id="pageStyle">@page { margin: 0; }</style>
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; }
+  .page { break-after: page; page-break-after: always; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .page:last-child { break-after: auto; page-break-after: auto; }
+  .page img { display: block; max-width: 100%; max-height: 100%; }
+  .test { font: 16pt sans-serif; padding: 25mm; }
+  .test h1 { font-size: 22pt; }
+  .test .box { margin-top: 15mm; display: flex; gap: 5mm; }
+  .test .box div { width: 20mm; height: 20mm; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script type="module" src="./print-render.js"></script>
+</body>
+</html>

@@ -47,7 +47,7 @@ echo "== app.asar and update feed"
 node node_modules/@electron/asar/bin/asar.mjs list "$DIR/resources/app.asar" > "$T/asar.txt" 2>/dev/null \
   || node node_modules/@electron/asar/bin/asar.js list "$DIR/resources/app.asar" > "$T/asar.txt"
 check "contains main, policy, preload, settings, serverconfig, updater, local pages, app.config.json" \
-  'for f in /src/main.js /src/policy.js /src/preload.js /src/settings.js /src/serverconfig.js /src/updater.js /src/pages/offline.html /src/pages/settings.html /app.config.json; do grep -qx "$f" "$T/asar.txt" || exit 1; done'
+  'for f in /src/main.js /src/policy.js /src/preload.js /src/settings.js /src/serverconfig.js /src/updater.js /src/pages/offline.html /src/pages/settings.html /src/print.js /src/print-render.html /src/print-render.js /src/print-render-preload.js /src/vendor/pdfjs/pdf.min.mjs /src/vendor/pdfjs/pdf.worker.min.mjs /src/vendor/pdfjs/LICENSE /src/vendor/pdfjs/cmaps/UniGB-UCS2-H.bcmap /app.config.json; do grep -qx "$f" "$T/asar.txt" || exit 1; done'
 check "contains electron-updater (runtime dependency)" 'grep -qx "/node_modules/electron-updater/out/main.js" "$T/asar.txt"'
 check "no tests, build scripts or dev tools inside" '! grep -qE "^/(test|scripts|installer)(/|$)|^/node_modules/(electron|electron-builder|playwright-core|resedit)(/|$)" "$T/asar.txt"'
 # app-update.yml is written only by the NSIS target (not by "--win dir"); without it the app turns updates off.

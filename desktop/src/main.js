@@ -14,6 +14,7 @@ const policy = require('./policy');
 const settings = require('./settings');
 const serverconfig = require('./serverconfig');
 const { createUpdater, updatesEnabled, feedConfigOk } = require('./updater');
+const { createPrintService } = require('./print');
 const CONFIG = require('../app.config.json');
 
 // Profile folder (settings, login cookie): %APPDATA%\<productName> on Windows. Tests use a throw-away one.
@@ -415,6 +416,37 @@ function setupIpc() {
     return r;
   });
   handle('vv:close', (e) => { BrowserWindow.fromWebContents(e.sender)?.close(); });
+  setupPrintIpc();
+}
+
+// ------------------------------------------------------------------ printing (server page only; print.js)
+
+/** Is this IPC call from the main window's top frame showing the configured server? */
+function fromServerPage(e) {
+  if (!win || win.isDestroyed() || e.sender !== win.webContents) return false;
+  const f = e.senderFrame;
+  return Boolean(f && f === e.sender.mainFrame && policy.isServerUrl(f.url, serverOrigin));
+}
+
+function setupPrintIpc() {
+  const printer = createPrintService({
+    app, BrowserWindow, session,
+    getServerOrigin: () => serverOrigin,
+    getSession: () => ses,
+  });
+  // Sync (preload, before the page runs): the server origin for the main window, null for anything else.
+  ipcMain.on('vvprint:origin', (e) => {
+    e.returnValue = win && !win.isDestroyed() && e.sender === win.webContents ? serverOrigin : null;
+  });
+  const serverHandle = (channel, fn) => ipcMain.handle(channel, (e, ...args) => {
+    if (!fromServerPage(e)) throw new Error('not allowed');
+    return fn(...args);
+  });
+  serverHandle('vvprint:list', () => printer.listPrinters());
+  serverHandle('vvprint:get', () => printer.getSettings());
+  serverHandle('vvprint:set', (s) => printer.setSettings(s));
+  serverHandle('vvprint:print', (job) => printer.print(job));
+  serverHandle('vvprint:test', () => printer.testPage());
 }
 
 // ------------------------------------------------------------------ start
