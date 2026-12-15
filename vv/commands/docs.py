@@ -364,6 +364,10 @@ class DocsExecutor:
             return None
         return p
 
+    def clear_pending(self, user: str) -> None:
+        """The user tapped Print or Cancel on the page: a later \"yes\" must not print again."""
+        self._pending.pop(user, None)
+
     def has_pending(self, user: str) -> bool:
         return self.pending(user) is not None
 
@@ -463,8 +467,9 @@ class DocsExecutor:
                     say = await self.qa.summarize(user, did, lang)
                 else:
                     say = await self.qa.ask(user, did, cmd.question or "", lang)
-            except Exception:  # noqa: BLE001
-                say = self._z(lang, f"沒辦法讀取『{title}』的內容。", f"I couldn't read “{title}”.")
+            except Exception as e:  # noqa: BLE001 - DocQAError carries a speakable line (timeout, not found)
+                msg = getattr(e, "message", None) if type(e).__name__ == "DocQAError" else None
+                say = msg or self._z(lang, f"沒辦法讀取『{title}』的內容。", f"I couldn't read “{title}”.")
             return self._res(say, {"type": "docs", "op": "none"}, doc_id=did)
         # print: always a confirmation first
         opts = {"copies": cmd.copies, "pages": cmd.pages, "duplex": cmd.duplex or "", "color": cmd.color}
@@ -550,7 +555,7 @@ class DocsExecutor:
         make_job = self._job_maker or _default_job_maker()
         if make_job is None:
             return self._res(self._z(lang, "列印功能目前還沒開啟。", "Printing isn't available on this server yet."))
-        job_opts = {**opts, "duplex": opts["duplex"] or "simplex", "color": True if opts["color"] is None else opts["color"]}
+        job_opts = dict(opts)   # integrate-docs: unspecified duplex/colour stay "printer default"
         try:
             job = make_job(self.store, user, _attr(doc, "id"), job_opts)
         except Exception:  # noqa: BLE001

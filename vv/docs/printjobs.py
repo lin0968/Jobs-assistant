@@ -58,11 +58,11 @@ def validate_opts(opts: dict | None, total: int = 0) -> dict:
     copies = o.get("copies", 1)
     if isinstance(copies, bool) or not isinstance(copies, int) or not 1 <= copies <= MAX_COPIES:
         raise ValueError(f"copies must be 1-{MAX_COPIES}")
-    duplex = o.get("duplex") or "simplex"
-    if duplex not in DUPLEX:
+    duplex = o.get("duplex") or ""   # "" = the printer's default (desktop settings)
+    if duplex and duplex not in DUPLEX:
         raise ValueError("duplex must be simplex, long or short")
-    color = o.get("color", True)
-    if not isinstance(color, bool):
+    color = o.get("color")           # None = the printer's default (desktop settings)
+    if color is not None and not isinstance(color, bool):
         raise ValueError("color must be true or false")
     pages = o.get("pages") or ""
     if not isinstance(pages, str):

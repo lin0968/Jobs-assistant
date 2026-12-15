@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from .account import data_dir_for, get_display_name, make_router  # settings-v4
 from .metrics import WAKE, audio_fmt, client_kind, format_fields, turn_fields  # data-history
 from .docs.routes import make_docs_router  # docs-library
+from .docqa.routes import make_docqa, make_docqa_router  # docs-qa
 from .routes_history import (make_history_router, memory_command_reply, memory_prompt,  # data-history
                              record_turn, reset_conv)
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore, client_address
@@ -133,10 +134,11 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 # search API is called by the server, so script-src and connect-src are unchanged. No no-referrer policy on "/": the
 # embedded player refuses to play without a referrer (the browser default sends only the origin cross-site).
 YT_EMBED_ORIGIN = "https://www.youtube-nocookie.com"
+DOC_PDF_PATH = re.compile(r"^/api/docs/[0-9a-f]{16}/pdf$")  # integrate-docs
 YT_THUMB_ORIGIN = "https://i.ytimg.com"
 CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; "
        f"img-src 'self' blob: data: {YT_THUMB_ORIGIN}; media-src 'self' blob:; connect-src 'self'; "
-       f"frame-src {YT_EMBED_ORIGIN}; object-src 'none'; base-uri 'none'; "
+       f"frame-src 'self' {YT_EMBED_ORIGIN}; object-src 'none'; base-uri 'none'; "
        "frame-ancestors 'none'; form-action 'self'")
 
 
@@ -170,9 +172,13 @@ async def headers(request: Request, call_next):
         resp = refused  # input bounds before auth/body parsing (vv/limits.py)
     else:
         resp = await call_next(request)
-    resp.headers["Content-Security-Policy"] = CSP
+    # integrate-docs: the document PDF (/api/docs/<id>/pdf) may be framed by this site only, for the browser
+    # print fallback (hidden iframe + print()); everything else stays unframable.
+    pdf_frame = request.method == "GET" and DOC_PDF_PATH.match(request.url.path) is not None
+    resp.headers["Content-Security-Policy"] = (CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+                                               if pdf_frame else CSP)
     resp.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
-    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN" if pdf_frame else "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     resp.headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -208,7 +214,33 @@ app.include_router(make_router(require_session, lambda: S.users, lambda: S.sessi
 # data-history: Conversations + Memory API (vv/routes_history.py), per-user only.
 app.include_router(make_history_router(require_session, lambda: data_dir_for(S.users.path)))
 # docs-library: personal document library + print links (vv/docs/routes.py, docs/DOCUMENTS.md).
-app.include_router(make_docs_router(require_session, lambda: data_dir_for(S.users.path)))
+def _docs_store():  # integrate-docs: the store for the current users file (tests swap it)
+    from .docs import DocStore
+    return DocStore(data_dir_for(S.users.path))
+
+
+def _docs_llm():  # integrate-docs: the LLM for document Q&A, None while the models load
+    return S.assistant.llm if S.ready and S.assistant is not None else None
+
+
+DOCQA = make_docqa(_docs_store, _docs_llm)  # docs-qa: one summary cache shared by the routes and voice commands
+
+
+def _clear_docs_pending(user: str) -> None:  # integrate-docs: a tap on the card ends the voice confirmation
+    if S.docs is not None:
+        S.docs.clear_pending(user)
+
+
+@app.delete("/api/docs/pending")  # integrate-docs: registered before /api/docs/{doc_id}
+async def docs_pending_clear(request: Request):
+    _clear_docs_pending(require_session(request).user)
+    return {"ok": True}
+
+
+app.include_router(make_docs_router(require_session, lambda: data_dir_for(S.users.path),
+                                    on_job=_clear_docs_pending))
+# docs-qa: POST /api/docs/{id}/summary and /ask (vv/docqa/routes.py).
+app.include_router(make_docqa_router(require_session, _docs_store, _docs_llm, qa=DOCQA))
 
 
 # ops: /healthz and /internal/smoke (vv/health.py) and /robots.txt, no session.
@@ -404,13 +436,7 @@ def _docs_executor() -> DocsExecutor | None:  # docs-commands
         except ImportError:
             return None
         try:
-            store, qa = DocStore(data_dir_for(S.users.path)), None
-            try:
-                from .docqa import DocQA   # C5 (docs-qa branch); optional
-                if S.assistant is not None and hasattr(getattr(S.assistant, "llm", None), "complete"):
-                    qa = DocQA(store, S.assistant.llm.complete)
-            except ImportError:
-                pass
+            store, qa = DocStore(data_dir_for(S.users.path)), DOCQA   # integrate-docs: shared DocQA
         except Exception:  # noqa: BLE001 - a broken store must not break normal chat turns
             log.exception("document store unavailable")
             return None

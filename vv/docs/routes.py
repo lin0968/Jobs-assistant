@@ -38,7 +38,9 @@ def _disposition(kind: str, name: str) -> str:
     return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
-def make_docs_router(get_session: Callable, get_data_dir: Callable) -> APIRouter:
+def make_docs_router(get_session: Callable, get_data_dir: Callable,
+                     on_job: Callable | None = None) -> APIRouter:
+    """on_job(user): called after a print job is issued from the page (clears a pending voice confirmation)."""
     r = APIRouter()
 
     def st() -> DocStore:
@@ -171,6 +173,8 @@ def make_docs_router(get_session: Callable, get_data_dir: Callable) -> APIRouter
         except ValueError as e:
             raise HTTPException(400, str(e))
         log.info("docs: print job id=%s copies=%d", doc_id, job["copies"])
+        if on_job is not None:
+            on_job(s.user)
         return {"job": job}
 
     return r
