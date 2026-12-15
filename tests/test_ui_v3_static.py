@@ -26,7 +26,7 @@ def csp_directives(app_client, path="/login") -> dict[str, list[str]]:
 
 def test_csp_youtube_only_in_frame_and_img(app_client):
     d = csp_directives(app_client)
-    assert d["frame-src"] == [YT_EMBED]
+    assert d["frame-src"] == ["'self'", YT_EMBED]   # integrate-docs: same-origin PDF frame for browser printing
     assert d["img-src"] == ["'self'", "blob:", "data:", YT_THUMB]
     assert d["script-src"] == ["'self'", "'wasm-unsafe-eval'"]
     assert d["connect-src"] == ["'self'"]
