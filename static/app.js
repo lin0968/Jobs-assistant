@@ -337,11 +337,15 @@ function addMsg(kind, text = "", opts = {}) {
   span.className = "body"; span.textContent = text;
   li.appendChild(span);
   els.log.appendChild(li);
-  els.log.scrollTop = els.log.scrollHeight;
+  scrollLog();
   return li;
 }
 const sys = (t, err = false) => addMsg("sys", t, { err });
-function setBody(li, text) { li.querySelector(".body").textContent = text; els.log.scrollTop = els.log.scrollHeight; }
+function setBody(li, text) { li.querySelector(".body").textContent = text; scrollLog(); }
+// The conversation follows the newest message, except while a spoken command works on a document card: the card stays
+// in sight. Known only after the server's answer, so a turn that starts with the card in sight waits (see send()).
+let holdLog = false;
+function scrollLog() { if (!holdLog) els.log.scrollTop = els.log.scrollHeight; }
 
 // ---------------------------------------------------------------- audio playback
 function audioCtx() {
@@ -603,6 +607,10 @@ async function send({ audio, audioName, text, image, rest = null }) {
   fd.append("music", music.isActive() ? "1" : "0");   // lets "next song" / 「下一首」 control the active song
   if (audio) fd.append("lang", C.speechLangParam(settings.language));
   if (window.vvPrint && window.VVDocs) { const p = await VVDocs.printerName(); if (p) fd.append("printer", p); }   // docs-ui
+  const openDoc = office.context();   // the document that "make it bold" means
+  if (openDoc) fd.append("office", JSON.stringify(openDoc));
+  holdLog = !!openDoc && office.inView(els.log);
+  let docTurn = false;
   if (text && settings.language !== "auto") setHeard("");
   const thumb = image ? URL.createObjectURL(image) : null;
   const userLi = addMsg("user", text || "…", { thumb });
@@ -615,7 +623,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
       let msg = I.t("sys.errorStatus", undefined, { status: r.status });
       try { msg = (await r.json()).error || msg; } catch { /* not JSON */ }
       if (!text) userLi.remove();
-      sys(msg, true); return;
+      holdLog = false; sys(msg, true); return;
     }
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
     for (;;) {
@@ -636,11 +644,14 @@ async function send({ audio, audioName, text, image, rest = null }) {
           botLi.querySelector(".body").after(card);
           const first = ev.status === "ok" ? VVMusic.cleanResults(ev)[0] : null;
           if (first) st.pendingMusic = { result: first, card, list: VVMusic.cleanResults(ev), i: 0, mode: ev.mode };
-          els.log.scrollTop = els.log.scrollHeight;
+          holdLog = false; scrollLog();
         } else if (ev.type === "office") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
           office.open(ev, botLi.querySelector(".body"));
-          els.log.scrollTop = els.log.scrollHeight;
+          holdLog = false; scrollLog();
+        } else if (ev.type === "office_actions") {
+          docTurn = holdLog = true; office.reveal(ev.file_id, els.log);
+          office.run(ev);   // not awaited: the server goes on after the page has reported the result
         } else if (ev.type === "command") {
           if (ev.action && ev.action.type === "docs") { if (window.VVDocs) VVDocs.apply(ev.action); }   // docs-ui
           else if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
@@ -648,7 +659,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
           st.pendingControl = ev.action;   // carried out after the spoken "Next song." has finished
         } else if (ev.type === "delta") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
-          replyText += ev.text; setBody(botLi, replyText);
+          replyText += ev.text; holdLog = docTurn; setBody(botLi, replyText);
         } else if (ev.type === "audio") {
           if (ctrl.signal.aborted) continue;
           buffers.push(await enqueueAudio(ev.wav, ctrl.signal));
@@ -656,17 +667,18 @@ async function send({ audio, audioName, text, image, rest = null }) {
           if (machine.state === "thinking") machine.send("firstAudio");
         } else if (ev.type === "done") {
           if (!botLi) botLi = addMsg("bot", "");
-          setBody(botLi, ev.text); addMeta(botLi, ev.timings, buffers); ok = true;
+          holdLog = docTurn; setBody(botLi, ev.text); addMeta(botLi, ev.timings, buffers); ok = true;
         } else if (ev.type === "error") {
-          sys(ev.message, true);
+          holdLog = docTurn; sys(ev.message, true);
         }
       }
     }
   } catch (e) {
-    if (e.name !== "AbortError" && e.message !== "session ended") sys(I.t("sys.connection"), true);
+    if (e.name !== "AbortError" && e.message !== "session ended") { holdLog = false; sys(I.t("sys.connection"), true); }
   } finally {
     if (botLi) botLi.classList.remove("pending");
     if (st.abort === ctrl) {
+      holdLog = docTurn;   // later notices don't push the card away either; the next turn decides again
       st.abort = null;
       if (ok) afterPlayback();
       else if (st.turnRest && st.turnRest !== "listening" && ["thinking", "speaking"].includes(machine.state)) {
@@ -733,7 +745,7 @@ els.reset.addEventListener("click", async () => {
   st.pendingMusic = null; music.stop();
   try { checkAuth(await fetch("/api/reset", { method: "POST" })); } catch { return; }
   releaseChatMedia();
-  els.log.replaceChildren(); office.cleanup(); setHeard(""); sys(I.t("sys.newChat"));
+  els.log.replaceChildren(); office.cleanup(); holdLog = false; setHeard(""); sys(I.t("sys.newChat"));
 });
 els.logout.addEventListener("click", async () => {
   stopPlayback(); if (st.abort) st.abort.abort();

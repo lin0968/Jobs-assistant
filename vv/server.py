@@ -19,7 +19,7 @@ import logging
 import re
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -43,6 +43,8 @@ from .commands.lists import ListStore
 from .commands.docs import DocsExecutor, parse_docs  # docs-commands
 from .office import OfficeService, parse_office
 from .office.storage import FolderStorage
+from .office_actions.choose import may_choose
+from .office_actions.session import OfficeVoice, Say, open_document  # office-voice
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
 from .pipeline import Assistant
 from .tts import has_chinese, to_wav_bytes
@@ -97,6 +99,7 @@ class State:
     commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
     docs: DocsExecutor | None = None  # docs-commands: built on first use (_docs_executor)
     office = OfficeService(lambda: FolderStorage(data_dir_for(S.users.path) / "office"), CONFIG.port)  # VV_OFFICE=1
+    office_voice = OfficeVoice()  # office-voice: edit the open document by voice (VV_OFFICE=1, off with VV_OFFICE_VOICE=0)
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -274,6 +277,9 @@ def _ws_user(ws: WebSocket) -> str | None:
 # office-collabora: WOPI host (loopback + token) and the login-protected editor proxy (vv/office/service.py).
 S.office._session_ok = lambda ws: _ws_user(ws) is not None
 app.include_router(S.office.router(require_session, _ws_user, lambda u: u in S.users.names()))
+
+# office-voice: POST /api/office/result, the page's answer to an office_actions event.
+app.include_router(S.office_voice.router(require_session, lambda: S.office.enabled and S.office_voice.enabled))
 
 
 @app.get("/robots.txt")
@@ -490,7 +496,8 @@ async def turn(request: Request,
                speak: str = Form("1"),
                lang: str = Form(""),
                music: str = Form("0"),
-               printer: str = Form("")):  # docs-commands: desktop default printer name (optional)
+               printer: str = Form(""),  # docs-commands: desktop default printer name (optional)
+               office_field: str = Form("", alias="office")):  # office-voice: {"app", "file_id"} of the open document
     sess = require_session(request)
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
@@ -534,9 +541,17 @@ async def turn(request: Request,
 
     page_origin = request.headers.get("origin") or str(request.base_url).rstrip("/")   # office: postMessage origin
 
+    voice_on = S.commands_on and S.office.enabled and S.office_voice.enabled   # office-voice
+
+    async def open_office(app_: str, lang_: str) -> dict:
+        ev = await S.office.open_new(app_, sess.user, lang_, page_origin)
+        if ev.get("file_id"):
+            S.office_voice.opened(sess.token, ev["file_id"])     # a command that comes soon waits for the editor to load
+        return ev if voice_on else {**ev, "voice": False}      # the card hides its "say what to change" hint
+
     async def events():
         t0 = time.perf_counter()
-        user_text, reply, intent, mem, asr_s, cmd, office = text, "", None, None, None, None, None
+        user_text, reply, intent, mem, asr_s, cmd, office, voice = text, "", None, None, None, None, None, None
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
@@ -561,17 +576,43 @@ async def turn(request: Request,
             if docs_ex is not None:
                 known = await asyncio.to_thread(docs_ex.titles, sess.user)
                 dcmd = parse_docs(user_text, pending=docs_ex.has_pending(sess.user), known=known)
-            if dcmd is not None:
+            # office-voice: editing the open document comes before the document commands; only "yes"/「好」 etc. answers
+            # whichever question is newer (print, or a destructive edit)
+            doc = None
+            if voice_on:
+                asked = S.office_voice.take_pending(sess.token)   # any sentence ends an open question
+                if mem is None and office is None:
+                    doc = await asyncio.to_thread(open_document, office_field, sess.user, S.office.storage())
+                    q = docs_ex.pending(sess.user) if dcmd is not None and dcmd.op in ("confirm", "cancel", "pick") else None
+                    voice = S.office_voice.match(user_text, doc, asked, q["expires"] - docs_ex.ttl if q else None)
+            if voice is not None:
+                pass
+            elif dcmd is not None:
                 cmd = dcmd
             elif mem is None and office is None and S.commands_on:
                 cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
-            intent = await _music_intent(a, user_text) if S.music_on and mem is None and cmd is None and office is None else None
+            if doc is not None and voice is None and cmd is None and may_choose(user_text, doc["app"]):
+                voice = await S.office_voice.choose(user_text, doc, a.complete)
+            intent = (await _music_intent(a, user_text)
+                      if S.music_on and mem is None and cmd is None and office is None and voice is None else None)
+            if doc is not None and voice is None and cmd is None and intent is None:
+                voice = S.office_voice.unclear(user_text, doc)   # not to the chat model: it would claim a change
             if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
             elif office is not None:
-                ev_office = await S.office.open_new(office, sess.user, music_lang, page_origin)
+                ev_office = await open_office(office, music_lang)
                 yield _line(ev_office)
                 gen = a.say(ev_office["say"], music_lang, speak=want_audio, t0=t0)
+            elif voice is not None:
+                async with aclosing(S.office_voice.run(
+                        voice, token=sess.token, user=sess.user, lang=music_lang, doc=doc, complete=getattr(a, "complete", None),
+                        open_new=lambda app_: open_office(app_, music_lang))) as steps:
+                    async for ev in steps:
+                        if isinstance(ev, Say):
+                            line = ev
+                        else:
+                            yield _line(ev)
+                gen = a.say(line.text, line.lang, speak=want_audio, t0=t0)
             elif cmd is not None:
                 result = (await docs_ex.run(cmd, music_lang, sess.user, printer=printer.strip()[:200] or None)  # docs-commands
                           if dcmd is not None else await S.commands.run(cmd, music_lang, sess.user))
@@ -588,6 +629,8 @@ async def turn(request: Request,
                 gen = a.say(say, music_lang, speak=want_audio, t0=t0)
             else:
                 block = await asyncio.to_thread(memory_prompt, data_dir, sess.user)
+                if doc is not None:
+                    block = S.office_voice.chat_memory(block, music_lang)
                 gen = a.reply(user_text, frame, history, speak=want_audio, t0=t0, language=reply_lang,
                               **({"memory": block} if block else {}))
             async for ev in gen:
@@ -602,7 +645,8 @@ async def turn(request: Request,
                     yield _line({"type": "done", "text": reply, "timings": tm})
                     log.info("turn: lang=%s voice=%s image=%s music=%s command=%s in_chars=%d out_chars=%d timings=%s %s",
                              lang or "auto", pcm is not None, frame is not None, intent is not None,
-                             ("docs_" + cmd.op if dcmd is not None else cmd.kind) if cmd is not None else "-",  # docs-commands
+                             ("docs_" + cmd.op if dcmd is not None else cmd.kind) if cmd is not None  # docs-commands
+                             else "office_voice" if voice is not None else "-",
                              len(user_text), len(reply), tm,
                              format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
         except asyncio.CancelledError:  # client went away
@@ -612,8 +656,9 @@ async def turn(request: Request,
             yield _line({"type": "error", "message": "Something went wrong. Please try again."})
         finally:
             if user_text and reply:
-                _remember(sess, user_text, reply)
-                if intent is None and mem is None and cmd is None and office is None:   # music, command and memory-command turns are not stored
+                if voice is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
+                    _remember(sess, user_text, reply)
+                if intent is None and mem is None and cmd is None and office is None and voice is None:   # music, command and memory-command turns are not stored
                     record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})

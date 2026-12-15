@@ -122,6 +122,15 @@ VV_OFFICE_INSTALL_CMD=true VV_OFFICE_START_CMD="$PY $T/office.py 17891 $T/int" b
 c="$(cpid)"; check "Collabora started first, app has VV_OFFICE=1" 'app_office 1 && kill -0 "$c"'
 out="$(bash $S status)"; check "status shows the office feature" '[[ "$out" == *"office:     running (Collabora pid $c)"* ]]'
 bash $S stop >/dev/null; check "stop ends Collabora with SIGINT" '[[ -f "$T/int" ]] && ! kill -0 "$c" 2>/dev/null && [[ ! -f "$VV_RUN_DIR/collabora.pid" ]]'
+app_voice() { grep -qx "VV_OFFICE_VOICE=$1" "$T/app.env" && [[ "$(cat "$T/collabora.voice")" == "$1" ]]; }
+voice_start() { VV_OFFICE_INSTALL_CMD=true VV_OFFICE_VOICE_CHECK_CMD="$1" \
+  VV_OFFICE_START_CMD="sh -c 'echo \$VV_OFFICE_VOICE > $T/collabora.voice; exec $PY $T/office.py 17891 $T/int'" bash $S start >/dev/null; wait_ready; }
+voice_start true; check "scripting interface there: voice editing on" 'app_office 1 && app_voice 1'; bash $S stop >/dev/null
+voice_start "echo the script provider is not installed; exit 1"
+check "scripting interface missing: noted, editor on, voice editing off" 'app_office 1 && app_voice 0 && grep -q "voice editing is OFF, the editor itself works: the script provider is not installed" "$VV_LOG_DIR/app.log"'
+bash $S stop >/dev/null
+VV_OFFICE_VOICE=0 voice_start "touch $T/checked"; check "VV_OFFICE_VOICE=0 stays off, without a check or note" 'app_office 1 && app_voice 0 && [[ ! -e "$T/checked" ]] && ! grep -q "voice editing is OFF" "$VV_LOG_DIR/app.log"'
+bash $S stop >/dev/null
 VV_OFFICE_INSTALL_CMD=false VV_OFFICE_START_CMD=false bash $S start >/dev/null; wait_ready
 check "install fails: noted, app runs with VV_OFFICE=0" 'app_office 0 && grep -q "office: install failed" "$VV_LOG_DIR/app.log" && grep -q "starting the app without the office feature" "$VV_LOG_DIR/app.log"'
 bash $S stop >/dev/null

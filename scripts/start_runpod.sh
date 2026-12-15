@@ -18,8 +18,10 @@
 # VV_OFFICE=1 (environment or runpod.env): before the app, install Collabora from the /workspace cache if needed and
 # start it on 127.0.0.1:$VV_OFFICE_PORT (9980), log logs/collabora.log. If that fails, the reason is noted in the app
 # log and the app starts without the office feature. A stop ends Collabora first, so open documents can be saved.
+# Voice editing also needs Collabora's scripting interface (install_collabora.sh check): if that is missing, a note in the
+# app log says why, and the editor runs without voice editing (as with VV_OFFICE_VOICE=0).
 #
-# Testing only: VV_OFFICE_INSTALL_CMD, VV_OFFICE_START_CMD, VV_APP_CMD (command instead of the app), VV_PORT, VV_RESTART_BASE_S, VV_STOP_TIMEOUT_S,
+# Testing only: VV_OFFICE_INSTALL_CMD, VV_OFFICE_START_CMD, VV_OFFICE_VOICE_CHECK_CMD, VV_APP_CMD (command instead of the app), VV_PORT, VV_RESTART_BASE_S, VV_STOP_TIMEOUT_S,
 # VV_RUN_DIR, VV_LOG_DIR.
 set -uo pipefail
 
@@ -100,17 +102,30 @@ rotate_logs() {
 OFFICE_PORT="${VV_OFFICE_PORT:-9980}"
 office_pid() { pidof_file "$RUN/collabora.pid" collabora; }
 office_answers() { curl -sf -o /dev/null -m 2 "http://127.0.0.1:$OFFICE_PORT/office/hosting/discovery"; }
+office_voice=""    # VV_OFFICE_VOICE for Collabora and the app; 0 = editor without voice editing
+office_voice_check() {
+  office_voice="${VV_OFFICE_VOICE:-1}"
+  [[ "$office_voice" != 0 ]] || return 0
+  local why
+  why="$(timeout 30 bash -c "${VV_OFFICE_VOICE_CHECK_CMD:-bash scripts/install_collabora.sh check}" 2>&1 < /dev/null 9>&-)" && return 0
+  office_voice=0
+  note "office: voice editing is OFF, the editor itself works: $(tail -n 1 <<< "$why" | cut -c1-200)"
+}
 office_start() {   # 0 = Collabora is running and answers
   local pid log="$LOGDIR/collabora.log" job
   [[ "$OFFICE_PORT" =~ ^[0-9]+$ ]] || { note "office: bad VV_OFFICE_PORT"; return 1; }
-  if [[ -n "$(office_pid)" ]]; then office_answers && return 0; office_stop; fi
+  if [[ -n "$(office_pid)" ]]; then
+    if office_answers; then [[ -n "$office_voice" ]] || office_voice_check; return 0; fi
+    office_stop
+  fi
   if (exec 3<>"/dev/tcp/127.0.0.1/$OFFICE_PORT") 2>/dev/null; then
     note "office: port $OFFICE_PORT is used by another process"; return 1; fi
   note "office: installing Collabora if needed"
   # own session and waited for in the background: a stop signal does not interrupt dpkg and is still handled at once
   setsid timeout 300 bash -c "${VV_OFFICE_INSTALL_CMD:-bash scripts/install_collabora.sh}" > "$log" 2>&1 < /dev/null 9>&- & job=$!
   wait "$job" || { (( stopping )) || note "office: install failed; see $log"; return 1; }
-  VV_PORT="$PORT" setsid bash -c "exec ${VV_OFFICE_START_CMD:-bash scripts/start_collabora.sh $PORT $OFFICE_PORT}" >> "$log" 2>&1 < /dev/null 9>&- & pid=$!
+  office_voice_check
+  VV_OFFICE_VOICE="$office_voice" VV_PORT="$PORT" setsid bash -c "exec ${VV_OFFICE_START_CMD:-bash scripts/start_collabora.sh $PORT $OFFICE_PORT}" >> "$log" 2>&1 < /dev/null 9>&- & pid=$!
   write_pid "$pid" "$RUN/collabora.pid"
   for _ in $(seq 1 60); do
     (( stopping )) && return 1
@@ -149,7 +164,7 @@ supervise() {
     if (( stopping )); then note "stopped before the app was started"; break; fi
     note "starting app"
     # 9>&-: children must not inherit the lock, or a leftover would block the next supervisor
-    VV_OFFICE="$office" VV_OFFICE_PORT="$OFFICE_PORT" VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 9>&- &
+    VV_OFFICE="$office" VV_OFFICE_VOICE="${office_voice:-${VV_OFFICE_VOICE:-1}}" VV_OFFICE_PORT="$OFFICE_PORT" VV_PORT="$PORT" setsid bash "$APP/scripts/start_runpod.sh" _app >> "$LOG" 2>&1 9>&- &
     app_pid=$!
     write_pid "$app_pid" "$RUN/app.pid"
     while :; do
