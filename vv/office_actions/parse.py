@@ -99,7 +99,7 @@ def _chain(o, f, app, prev=None, depth=0):
             return r
         for m in _SEP.finditer(f):
             a, b = f[:m.start()], f[m.end():]
-            if not a.strip() or not b.strip(" .。!?") or (f[m.start()] == "." and m.end() == m.start() + 1 and m.end() < len(f)) or a.count('"') % 2:
+            if not a.strip() or not b.strip(" .。!?") or len(b) > 150 or (f[m.start()] == "." and m.end() == m.start() + 1 and m.end() < len(f)) or a.count('"') % 2:
                 continue
             try:
                 left = _follow(o[:m.start()], a, app, prev) or _single(o[:m.start()], a, app)

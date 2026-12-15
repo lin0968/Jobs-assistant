@@ -69,7 +69,7 @@ def _verb(s, m):
 
 
 def _neg(s, m):
-    s.neg = s.verb = True
+    return s.negate()
 
 
 def _set(k, v=True):
@@ -188,7 +188,7 @@ _BIG, _SMALL = r"(?:bigger|larger|greater|big|large)", r"(?:smaller|tinier|small
 _AS = r"(?: as (?:it is(?: now)?|now|before|it was|that))?"
 TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
     (r"turn off|switch off|take off|take away|get rid of|remove|clear|don't make|do not make|no longer|not|no|without|cancel|stop", _neg),
-    (r"un-?bold", _flag("bold", False)), (r"un-?underline", _flag("underline", False)), (r"un-?italici[sz]e", _flag("italic", False)),
+    (r"off|away", lambda s, m: s.negate() if s.done() else False), (r"un-?bold", _flag("bold", False)), (r"un-?underline", _flag("underline", False)), (r"un-?italici[sz]e", _flag("italic", False)),
     (rf"(?:(?:line )?spacing (?:to |of |at )?(?:be )?({NE})(?: lines?)?)", _spacing), (rf"({NE})(?:[- ]line)?[- ](?:line )?spac(?:ed|ing)", _spacing),
     (r"double[- ](?:line )?spac(?:e|ed|ing)|(?:line )?spacing (?:to )?double", _const("para", "spacing", 2)), (r"single[- ](?:line )?spac(?:e|ed|ing)|(?:line )?spacing (?:to )?single", _const("para", "spacing", 1)),
     (r"(?:one and a half|one-and-a-half|1\.5)(?: line)? spac(?:ed|ing)|(?:line )?spacing (?:to )?one and a half", _const("para", "spacing", 1.5)),
@@ -622,7 +622,7 @@ def _lines(s):
 # --- free text: literal or written by the model ------------------------------------------------------------------------
 WRITE = R(r"(?:write down|write|type in|type out|type|key in|jot down|dictate)\b(?: (?:out|down))?[:,]? ?")
 INS = R(r"(?:insert|add|put|enter|append|include)(?: in)? (?:(?:the |this |some )?(?:words?|text|sentence|phrase|line|following(?: text)?)\b[:,]? ?(?:saying |that says |reading )?|(?=\"))")
-PUT = R(r"(?:insert|put|enter|add) (.+?) (?:in(?:to|side)?|to|at (?:the )?(?:end|bottom) of) (?:the |this |my )?(?:document|text|page|doc|file)")
+PUT = R(r"(?:insert|put|enter|add) (.+?) (?:in(?:to|side)?|to|at (?:the )?(?:end|bottom) of) (?:the |this |my )?(?:document|text|page|doc|file)|(?:insert|put|enter|add) (.+?) at the (?:very )?(?:end|bottom)")
 LEAD = R(r"(?:(?:the |this |some )?(?:(?:following )?(?:words?|text|sentence|phrase|line)|following)(?: (?:saying|that says))?(?:[:,] ?| (?=[\"']))|this[:,] ?|the (?:words?|text|sentence|phrase) (?!is |of |about |in |on )|[:,] ?)")
 _NOUN = (r"(?:paragraphs?|letters?|e-?mails?|poems?|haikus?|stor(?:y|ies)|summar(?:y|ies)|essays?|lists?|introductions?|intros?|reports?|articles?|speech|speeches|notes?|messages?|"
          r"descriptions?|conclusions?|outlines?|recipes?|sentences?|invitations?|blog posts?|posts?|reviews?|announcements?|agendas?|proposals?|biograph(?:y|ies)|bios?|cover letters?|memos?|"
@@ -669,9 +669,10 @@ def literal(o, f, app, opened=True):
         if not m:
             if app == "calc" and (m := re.match(r"(?:enter|put|insert|input|fill in) (?=\S)", f)) and not re.match(r"(?:a|an|the|another|new|on|some|my|up|down|away) ", f[m.end():]):
                 pass
-            elif app != "calc" and (put := PUT.fullmatch(f)) and not re.match(r"(?:a|an|the|another|new|today's) ", put[1]):
-                wh = "end" if re.search(r"(?:end|bottom) of", f) else wh
-                t = final_text(o[put.start(1):put.end(1)])
+            elif app != "calc" and (put := PUT.fullmatch(f.rstrip(" .!"))) and not re.match(r"(?:a|an|the|another|new|today's|it|this|that)\b", put[1] or put[2]):
+                wh = "end" if re.search(r" at (?:the )?(?:very )?(?:end|bottom)(?: of|$)", f.rstrip(" .!")) else wh
+                g = 1 if put[1] else 2
+                t = final_text(o[put.start(g):put.end(g)])
                 return checked([{"op": "insert_text", "text": t, "where": wh}], app)
             else:
                 return None

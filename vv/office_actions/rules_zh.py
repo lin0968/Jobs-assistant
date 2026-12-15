@@ -55,7 +55,11 @@ def target_of(o, f, app):
 
 
 def _neg(s, m):
-    s.neg = s.verb = True
+    if s.hl and not s.done():
+        s.fmt["highlight"] = "none"      # 「把螢光筆拿掉」
+        s.neg = s.strong = True
+        return True
+    return s.negate()
 
 
 def _dir(v):
@@ -98,7 +102,7 @@ def _to(s, m):
 _LIT = r"(?:一點點?|一些些?|點|些|一號|一級|一下|一咪咪)"
 _U = r"(?:號字?|級字?|點|pt|磅|px)"
 TOKENS = [(Z(p), fn) for p, fn in [
-    (r"取消|不要再?|去掉|拿掉|移除|去除|刪掉|關掉|不用|清掉|別|解除", _neg),
+    (r"取消掉?|不要再?|去掉|拿掉|移除|去除|刪掉|刪除|關掉|關閉|不用|清掉|清除|別|解除", _neg),
     (rf"(?:行距|行高|行間距)(?:改成|改為|設成|設為|設定為|設定成|調成|調整為|調到|變成|變|是|為|用|改)?\s*({NZ}|單|雙)倍?(?:行高)?", _spacing), (rf"({NZ}|單|雙)倍?(?:的)?(?:行距|行高)", _spacing),
     (rf"(?:放大|變大|加大|擴大|增大|調大|大)(?:到|成|為|了)?(?:原來的|原本的|現在的)?\s*({NZ})\s*倍(?:大)?", _size("mul", _mul)),
     (rf"(?:縮小|變小|減小|調小|小)(?:到|成|為|了)?\s*({NZ})\s*倍", _size("mul", lambda m: round(1 / (2 if num(m[1]) == 1 else num(m[1]) or 99), 3))),

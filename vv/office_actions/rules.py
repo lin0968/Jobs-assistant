@@ -41,6 +41,18 @@ class Scan:
     def flag(self, key: str):
         self.fmt[key], self.strong = not self.neg, True
 
+    def negate(self):
+        """「把底線拿掉」, "turn the bold off": the negation comes after the attributes."""
+        if not self.done():
+            self.neg = self.verb = True
+            return True
+        if set(self.fmt) - {"bold", "italic", "underline", "strike", "highlight"} or set(self.para) - {"list"} or self.neg:
+            return False
+        self.fmt = {k: "none" if k == "highlight" else False for k in self.fmt}
+        self.para = {k: "none" for k in self.para}
+        self.strong = True
+        return True
+
     def size(self, k: str, v):
         if "size" in self.fmt:
             return False
