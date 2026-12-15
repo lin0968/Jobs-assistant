@@ -1,0 +1,113 @@
+{"text": "寫Good morning。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Good morning"}]}}
+{"text": "打上今天天氣很好", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "今天天氣很好"}]}}
+{"text": "幫我寫我愛吃牛肉麵", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "我愛吃牛肉麵"}]}}
+{"text": "輸入會議記錄。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "會議記錄"}]}}
+{"text": "請幫我打「生日快樂」", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "生日快樂"}]}}
+{"text": "寫 我們下禮拜三下午兩點在公司會議室開會，請大家準時參加。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "我們下禮拜三下午兩點在公司會議室開會，請大家準時參加。"}]}}
+{"text": "寫鹽和胡椒", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "鹽和胡椒"}]}}
+{"text": "在文件最後面加上謝謝大家", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "謝謝大家", "where": "end"}]}}
+{"text": "粗體", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "bold": true}]}}
+{"text": "把這一段加粗。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "paragraph", "bold": true}]}}
+{"text": "把這句話改成斜體", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "sentence", "italic": true}]}}
+{"text": "幫我把選取的文字加底線", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "selection", "underline": true}]}}
+{"text": "取消粗體", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "bold": false}]}}
+{"text": "把最后一段变成粗体", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "last_paragraph", "bold": true}]}}
+{"text": "字體大小改成二十四", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"abs": 24}}]}}
+{"text": "把標題改成三十六號字", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "title", "size": {"abs": 36}}]}}
+{"text": "放大兩倍。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"mul": 2}}]}}
+{"text": "字再大一點", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"add": 2}}]}}
+{"text": "字太大了，小一點", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"add": -2}}]}}
+{"text": "把字縮小一半", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "size": {"mul": 0.5}}]}}
+{"text": "全文都改成12號字", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "all", "size": {"abs": 12}}]}}
+{"text": "把標題變成紅色", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "title", "color": "#FF0000"}]}}
+{"text": "字改成藍色。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "color": "#0000FF"}]}}
+{"text": "整份文件的字都改成黑色", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "all", "color": "#000000"}]}}
+{"text": "這一句用黃色螢光筆畫起來", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "sentence", "highlight": "#FFFF00"}]}}
+{"text": "標題置中", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "title", "align": "center"}]}}
+{"text": "靠右對齊", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "align": "right"}]}}
+{"text": "把第一段靠左對齊", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "first_paragraph", "align": "left"}]}}
+{"text": "把這一段設成標題一", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "paragraph", "style": "heading1"}]}}
+{"text": "套用標題二的樣式", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "style": "heading2"}]}}
+{"text": "加上項目符號", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "list": "bullet"}]}}
+{"text": "改成編號清單", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "list": "number"}]}}
+{"text": "行距改成一點五倍", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "spacing": 1.5}]}}
+{"text": "字型換成黑體", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "font": "Noto Sans CJK TC"}]}}
+{"text": "復原。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "undo"}]}}
+{"text": "復原三次", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "undo", "count": 3}]}}
+{"text": "重做", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "redo"}]}}
+{"text": "把台北改成高雄", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "replace", "find": "台北", "with": "高雄"}]}}
+{"text": "把所有的小明都換成小華", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "replace", "find": "小明", "all": true, "with": "小華"}]}}
+{"text": "刪掉最後一段", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "delete", "target": "last_paragraph"}]}}
+{"text": "把最後一段唸給我聽", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "read", "target": "last_paragraph"}]}}
+{"text": "這份文件總共有幾個字？", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "info", "what": "words"}]}}
+{"text": "插入一個三列四欄的表格", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_table", "rows": 3, "cols": 4}]}}
+{"text": "幫我插入今天的日期", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_date", "kind": "date", "lang": "zh"}]}}
+{"text": "寫會議通知，置中，然後加粗", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "會議通知"}, {"op": "para", "align": "center"}, {"op": "format", "bold": true}]}}
+{"text": "寫 Thank you 然後放大兩倍", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Thank you"}, {"op": "format", "size": {"mul": 2}}]}}
+{"text": "用紅色寫注意事項", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "注意事項"}, {"op": "format", "color": "#FF0000"}]}}
+{"text": "標題改成紅色而且大一點", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "title", "color": "#FF0000", "size": {"add": 2}}]}}
+{"text": "这一段改成蓝色，二十号字，加底线。", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "format", "target": "paragraph", "color": "#0000FF", "size": {"abs": 20}, "underline": true}]}}
+{"text": "標題置中，最後一段改成綠色", "app": "writer", "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "para", "target": "title", "align": "center"}, {"op": "format", "target": "last_paragraph", "color": "#00A933"}]}}
+{"text": "寫一段關於台灣夜市的文字", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "幫我寫一封信給房東，跟他說冷氣壞了", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "寫一首關於秋天的詩。", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "幫我寫一封跟主管請假的email", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "寫一個關於小貓的短篇故事", "app": "writer", "expect": {"kind": "compose", "app": "writer"}}
+{"text": "好，確定", "app": "writer", "pending": true, "expect": {"kind": "confirm", "app": "writer"}}
+{"text": "不要", "app": "writer", "pending": true, "expect": {"kind": "cancel", "app": "writer"}}
+{"text": "在A1輸入一百", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "A1", "value": 100}]}}
+{"text": "B3填蘋果", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "B3", "value": "蘋果"}]}}
+{"text": "在 C2 輸入三千五百", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "C2", "value": 3500}]}}
+{"text": "A1寫品名，B1寫價格", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "A1", "value": "品名"}, {"op": "set_cell", "cell": "B1", "value": "價格"}]}}
+{"text": "把A1到A10加起來", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "sum", "range": "A1:A10"}]}}
+{"text": "幫我加總B欄", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "sum", "range": "B:B"}]}}
+{"text": "算一下B2到B8的平均。", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "average", "range": "B2:B8"}]}}
+{"text": "把D1到D4的總和放在D5", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "sum", "range": "D1:D4", "cell": "D5"}]}}
+{"text": "找出C欄的最大值", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "formula", "fn": "max", "range": "C:C"}]}}
+{"text": "第一列加粗", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "1:1", "bold": true}]}}
+{"text": "把B2的字改成紅色", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "B2", "color": "#FF0000"}]}}
+{"text": "A1到D1置中", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "para", "range": "A1:D1", "align": "center"}]}}
+{"text": "A1到D1加粗，背景用黃色", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "format", "range": "A1:D1", "bold": true, "highlight": "#FFFF00"}]}}
+{"text": "B欄改成百分比格式", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "number_format", "range": "B:B", "kind": "percent"}]}}
+{"text": "C2到C20用台幣顯示", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "number_format", "range": "C2:C20", "kind": "twd"}]}}
+{"text": "A欄自動調整欄寬", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "col_width", "col": "A", "width": "auto"}]}}
+{"text": "按照B欄由大到小排序", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "sort", "by": "B", "desc": true}]}}
+{"text": "跳到C5", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "goto", "cell": "C5"}]}}
+{"text": "刪除第五列", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "delete_row", "at": 5}]}}
+{"text": "把D欄刪掉", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "delete_col", "at": "D"}]}}
+{"text": "清空A1到C10", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "clear_cells", "range": "A1:C10"}]}}
+{"text": "插入兩欄", "app": "calc", "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "insert_col", "count": 2}]}}
+{"text": "新增一張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide"}]}}
+{"text": "新增一張投影片，標題是產品介紹", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "new_slide", "title": "產品介紹"}]}}
+{"text": "標題寫年度報告", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_title", "text": "年度報告"}]}}
+{"text": "内容写三个重点", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "set_body", "text": "三个重点"}]}}
+{"text": "下一張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "next"}]}}
+{"text": "回到上一張投影片。", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "prev"}]}}
+{"text": "跳到第三張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": 3}]}}
+{"text": "到最後一張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "goto_slide", "to": "last"}]}}
+{"text": "刪掉這張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "delete_slide"}]}}
+{"text": "刪除第四張投影片", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "delete_slide", "at": 4}]}}
+{"text": "標題加粗，改成藍色", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "format", "target": "title", "bold": true, "color": "#0000FF"}]}}
+{"text": "內文的字放大兩倍", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "format", "target": "body", "size": {"mul": 2}}]}}
+{"text": "標題置中", "app": "impress", "expect": {"kind": "actions", "app": "impress", "actions": [{"op": "para", "target": "title", "align": "center"}]}}
+{"text": "寫Hello World。", "app": null, "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "Hello World"}]}}
+{"text": "打字，今天是星期一", "app": null, "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "今天是星期一"}]}}
+{"text": "打開Writer寫我愛台灣", "app": null, "expect": {"kind": "actions", "app": "writer", "actions": [{"op": "insert_text", "text": "我愛台灣"}]}}
+{"text": "打開Calc，在A1輸入五十", "app": null, "expect": {"kind": "actions", "app": "calc", "actions": [{"op": "set_cell", "cell": "A1", "value": 50}]}}
+{"text": "幫我寫一封信給老師", "app": null, "expect": null}
+{"text": "寫一首詩送給我媽媽", "app": null, "expect": null}
+{"text": "播放周杰倫的晴天", "app": "writer", "expect": null}
+{"text": "明天台北會下雨嗎？", "app": "writer", "expect": null}
+{"text": "下一首", "app": "writer", "expect": null}
+{"text": "幫我設定十分鐘的計時器", "app": "writer", "expect": null}
+{"text": "法國的首都是哪裡", "app": "calc", "expect": null}
+{"text": "你今天過得怎麼樣", "app": "writer", "expect": null}
+{"text": "音樂小聲一點", "app": "writer", "expect": null}
+{"text": "粗體是什麼意思", "app": "writer", "expect": null}
+{"text": "打開Calc", "app": "writer", "expect": null}
+{"text": "幫我列印這份文件", "app": "writer", "expect": null}
+{"text": "謝謝你，今天先這樣", "app": "writer", "expect": null}
+{"text": "現在幾點了", "app": "impress", "expect": null}
+{"text": "十五乘以八等於多少", "app": "calc", "expect": null}
+{"text": "你會寫程式嗎", "app": "writer", "expect": null}
+{"text": "記住我的生日是五月三號", "app": "impress", "expect": null}
