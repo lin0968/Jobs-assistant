@@ -219,7 +219,8 @@ The installer and the app are **not code-signed** (no certificate).
     12 h lifetime) and by the server's Origin tests (`tests/test_proxy.py`).
 - The server page runs **sandboxed** with context isolation, without Node.js and without any app API; the
   small app API (settings, retry) exists only on the app's own local pages, and the main process checks the
-  sender of every call.
+  sender of every call. Since 0.3.0 the server page's main window also gets the narrow printing bridge
+  `window.vvPrint` (see "Printing"): it prints only one-time print jobs from the server origin, never files or paths.
 - Navigation is limited to the configured origin (same scheme, host and port); `file:`, `javascript:` and
   custom schemes are blocked; pop-ups are never opened as app windows.
 - Electron fuses in the shipped exe: RunAsNode off, NODE_OPTIONS and inspector arguments off, app only from
@@ -237,6 +238,7 @@ The installer and the app are **not code-signed** (no certificate).
 | resedit | 3.1.0 | MIT | build only (exe icon and version info) |
 | Node.js | 26.13.1 LTS | MIT | build only |
 | playwright-core | 1.65.1 | Apache-2.0 | tests only |
+| **pdf.js** (pdfjs-dist, vendored) | **6.5.438** | Apache-2.0 (jbig2/openjpeg wasm: BSD-style, licences in `wasm/`) | shipped (`src/vendor/pdfjs/` inside `app.asar`, printing only) |
 
 All npm packages are pinned exactly in `desktop/package.json` and `desktop/package-lock.json`. Electron is
 updated by changing the version there, running `npm install` in the build folder (updates the lock file) and
@@ -252,6 +254,51 @@ the tests.
 - Changing `productName` changes the profile folder (`%APPDATA%\<productName>`): users must log in again.
   **Never change `appId`**: it is also the installer's registry key; a new one would install a second app
   instead of updating the old one.
+## Printing (0.3.0)
+
+The server page prints documents from the user's library **silently** on a printer installed on the PC (USB
+or network), after the page's own confirmation card (the bridge never prints without a one-time job the server
+issued). Code: `desktop/src/print.js` (main process), `print-render.html` / `print-render.js` /
+`print-render-preload.js` (hidden render window), the `vvPrint` part of `preload.js` and the `vvprint:*` IPC
+handlers in `main.js`.
+
+- **`window.vvPrint`** (contract C4): `{version: 1, listPrinters(), getSettings(), setSettings(s), print(job),
+  testPage()}`. Exposed **only** in the main window's top frame when the page origin equals the configured
+  server origin (the preload asks the main process for that origin; other windows, frames and origins get
+  nothing). Every IPC call is checked again in the main process (sender = main window, main frame, server URL).
+- **Job validation**: `url` must be an absolute URL of the configured server origin with path exactly
+  `/api/docs/print/<token>` (no query, fragment or user info) → else `bad_origin`; `copies` 1–20; `pages` like
+  `"1-3,5"` → `pageRanges` `[{from:0,to:2},{from:4,to:4}]` (zero-based, merged, clipped to the document);
+  `duplex` `simplex|long|short` → `duplexMode` `simplex|longEdge|shortEdge`; `color` boolean; `printer`
+  optional (else the saved printer, else the system default).
+- **Download**: with the assistant session, **no redirects** at all, HTTP 200, `Content-Type: application/pdf`,
+  body starting with `%PDF-`, at most **50 MB** (header and streamed size). The bytes sit in a private temp file
+  in the app's temp folder only while printing and are deleted afterwards.
+- **Rendering**: a hidden (`show: false`), sandboxed window with context isolation, no Node.js, its own
+  in-memory session that blocks every network request (only the app's own files load). The PDF bytes go over
+  IPC (never a path from the page). pdf.js (eval and scripting off) renders each page at **200 dpi** to a PNG
+  image, one per printed page (CSS page breaks); the paper size comes from the first page (`@page`), other
+  sizes are fitted in. Then `webContents.print({silent: true, deviceName, copies, pageRanges, duplexMode,
+  color, margins: {marginType: 'none'}})` with a timeout (2 min). Jobs are printed one at a time.
+- **pdf.js** 6.5.438 is **vendored** in `desktop/src/vendor/pdfjs/` (Apache-2.0, `LICENSE` kept, `README.txt`
+  lists the files): `pdf.min.mjs`, `pdf.worker.min.mjs`, `cmaps/` (CJK PDFs without embedded fonts),
+  `standard_fonts/`, `wasm/{jbig2,openjpeg}.wasm` (scanned images) with their licences, ~5 MB. Vendored rather
+  than an npm dependency: the app has no bundler, and plain files under `src/` go into `app.asar` as they are.
+- **Errors** (`{ok: false, error}`): `no_printer` (none installed, or the requested one is missing),
+  `offline`, `download` (network, HTTP error such as 410 for a used/expired token, redirect), `not_pdf`,
+  `too_large`, `bad_origin`, `failed` (bad options, render or print failure, timeout).
+- **Printer status** (`listPrinters()` → `[{name, displayName, isDefault, status}]`, status `ready|offline|
+  paper|error|unknown`): best effort from `getPrintersAsync()`; on Windows from the `PRINTER_STATUS_*` flags
+  (offline / not available, paper out, error / jam / toner / user intervention). Network printers often report
+  "ready" while switched off; the print then just waits in the Windows queue.
+- **Settings** (printer, duplex, colour) in `%APPDATA%\Vision Voice\print-settings.json`
+  (`{"version": 1, "printer", "duplex", "color"}`); nothing else.
+- **Test page** (`testPage()`): one A4 page with app name, version, printer, date, duplex/colour and four
+  colour squares, on the saved (or default) printer.
+- **Fake printer for tests**: `VV_FAKE_PRINTER_DIR=<dir>` → `listPrinters()` returns only
+  `VV Fake PDF Printer` (default, ready); printing writes `<dir>/<n>.pdf` (`printToPDF` with the page ranges)
+  and `<dir>/<n>.json` (the effective print options).
+
 ## Build and test on the pod (Linux)
 
 ```bash
@@ -298,8 +345,8 @@ npm start                                        # run the app unpackaged (devel
 
 | Test | What | Command |
 |---|---|---|
-| Unit (55) | address validation, navigation/permission decisions (requests and checks), Windows microphone start-up advice, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token); **release handling** against a fake GitHub API (draft first, tag before publishing, partial publish recovered, complete release never overwritten, public `latest.yml` verified) | `bash desktop/scripts/build.sh test` (also in CI) |
-| End-to-end (14 + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): hands-free start without a click (UI v4); login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
+| Unit (63, 8 of them print) | **print validation** (origins, page ranges, copies, duplex, content type/magic/size, settings, printer choice/status); address validation, navigation/permission decisions (requests and checks), Windows microphone start-up advice, offline detection, settings file and 0.1.0 migration; **self-update logic** with a mocked electron-updater and fake timers (start-up and 6-hour checks, no overlapping checks, offline errors never thrown, background download, one notice per version, restart installs silently, feed must be GitHub/https); **published server address** with a mocked fetch (only https://<name>.proxy.runpod.net, size limit, redirects, timeouts, bad JSON, order of precedence, once-a-minute limit); build config (NSIS one-click per-user, 0.1.0 registry key, publish target, no token); **release handling** against a fake GitHub API (draft first, tag before publishing, partial publish recovered, complete release never overwritten, public `latest.yml` verified) | `bash desktop/scripts/build.sh test` (also in CI) |
+| End-to-end (14 + 9 print + 1 optional) | real app (Linux Electron, Xvfb) against the real FastAPI app with fake models (`tests/desktop_fake_server.py`; temp users files; never the live service): hands-free start without a click (UI v4); login, cookie, restart, logout, Origin; offline screen, 502; external links; camera/mic only for the server; settings; music player; **published server address** (served by the test on 7885; servers on 7881/7882): fresh install uses and remembers it, last known address when unreachable, invalid file ignored, 0.1.0 settings migrated, override and "Use automatic address", server moved → offline screen finds the new one, no request without a config URL; **printing** (`print.e2e.test.js`, fake server on 7877, fake printer): `vvPrint` only on the server origin's main window, settings file, a 2-page job printed with its options, page range, used token, non-PDF / fake PDF / redirect rejected, bad origins and paths, test page | `bash desktop/scripts/build.sh e2e` (pod only: needs the Python server) |
 | Build checks (11) | exe icon and version info, fuses, `app.asar` contents incl. electron-updater, update feed (NSIS builds) | after every `build.sh` build |
 | CI checks | tag = version, no placeholder server in a tagged release, unit tests, `latest.yml` size/sha512 = installer, update feed = releases repo over https; after publishing: release has all files, public `latest.yml` = built one | every workflow run |
 | Server | cookie attributes incl. `Max-Age=43200`; Origin rules for RunPod | `.venv/bin/python -m pytest -q tests/test_auth.py tests/test_proxy.py` |
@@ -330,6 +377,9 @@ tested by the user: **install, login, voice with camera, logout: all work.**
 
 ## Changelog
 
+- **0.3.0** (not yet released; tag only on the user's OK): silent printing of the server's documents
+  (`window.vvPrint`, see "Printing"): printer list and status, saved printer/duplex/colour, test page, one-time
+  print jobs downloaded from the server origin only and rendered with vendored pdf.js 6.5.438 (Apache-2.0).
 - **0.2.1** (2026-12): hands-free start. Permission checks answer `granted` for the microphone/camera on the
   server origin (so `navigator.permissions.query({name: 'microphone'})` is `granted` and the page starts
   listening without a click); autoplay without a user gesture set explicitly, background throttling off for the
