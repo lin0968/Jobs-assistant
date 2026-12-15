@@ -22,9 +22,9 @@ class Parsed:
 
 _YES = Z(r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|do it|go ahead|yes please|yes,? do it|of course|please do|right|correct|go for it|absolutely|definitely|"
          r"好|好的|好啊|好喔|可以|確定|對|是|是的|沒錯|確認|當然|要|嗯|行|沒問題|就這樣|刪吧|刪除吧|換吧|執行|對啊|好,?確定|確定刪除|是,?確定)(?:[\s,]+(?:please|thanks|謝謝|do it|確定|刪除))?")
-_NO = Z(r"(?:no|nope|nah|cancel|stop|don't|do not|never ?mind|no thanks?|no,? (?:don't|cancel|thank you|stop|keep it)(?: do (?:it|that))?|don't do (?:it|that)|cancel (?:it|that)|forget it|leave it|wait|"
+_NO = Z(r"(?:no|nope|nah|cancel|stop|don't|do not|never ?mind|no thanks?|(?:no|nope),? (?:don't|cancel|thank you|stop|keep (?:it|them)|leave (?:it|them)|never ?mind|wait|please don't|do not)(?: do (?:it|that)| it| that)?|don't do (?:it|that)|cancel (?:it|that)|forget it|leave it|wait|"
         r"不|不要|不用|取消|不是|不行|算了|別|別刪|不要刪除?|先不要|不可以|不用了|不要了|等等|停|不對|不好|別這樣)(?:[\s,]*(?:謝謝|取消|不要|算了|了|吧))?")
-_SEP = Z(r"\s*[,;。.!、]\s*(?:(?:and then|and also|and|then|also|after that|next|finally)\b[\s,]*|(?:然後再?|接著再?|再來|並且|並|而且|且|也|還有|最後|之後再?|順便)\s*)?|\s+(?:and then|and also|and|then)\s+|\s*(?:然後再?|接著再?|並且|而且|並|之後再?|以及|還要|再(?=把|將|加|寫|打|輸入|設|改|變|插入|置|換)|和(?=把|將)|順便)\s*")
+_SEP = Z(r"\s*[,;。.!、]\s*(?:(?:and then|and also|and|then|also|after that|next|finally)\b[\s,]*|(?:然後再?|接著再?|再來|並且|並|而且|且|也|還有|最後(?![一面的那幾寫加])|之後再?|順便)\s*)?|\s+(?:and then|and also|and|then)\s+|\s*(?:然後再?|接著再?|並且|而且|並|之後再?|以及|還要|再(?=把|將|加|寫|打|輸入|設|改|變|插入|置|換)|和(?=把|將)|順便)\s*")
 _OPEN_EN = re.compile(r"(?:open|start|launch|use|create|make)(?: up)? (?:(?:a|an|the|me a) )?(?:(?:new|blank|empty) )*(?:(?:libre ?office )?(writer|calc|impress)(?: (?:document|file|sheet|spreadsheet|presentation))?|"
                       r"(?:(?:text )?(document)|(spreadsheet)|(presentation|slide ?show)))(?: for me)?(?:\s*,\s*(?:and |then |and then )?|\s+(?:and then|and|then|to)\s+)(?=\S)")
 _OPEN_ZH = Z(r"(?:打開|開啟|啟動|新增|建立|開|用)\s*(?:一個|一份|一張|個)?\s*(?:新的?|空白的?)?\s*(?:(writer|calc|impress)(?:\s*(?:文件|程式|試算表|簡報))?|(文件|文檔)|(試算表)|(簡報))\s*(?:[,\s]|然後|並且|並|接著|再|來|裡面?)*(?=\S)")
@@ -37,6 +37,11 @@ def _appof(m):
 
 
 _GREEDY = ("set_cell", "set_title", "set_body", "new_slide", "replace")     # their text may run into the next command
+
+
+_TOO = Z(r"(?:太[大小]了?|too (?:big|large|small|tiny))$")
+_CANYOU = Z(r"(?:hey |ok |okay |so |please )?(?:can|could|would|will) you\b.*[^?]\?$|(?:你)?(?:可以|能不能|可不可以|能)(?:請你|麻煩你)?(?:幫我|幫忙|替我).*(?:嗎\??|\?)$")
+_ASKED = Z(r".*\b(?:write|type)(?: down)? (?:how|what|when|where|who|why|which|are|is|do|does|did|can|code|poems?|stories|songs?|essays|letters)\b|.*(?:什麼|怎麼|哪|誰|你好嗎|好嗎\??$)")
 
 
 def _strip(o, f):
@@ -79,7 +84,7 @@ def _chain(o, f, app, prev=None, depth=0):
         return None
     ask = whole = None
     try:
-        r = _command(o, f, app) or (prev and (zh if is_zh(f) else en).attrs(o.rstrip(" .。!?"), f.rstrip(" .。!?"), app, True))
+        r = _command(o, f, app) or (_loose(prev, f) and (zh if is_zh(f) else en).attrs(o.rstrip(" .。!?"), f.rstrip(" .。!?"), app, True))
         if r and (r[-1]["op"] not in _GREEDY or not any(r[-1]["op"] in _GREEDY and isinstance(v, str) and _SEP.search(fold(v)) for v in r[-1].values())):
             return _inherit(prev, r)
         whole = _inherit(prev, r) if r else None
@@ -105,6 +110,8 @@ def _chain(o, f, app, prev=None, depth=0):
                 continue
             if not rest or isinstance(rest, dict):
                 continue
+            if _TOO.search(a) and "size" in rest[0]:      # 「字太大了，小一點」: one wish, not two
+                return _inherit(left, rest)
             if left[-1]["op"] == "insert_text" and rest[0]["op"] in ("insert_text", "set_cell") and re.fullmatch(r"\s+and\s+", m[0]):
                 continue
             if whole and whole[-1]["op"] == "new_slide" and (left[-1]["op"] != "new_slide" or rest[0]["op"] in ("set_title", "set_body")):
@@ -126,6 +133,11 @@ def _literal_fmt(o, f, app):
     if not isinstance(r, list) or len(r) < 2 or r[0]["op"] != "insert_text":
         return None
     return r if not any(_tail_parses(r[0]["text"], m, app) for m in _SEP.finditer(fold(r[0]["text"]))) else None
+
+
+def _loose(prev, f):
+    """A bare colour counts as a follow-up, but not in "write black and white"."""
+    return prev and (is_zh(f) or prev[-1]["op"] != "insert_text")
 
 
 def _tail_parses(t, m, app):
@@ -200,6 +212,9 @@ def parse(text: str, app: str | None, pending: bool = False) -> Parsed | None:
     lang = 0 if is_zh(o) else 1
     target = app
     try:
+        if _CANYOU.fullmatch(f) and not _ASKED.match(f):      # the question mark belongs to "can you", not to the text
+            f = re.sub(r"[吗?\s]+$", "", f)
+            o = o[:len(f)]
         o, f = _strip(o, f)
         if app is None:
             return _unopened(o, f)
