@@ -340,6 +340,18 @@ def test_compose_cap_and_cut():
     assert run("   ") is None and asyncio.run(compose(None, {"request": "x"})) is None
 
 
+@pytest.mark.parametrize("request_,lang,want", [("a letter to my boss", "en", "Write a letter to my boss"), ("一封信給老師", "zh", "請寫一封信給老師"),
+                                                ("write a poem", "en", "write a poem"), ("寫一首詩", "zh", "寫一首詩")])
+def test_compose_request_is_an_instruction(request_, lang, want):
+    seen = []
+
+    async def complete(system, user, max_tokens=32):
+        seen.append(user)
+        return "x"
+    asyncio.run(compose(complete, {"request": request_, "lang": lang}))
+    assert seen == [want]
+
+
 def _fixed(out):
     async def complete(system, user, max_tokens=32):
         return out
