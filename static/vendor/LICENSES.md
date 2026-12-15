@@ -20,3 +20,19 @@ b8a78c408c40da65fdc8ba0846f7b2948e92a4c6d6b23cc8e4165e428ad95443  ort.wasm.min.j
 30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3  ort-wasm-simd-threaded.mjs
 4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d  ort-wasm-simd-threaded.wasm
 ```
+
+## pdf.js (static/vendor/pdfjs/)
+
+Fetched once with `npm pack pdfjs-dist@4.10.38` on 2026-12-15; the legacy build (`legacy/build/`, works on older
+Safari) copied here unchanged together with the package LICENSE. Total about 1.8 MB.
+
+| File | Package | Version | Licence |
+|---|---|---|---|
+| pdfjs/pdf.min.mjs, pdfjs/pdf.worker.min.mjs, pdfjs/LICENSE | pdfjs-dist (Mozilla pdf.js, legacy build) | 4.10.38 | Apache-2.0 (Mozilla) |
+
+sha256:
+```
+44ec6f011027ee77791386b66c14876a5fc29e20bf0433c07c6726fff7212b72  pdfjs/pdf.min.mjs
+bd88805178a26c729db8c0107a5b630cb900ec070f4d8c7529a3e45530afd41d  pdfjs/pdf.worker.min.mjs
+0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  pdfjs/LICENSE
+```

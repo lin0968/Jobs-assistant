@@ -1,0 +1,94 @@
+/* Documents library (sections/documents.js) and the print card / preview / toast (docs.js). Uses the
+   variables of style.css and sections.css so it follows light and dark. */
+.vvd-lib { display: flex; flex-direction: column; gap: .8rem; }
+.vvd-drop { border: 2px dashed var(--line); border-radius: var(--radius); background: var(--vs-card, var(--panel));
+  padding: 1rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem;
+  transition: border-color .15s, background .15s; }
+.vvd-drop p { margin: 0; color: var(--vs-muted, var(--muted)); font-size: .9rem; flex: 1 1 14rem; }
+.vvd-drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--vs-card, var(--panel))); }
+.vvd-upload { white-space: nowrap; }
+.vvd-progress { padding: .55rem .8rem; border-radius: 10px; background: var(--vs-card, var(--panel)); border: 1px solid var(--line); font-size: .9rem; }
+.vvd-progress.err, .vvd-out.err, .vvd-empty.err, .vvd-status.err { color: var(--rec); border-color: var(--rec); }
+.vvd-tools { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.vvd-search { flex: 1 1 12rem; min-width: 0; font: inherit; padding: .55rem .75rem; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--vs-card, var(--panel)); color: var(--text); }
+.vvd-sort { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.vvd-sort button { border: 0; border-radius: 0; padding: .5rem .8rem; background: var(--vs-card, var(--panel)); }
+.vvd-sort button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.vvd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
+.vvd-empty { padding: 1.2rem; text-align: center; color: var(--vs-muted, var(--muted)); background: var(--vs-card, var(--panel));
+  border-radius: var(--radius); }
+.vvd-item { background: var(--vs-card, var(--panel)); border-radius: var(--radius); box-shadow: var(--vs-shadow, none);
+  padding: .5rem .6rem; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; }
+.vvd-main { flex: 1 1 16rem; min-width: 0; display: flex; align-items: center; gap: .7rem; border: 0; background: transparent;
+  text-align: left; padding: .35rem .2rem; color: inherit; cursor: pointer; }
+.vvd-icon { font-size: 1.6rem; line-height: 1; flex: none; }
+.vvd-text { display: flex; flex-direction: column; min-width: 0; }
+.vvd-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vvd-meta { font-size: .82rem; color: var(--vs-muted, var(--muted)); }
+.vvd-acts { display: flex; flex-wrap: wrap; gap: .25rem; }
+.vvd-act { display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .55rem; border-radius: 9px; font-size: .85rem; }
+.vvd-act.vvd-print { border-color: var(--accent); }
+.vvd-act.vvd-danger:hover { border-color: var(--rec); color: var(--rec); }
+.vvd-ask { flex: 1 1 100%; display: flex; gap: .4rem; }
+.vvd-ask input { flex: 1; min-width: 0; font: inherit; padding: .45rem .6rem; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); }
+.vvd-out { flex: 1 1 100%; white-space: pre-wrap; font-size: .92rem; padding: .6rem .75rem; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); }
+.vvd-foot { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.vvd-usage { margin: 0; font-size: .85rem; color: var(--vs-muted, var(--muted)); }
+.vvd-privacy { margin-top: .2rem; }
+
+/* overlays: confirmation card, numbered choice, preview */
+.vvd-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(15, 18, 30, .45); display: flex;
+  align-items: center; justify-content: center; padding: max(.8rem, var(--safe-t, 0px)) .8rem max(.8rem, var(--safe-b, 0px)); }
+.vvd-card { background: var(--panel); color: var(--text); border-radius: 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, .3);
+  width: min(26rem, 100%); max-height: 100%; overflow: auto; padding: 1.1rem 1.2rem; display: flex; flex-direction: column; gap: .6rem; }
+.vvd-card h2 { margin: 0 0 .2rem; font-size: 1.15rem; }
+.vvd-card-doc { display: flex; gap: .7rem; align-items: center; padding: .6rem; border-radius: 12px; background: var(--bg); }
+.vvd-card-doc > div { min-width: 0; display: flex; flex-direction: column; }
+.vvd-field { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.vvd-field label, .vvd-lbl { color: var(--muted); font-size: .92rem; }
+.vvd-field input[type="number"] { width: 5rem; }
+.vvd-field input[type="text"] { width: 9rem; }
+.vvd-field input[type="number"], .vvd-field input[type="text"] { font: inherit; padding: .4rem .55rem; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.vvd-field input[type="checkbox"] { width: 1.2rem; height: 1.2rem; }
+.vvd-printer { font-weight: 600; text-align: right; }
+.vvd-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .4rem; }
+.vvd-actions button { min-width: 6rem; padding: .6rem 1rem; }
+.vvd-choose { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
+.vvd-choice { width: 100%; display: flex; align-items: center; gap: .6rem; text-align: left; padding: .6rem; border-radius: 12px; }
+.vvd-choice .vvd-title { flex: 1; min-width: 0; }
+.vvd-num { flex: none; width: 1.8rem; height: 1.8rem; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--accent-text); font-weight: 700; }
+
+.vvd-preview-ov { padding: 0; align-items: stretch; }
+.vvd-preview { background: var(--bg); width: 100%; max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; }
+.vvd-toolbar { display: flex; align-items: center; gap: .3rem; padding: max(.5rem, var(--safe-t, 0px)) .6rem .5rem;
+  background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.vvd-toolbar .vvd-title { flex: 1 1 8rem; min-width: 0; }
+.vvd-tool { min-width: 2.4rem; height: 2.4rem; padding: 0 .5rem; font-size: 1.1rem; }
+.vvd-pageof { font-size: .85rem; color: var(--muted); white-space: nowrap; }
+.vvd-stage { flex: 1; overflow: auto; padding: .5rem; text-align: center; }
+.vvd-stage canvas { background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .2); max-width: none; }
+.vvd-status { margin: 2rem auto; color: var(--muted); }
+
+.vvd-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(4.5rem + var(--safe-b, 0px)); z-index: 70;
+  background: var(--text); color: var(--bg); padding: .6rem 1rem; border-radius: 12px; max-width: min(30rem, 92vw);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .25); font-size: .92rem; }
+.vvd-toast.err { background: var(--rec); color: #fff; }
+.vvd-toast[hidden] { display: none; }
+.vvd-print-frame { position: fixed; width: 1px; height: 1px; right: 0; bottom: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* 📎 in the composer and the chat drop target */
+#docBtn { flex: none; }
+#chatPanel.vvd-dragover { outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+@media (max-width: 520px) {
+  .vvd-act .vvd-act-l { display: none; }
+  .vvd-act { padding: .45rem .6rem; font-size: 1rem; }
+  .vvd-acts { width: 100%; justify-content: space-between; }
+  .vvd-card { border-radius: 18px 18px 0 0; align-self: flex-end; }
+  .vvd-overlay:not(.vvd-preview-ov) { padding-bottom: 0; align-items: flex-end; }
+}

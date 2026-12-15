@@ -238,12 +238,13 @@
     },
     // page footer
     "footer.privacy": {
-      en: "No audio or images are recorded or stored; conversation text only if you turn on history in Settings. Tell people in view when the camera is on.",
-      zh: "不錄音、不存影像；只有在設定中開啟對話紀錄時才保存對話文字。",
+      en: "No audio or images are recorded or stored; conversation text only if you turn on history in Settings. Documents stay until you delete them (unencrypted on the server disk). Tell people in view when the camera is on.",
+      zh: "不錄音、不存影像；只有在設定中開啟對話紀錄時才保存對話文字。文件保存到你刪除為止（伺服器硬碟上未加密）。",
       es: "No se graba ni se guarda audio ni imágenes; el texto de las conversaciones solo si activas el historial en Ajustes. Avisa a las personas a la vista cuando la cámara esté encendida.",
       hi: "कोई ऑडियो या छवि रिकॉर्ड या संग्रहीत नहीं होती; बातचीत का टेक्स्ट केवल तब, जब आप सेटिंग्स में इतिहास चालू करें। कैमरा चालू होने पर सामने मौजूद लोगों को बताएँ।",
     },
     "footer.keys": { en: "M mute · Esc stop", zh: "M 靜音 · Esc 停止", es: "M silenciar · Esc detener", hi: "M म्यूट · Esc रोकें" },
+    "btn.docUpload": { en: "Upload a document", zh: "上傳文件", es: "Subir un documento", hi: "दस्तावेज़ अपलोड करें" },
     "btn.photoTitle": { en: "Upload a photo", zh: "上傳照片", es: "Subir una foto", hi: "फ़ोटो अपलोड करें" },
     // login page
     "login.pageTitle": { en: "Log in · Vision Voice", zh: "登入 · Vision Voice", es: "Iniciar sesión · Vision Voice", hi: "लॉग इन · Vision Voice" },
