@@ -155,7 +155,10 @@ def _by(s, m):
 
 
 def _bare(s, m):
-    if not (s.to or s.sized) or s.app == "calc" and not s.sized:
+    if not (s.to or s.sized):
+        if not (s.verb and s.tkind == "pron" and 8 <= num(m.group(0)) <= 144):
+            return False
+    if s.app == "calc" and not s.sized:
         return False
     return s.size("abs", num(m.group(0)))
 
@@ -631,7 +634,7 @@ CODE = R(r".*\b(?:python|javascript|java|c\+\+|sql|html|css|bash|shell|code|func
 JUNK = R(r"(?:(?:some )?(?:python |computer )?(?:code|programs?|poems|stories|songs|essays|letters|music)[?]?$|it|that|this|them|something|anything|what i (?:say|said|tell)|what you|like|in (?:chinese|english|spanish|taiwanese|mandarin)|back|off|well|better|properly|about it|again|faster|here|there|a file|of|2 diabetes|the (?:document|file))\b(?: (?:down|again|please|here|in|there|out))*[?]?$|(?:of|off|like|back to)\b")
 END = R(r"(.+?),? (?:(?:at|to|on) the (?:very )?(?:end|bottom)(?: of (?:the|this|my) (?:document|page|text|file))?|(?:(?:in|on|as) a (?:new|separate|fresh) (?:paragraph|line)|on the next line)|(?:in(?:to|side)?|on|to) (?:the|this|my) (?:document|doc|page|writer|file|slide|text)|in (?:writer|impress)|here|at the cursor|(?:for me|please|thank you|thanks))[.!]?")
 PRE_END = R(r"(?:(?:at|to) the (?:very )?(?:end|bottom)(?: of the (?:document|page|text))?|(?:in|on) a (?:new|separate) (?:paragraph|line)|on the next line|(?:here|in (?:the|this) document))[, ]+(?=(?:write|type|add|insert|put|enter)\b)")
-SUFFIX = R(r"(.+?),? ((?:in|with|as|using)(?: (?:a|an|the))? .{2,60})$")
+SUFFIX = R(r"(.+?),? ((?:in|with|as|using)(?: (?:a|an|the))? .{2,60}|centered|centred|underlined|italicized|bolded)$")
 HEADING = R(r"(?:write|add|insert|type|put|create|make)(?: in)? (?:a |an |the |another )?(?:(?:(?:level|heading) )?(1|2|3|one|two|three) ?)?(?:(main |big |new |document |section )?(title|heading|headline|sub-?heading|subtitle))(?: (1|2|3|one|two|three))?(?:[:,] ?| (?:saying|called|that says|named|titled|reading|with the text|with the words) | (?=\"))(.+)")
 
 
