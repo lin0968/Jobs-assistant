@@ -428,3 +428,29 @@ def test_candidates_are_bounded_and_never_destructive():
 ])
 def test_first_candidate(text, app, want):
     assert may_choose(text, app) and candidates(text, app)[0][1] == [want]
+
+
+# ---------------------------------------------------------------- with the real parser
+def test_real_parser_end_to_end(page, doc, monkeypatch):
+    from vv.office_actions.parse import parse
+    monkeypatch.setattr(sess_mod, "parse", parse)
+    ev, said = page.turn("Write hello.")
+    assert types(ev)[:2] == ["office", "office_actions"] and ev[1]["actions"][0]["text"] == "hello" and said == "Done."
+    ev, said = page.turn("寫 hello", doc)
+    assert ev[0]["file_id"] == doc["file_id"] and ev[0]["actions"][0]["text"] == "hello" and said == "好了。"
+    ev, said = page.turn("make the text twice as big", doc)
+    assert ev[0]["actions"] == validate([{"op": "format", "size": {"mul": 2}}], "writer")
+    for q, yes, no in (("replace all cat with dog", "Yes.", "no"), ("把全部的貓換成狗", "好。", "取消")):
+        assert types(page.turn(q, doc)[0]) == ["delta", "done"]
+        ev, _ = page.turn(yes, doc)
+        assert ev[0]["type"] == "office_actions" and ev[0]["actions"][0]["op"] == "replace" and ev[0]["actions"][0]["all"] is True
+        page.turn(q, doc)
+        ev, said = page.turn(no, doc)
+        assert types(ev) == ["delta", "done"] and said in ("OK, I won't.", "好，不做了。")
+    page.turn("replace all cat with dog", doc)
+    assert types(page.turn("yes")[0])[0] == "office_actions"      # the card was closed: the page answers no_document
+    for text in ("what is the capital of France", "你是誰", "yes", "好"):
+        assert types(page.turn(text, doc)[0]) == ["delta", "done"], text
+    assert types(page.turn("list my documents", doc)[0])[0] == "command"
+    assert types(page.turn("set a timer for 5 minutes", doc)[0])[0] == "command"
+    assert types(page.turn("open Calc", doc)[0])[0] == "office"

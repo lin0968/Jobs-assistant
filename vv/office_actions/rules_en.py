@@ -7,11 +7,11 @@ from .rules import Ask, checked, scan_actions, snap_spacing, where
 from .values import CELL, COLOR_EN, FONT, FONT_OTHER, NE, OE, cellref, col_letter, color, font, num, range_at, range_of
 
 R = re.compile
-POLITE = R(r"(?:(?:hey|hi|ok|okay|so|now|well|please|kindly|just|alright|all right|and|then|also|next|(?:can|could|would|will) you(?: please)?|would you mind|"
+POLITE = R(r"(?:(?:hey|hi|ok|okay|so|now|well|please|kindly|just|alright|all right|and|then|also|next,|(?:can|could|would|will) you(?: please)?|would you mind|"
            r"i want you to|i'd like you to|i would like you to|i need you to|i want to|i'd like to|i would like to|i need to|let's|let us|go ahead and|"
            r"help me(?: to)?|you can|can i|can we|could we)\b[\s,]*)+")
 TAIL = R(r"[\s,]*(?:\b(?:please|for me|thank you|thanks|right now|now|if you can|okay|ok)\b[\s,.!?]*)+$|[\s,.!?;:]+$")
-_ATTRW = r"(?:bold|italics?|underlined?|red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|brown|bigger|smaller|larger|big|small|to|into|in|with|and|a|the|is|cent(?:er|re)(?:ed|d)?)\b"
+_ATTRW = r"(?:bold|italics?|underlined?|red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|brown|bigger|smaller|larger|big|small|twice|half|double|much|size|colou?r|align(?:ed)?|left|right|a little|way|look|appear|should|you|i|we|on|of|at|strike\w*|centering|to|into|in|with|and|a|the|is|cent(?:er|re)(?:ed|d)?)\b"
 
 # --- targets ---------------------------------------------------------------------------------------------------------
 _T = [
@@ -25,7 +25,7 @@ _T = [
     (r"(?:the |this |that |my )?(?:current |whole |entire )?(?:paragraph|line)", "paragraph", "named"),
     (r"(?:everything|all (?:of )?(?:the |my |this )?(?:text|words|it|document|content|letters|paragraphs|writing)|(?:the |this |my )?(?:whole|entire|full|complete) (?:thing|document|text|page|file|doc)|the document|the page|all)", "all", "named"),
     (r"(?:the )?(?:last|latest|new|newly) (?:inserted |added |written )?text|(?:the text |the words )?(?:what |that )?(?:you|i|we) (?:have |'ve )?just (?:wrote|typed|added|inserted|written|said)", "last", "named"),
-    (r"(?:the |this |my )?(?:main |document |page |slide |slide's )?(?:title|headline|header|heading)(?: text)?", "title", "named"),
+    (r"(?:the |this |my )?(?:main |document |page |slide |slide's )?(?:title|headline|header|heading)(?: text)?(?! ?(?:[1-3]|one|two|three)\b)", "title", "named"),
     (r"(?:the |this |my )?(?:slide )?(?:body(?: text)?|contents?|main text|text ?box|slide text|bullet points|bullets)", "body", "named"),
     (r"(?:the |this |that |these |those )?(?:current )?(?:cells?|box|shape)", "auto", "pron"),
     (r"(?:it|this|that|them|these|those)(?: (?:text|part|words?|one|font|letters?|bit))?", "auto", "pron"),
@@ -224,7 +224,7 @@ TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
     (r"(?:a |the )*list(?: formatting)?", lambda s, m: s.para.update(list="none") if s.neg and s.app != "calc" else False),
     (rf"({FONT})(?: (?:font|typeface))?", _font), (FONT_OTHER, _font_other),
     (r"make|turn|set|change|paint|let|have|give|put|use|apply|switch|convert|format|mark|start|render|show|add|adjust|do|want", _verb),
-    (r"colou?r", lambda s, m: (_set("colored")(s, m), _verb(s, m) if not s.verb else None) and None), (r"(?:font |text )?size", _set("sized")),
+    (r"colou?r", lambda s, m: _set("colored")(s, m)), (r"(?:font |text )?size", _set("sized")),
     *[(p, _target(t, k)) for p, t, k in _T],
     (r"to|into", _set("to")),
     (r"be|in|with|as|the|a|an|and|also|then|of|'s|its|fonts?|text|style|format(?:ting)?|please|on|at|here|using|look|appear|become|effect|type|both|but|too|as well|for|different|another", lambda s, m: None),
@@ -232,8 +232,8 @@ TOKENS = [(R(rf"(?:{p})(?!\w)"), fn) for p, fn in [
 ]]
 
 
-def attrs(o, f, app):
-    return scan_actions(o, f, app, TOKENS)
+def attrs(o, f, app, loose=False):
+    return scan_actions(o, f, app, TOKENS, loose)
 
 
 # --- other commands --------------------------------------------------------------------------------------------------
@@ -353,7 +353,7 @@ def command(o, f, app):
         return _replace(o, m, app)
     if re.fullmatch(r"(?:find and )?replace(?: (?:the )?(?:word |text )?\S+(?: \S+)?)?", f) and app != "impress":
         raise Ask("with")
-    if app != "impress" and (m := fm(CHG)) and not NOT_DOC.match(f) and len(m[2].split()) <= 4 and not target_of(o, m[2], app) and not re.search(r"\b(?:size|colou?r|font|title|heading|column|row)\b", m[2]):
+    if app != "impress" and (m := fm(CHG)) and not NOT_DOC.match(f) and len(m[2].split()) <= 4 and (m[2][0] == '"' or not target_of(o, m[2], app)) and not re.search(r"\b(?:size|colou?r|font|title|heading|column|row)\b", m[2]):
         return _replace(o, m, app)
     if m := fm(READ):
         if not m[1] and f not in ("read", "read it", "read out loud", "read aloud", "read it back", "read back"):
@@ -389,7 +389,7 @@ _FN = {"sum": "sum", "total": "sum", "add": "sum", "average": "average", "mean":
 _FNW = r"(?:sum|total|average|mean|avg|min(?:imum)?|max(?:imum)?|smallest|lowest|largest|highest|biggest|greatest|count)"
 _V = r"(?:put|enter|type|write|insert|set|add|input|place|fill in|fill|store|key in)"
 _KIND = r"(percent(?:age)?s?|%|(?:new )?taiwan(?:ese)? dollars?|nt ?\$|nt dollars?|ntd|twd|(?:us )?dollars?|usd|\$|currency|money|dates?|numbers?|numeric|plain text|text)"
-C_PUT = R(rf"{_V} (?:(?:the )?(?:number|value|text|word|words) )?(.+?) (?:in|into|to|at|inside|on) (?:the )?(?:cell )?({CELL})")
+C_PUT = R(rf"{_V} (?:(?:the )?(?:number|value|text|word|words) )?((?:(?! and .* in ).)+?) (?:in|into|to|at|inside|on) (?:the )?(?:cell )?({CELL})")
 C_PUT2 = R(rf"(?:in|into|at) (?:the )?(?:cell )?({CELL}),? (?:{_V}|please {_V}) (?:the )?(?:(?:number|value|text|word) )?(.+)")
 C_SET = R(rf"(?:(?:set|change|make|update) )?(?:the )?(?:value of )?(?:cell )?({CELL})(?:'s value)? (?:to|equals?|=|as|is|should be|equal to|:) ?(?:the )?(?:(?:number|value|text|word) )?(.+)")
 C_PUT3 = R(rf"(.+?) (?:in|into) (?:cell )?({CELL})")
@@ -619,12 +619,12 @@ def _lines(s):
 WRITE = R(r"(?:write down|write|type in|type out|type|key in|jot down|dictate)\b(?: (?:out|down))?[:,]? ?")
 INS = R(r"(?:insert|add|put|enter|append|include)(?: in)? (?:(?:the |this |some )?(?:words?|text|sentence|phrase|line|following(?: text)?)\b[:,]? ?(?:saying |that says |reading )?|(?=\"))")
 PUT = R(r"(?:insert|put|enter|add) (.+?) (?:in(?:to|side)?|to|at (?:the )?(?:end|bottom) of) (?:the |this |my )?(?:document|text|page|doc|file)")
-LEAD = R(r"(?:(?:the |this |some )?(?:(?:following )?(?:words?|text|sentence|phrase|line)|following)(?: (?:saying|that says))?(?:[:,] ?| (?=[\"']))|this[:,] ?|the words? |[:,] ?)")
+LEAD = R(r"(?:(?:the |this |some )?(?:(?:following )?(?:words?|text|sentence|phrase|line)|following)(?: (?:saying|that says))?(?:[:,] ?| (?=[\"']))|this[:,] ?|the (?:words?|text|sentence|phrase) (?!is |of |about |in |on )|[:,] ?)")
 _NOUN = (r"(?:paragraphs?|letters?|e-?mails?|poems?|haikus?|stor(?:y|ies)|summar(?:y|ies)|essays?|lists?|introductions?|intros?|reports?|articles?|speech|speeches|notes?|messages?|"
          r"descriptions?|conclusions?|outlines?|recipes?|sentences?|invitations?|blog posts?|posts?|reviews?|announcements?|agendas?|proposals?|biograph(?:y|ies)|bios?|cover letters?|memos?|"
          r"jokes?|songs?|lyrics|slogans?|instructions|explanations?|texts?|draft|plan|thank[- ]you (?:note|letter|email)s?|apology|greetings?|complaints?|lines|words|bullet points|points|ideas|reasons|tips|section|page|piece|quotes?|press release|abstract|overview|dialogue|script|resignation|advertisement|ad)")
 COMPOSE = R(rf"(?:me |us )?(?:(?:a|an|another|some|one|my|our|{NE})\b(?: (?!and\b)[\w'-]+){{0,4}}? {_NOUN}\b(?!'s)|(?:the )?{_NOUN} (?:about|for|to|on|that|explaining|describing|of)\b|(?:something|about|anything)\b(?: \w+)? ?(?:about|on|for)?\b|to (?:my|the|our|mr|mrs|ms|dr)\b).*")
-COMPOSE_MAKE = R(rf"(?:create|make|generate|compose|draft|prepare|come up with|give me)\s+((?:me |us )?(?:(?:a|an|another|some|{NE})\b(?: [\w'-]+){{0,4}}? )?{_NOUN} (?:about|for|to|on|of|explaining|describing|that|thanking|inviting)\b.*)")
+COMPOSE_MAKE = R(rf"(?:create|make|generate|compose|draft|prepare|come up with)\s+((?:me |us )?(?:(?:a|an|another|some|{NE})\b(?: [\w'-]+){{0,4}}? )?{_NOUN} (?:about|for|to|on|of|explaining|describing|that|thanking|inviting)\b.*)")
 DRAFT = R(rf"(?:compose|draft)\s+((?:me )?(?:a|an|the|my|our)\b.*)")
 CODE = R(r".*\b(?:python|javascript|java|c\+\+|sql|html|css|bash|shell|code|function|script in|program|programme|regex|algorithm|class)\b")
 JUNK = R(r"(?:it|that|this|them|something|anything|what i (?:say|said|tell)|what you|like|in (?:chinese|english|spanish|taiwanese|mandarin)|back|off|well|better|properly|about it|again|faster|here|there|a file|of|2 diabetes|the (?:document|file))\b(?: (?:down|again|please|here|in|there|out))*[?]?$|(?:of|off|like|back to)\b")
@@ -663,7 +663,7 @@ def literal(o, f, app, opened=True):
     if not m:
         m = INS.match(f)
         if not m:
-            if app == "calc" and (m := re.match(r"(?:enter|put|insert|input|fill in) (?=\S)", f)) and not re.match(r"(?:a|an|the|another|new) ", f[m.end():]):
+            if app == "calc" and (m := re.match(r"(?:enter|put|insert|input|fill in) (?=\S)", f)) and not re.match(r"(?:a|an|the|another|new|on|some|my|up|down|away) ", f[m.end():]):
                 pass
             elif app != "calc" and (put := PUT.fullmatch(f)) and not re.match(r"(?:a|an|the|another|new|today's) ", put[1]):
                 wh = "end" if re.search(r"(?:end|bottom) of", f) else wh
@@ -699,8 +699,8 @@ def literal(o, f, app, opened=True):
             wh = "new_paragraph"
         o, f = o[:e.end(1)], f[:e.end(1)]
     extra = []
-    if s := SUFFIX.fullmatch(f.rstrip(" .!")):
-        x = attrs(o[s.start(2):], s[2], app)
+    if s := SUFFIX.fullmatch(f.rstrip(" .!?")):
+        x = attrs(o[s.start(2):], s[2], app, True)
         if x and s[1].strip():
             extra, o = x, o[:s.end(1)]
     t = final_text(o)

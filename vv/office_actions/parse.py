@@ -36,6 +36,9 @@ def _appof(m):
     return m[1] if m[1] else "writer" if m[2] else "calc" if m[3] else "impress"
 
 
+_GREEDY = ("set_cell", "set_title", "set_body", "new_slide", "replace")     # their text may run into the next command
+
+
 def _strip(o, f):
     """Drop the polite opening of either language."""
     for _ in range(3):
@@ -74,16 +77,20 @@ def _chain(o, f, app, prev=None, depth=0):
     o, f = _strip(o, f)
     if not f.strip(" ,.。!?") or depth > 8:
         return None
-    ask = None
+    ask = whole = None
     try:
-        r = _command(o, f, app)
-        if r:
+        r = _command(o, f, app) or (prev and (zh if is_zh(f) else en).attrs(o.rstrip(" .。!?"), f.rstrip(" .。!?"), app, True))
+        if r and (r[-1]["op"] not in _GREEDY or not any(r[-1]["op"] in _GREEDY and isinstance(v, str) and _SEP.search(fold(v)) for v in r[-1].values())):
             return _inherit(prev, r)
+        whole = _inherit(prev, r) if r else None
     except Ask as e:
         ask = e
     if app == "calc" and prev and prev[-1]["op"] == "set_cell" and (m := en.C_PUT3.fullmatch(f.rstrip(" .。!"))):
         return en._cellact(en.cellref(m[2]), o[m.start(1):m.end(1)])
     if len(f) < 600:
+        r = _literal_fmt(o, f, app) if not whole else None
+        if r:
+            return r
         for m in _SEP.finditer(f):
             a, b = f[:m.start()], f[m.end():]
             if not a.strip() or not b.strip(" .。!?") or (f[m.start()] == "." and m.end() == m.start() + 1 and m.end() < len(f)) or a.count('"') % 2:
@@ -100,10 +107,32 @@ def _chain(o, f, app, prev=None, depth=0):
                 continue
             if left[-1]["op"] == "insert_text" and rest[0]["op"] in ("insert_text", "set_cell") and re.fullmatch(r"\s+and\s+", m[0]):
                 continue
+            if whole and whole[-1]["op"] == "new_slide" and (left[-1]["op"] != "new_slide" or rest[0]["op"] in ("set_title", "set_body")):
+                continue
             return left + rest
+    if whole:
+        return whole
     if ask:
         raise ask
     return _literal(o, f, app)
+
+
+def _literal_fmt(o, f, app):
+    """"write hello in red and bold": literal text whose whole ending is formatting."""
+    try:
+        r = _literal(o, f, app)
+    except Ask:
+        return None
+    if not isinstance(r, list) or len(r) < 2 or r[0]["op"] != "insert_text":
+        return None
+    return r if not any(_tail_parses(r[0]["text"], m, app) for m in _SEP.finditer(fold(r[0]["text"]))) else None
+
+
+def _tail_parses(t, m, app):
+    try:
+        return bool(_command(t[m.end():], fold(t)[m.end():], app))
+    except Ask:
+        return False
 
 
 def _single(o, f, app):
