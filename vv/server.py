@@ -66,6 +66,7 @@ PRIVATE_STATIC |= {"panel.js", "panel.css", "devices.js", "clock.js"}  # setting
 PRIVATE_STATIC |= {"mobile.js"}  # ui-mobile
 PRIVATE_STATIC |= {"commands.js"}  # assistant commands: timer/stopwatch badge and alert
 PRIVATE_STATIC |= {"history_tabs.js", "history_tabs.css"}  # data-history
+PRIVATE_STATIC |= {"docs.js", "docs.css"}  # docs-ui: library page, print confirmation
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
@@ -75,6 +76,8 @@ VENDOR_STATIC = {
     "ort.wasm.min.js": "text/javascript", "ort-wasm-simd-threaded.mjs": "text/javascript",
     "ort-wasm-simd-threaded.wasm": "application/wasm", "silero_vad_v5.onnx": "application/octet-stream",
 }
+# Vendored pdf.js (static/vendor/pdfjs/, legacy build, Apache-2.0, see LICENSES.md): session required.
+PDFJS_STATIC = {"pdf.min.mjs": "text/javascript", "pdf.worker.min.mjs": "text/javascript"}  # docs-ui
 
 
 class State:
@@ -166,7 +169,7 @@ def _same_origin(request: Request) -> bool:
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
-    if request.method == "POST" and not _same_origin(request):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _same_origin(request):  # docs-ui: PATCH/DELETE too
         resp: Response = JSONResponse({"error": "Cross-site request refused."}, status_code=403)
     elif (refused := body_gate(request, lambda r: current_session(r) is not None)) is not None:
         resp = refused  # input bounds before auth/body parsing (vv/limits.py)
@@ -175,8 +178,9 @@ async def headers(request: Request, call_next):
     # integrate-docs: the document PDF (/api/docs/<id>/pdf) may be framed by this site only, for the browser
     # print fallback (hidden iframe + print()); everything else stays unframable.
     pdf_frame = request.method == "GET" and DOC_PDF_PATH.match(request.url.path) is not None
-    resp.headers["Content-Security-Policy"] = (CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-                                               if pdf_frame else CSP)
+    # The PDF is a plugin document in Chrome: object-src 'none' could stop the built-in viewer, so it gets a narrow CSP.
+    resp.headers["Content-Security-Policy"] = ("default-src 'none'; frame-ancestors 'self'; object-src 'self'; "
+                                               "base-uri 'none'" if pdf_frame else CSP)
     resp.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
     resp.headers["X-Frame-Options"] = "SAMEORIGIN" if pdf_frame else "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -355,6 +359,15 @@ async def vendor_file(name: str, request: Request):
     if name not in VENDOR_STATIC:
         raise HTTPException(status_code=404, detail="Not found.")
     return FileResponse(STATIC / "vendor" / name, media_type=VENDOR_STATIC[name],
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/static/vendor/pdfjs/{name}")  # docs-ui: pdf.js module + worker for the document preview
+async def pdfjs_file(name: str, request: Request):
+    require_session(request)
+    if name not in PDFJS_STATIC:
+        raise HTTPException(status_code=404, detail="Not found.")
+    return FileResponse(STATIC / "vendor" / "pdfjs" / name, media_type=PDFJS_STATIC[name],
                         headers={"Cache-Control": "no-cache"})
 
 

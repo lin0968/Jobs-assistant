@@ -39,3 +39,15 @@ def test_clear_pending():
     ex.clear_pending("u")
     assert not ex.has_pending("u")
     assert re.search("docqa", str(server.DOCQA.__class__).lower())
+
+
+def test_pdfjs_route_and_csrf_on_delete(app_client):
+    from conftest import login
+    assert app_client.get("/static/vendor/pdfjs/pdf.min.mjs").status_code == 401
+    login(app_client)
+    r = app_client.get("/static/vendor/pdfjs/pdf.worker.min.mjs")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
+    assert app_client.get("/static/vendor/pdfjs/LICENSE").status_code == 404
+    assert app_client.get("/static/docs.js").status_code == 200
+    r = app_client.request("DELETE", "/api/docs", json={"confirm": True}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
