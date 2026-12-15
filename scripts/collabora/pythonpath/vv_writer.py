@@ -165,6 +165,10 @@ def insert_text(doc, vc, a):
     before = cur.getText().createTextCursorByRange(cur)
     if not cur.isStartOfParagraph() and before.goLeft(1, True) and c.need_space(before.getString(), text[0]):
         cur.getText().insertString(cur, " ", False)
+    after = cur.getText().createTextCursorByRange(cur)
+    if not cur.isEndOfParagraph() and after.goRight(1, True) and c.need_space(text[-1], after.getString()):
+        cur.getText().insertString(cur, " ", False)     # the space goes behind the new text
+        cur.goLeft(1, False)
     cur.getText().insertString(cur, text.replace("\n", "\r"), True)        # \r = new paragraph, \n would be a line break
     _last[doc.RuntimeUID] = (cur, cur.getString())
     vc.gotoRange(cur.getEnd(), False)
