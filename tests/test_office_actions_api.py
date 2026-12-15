@@ -352,7 +352,7 @@ def _fixed(out):
     ({"op": "info", "what": "color"}, {"value": "#ff0000"}, "文字顏色是紅色。", "The text colour is red."),
     ({"op": "info", "what": "words"}, {"value": 1}, "總共 1 個字。", "There is 1 word."),
     ({"op": "info", "what": "size"}, {"value": None}, "這段文字的格式不只一種。", "The text has more than one format."),
-    ({"op": "info", "what": "cell"}, {"value": "100", "cell": "A1"}, "A1是 100。", "A1 is 100."),
+    ({"op": "info", "what": "cell"}, {"value": "100", "cell": "A1"}, "A1 是 100。", "A1 is 100."),
     ({"op": "formula", "fn": "sum"}, {"value": 120.0, "cell": "B5"}, "總和是 120，在 B5。", "The sum is 120, in B5."),
     ({"op": "formula", "fn": "average"}, {"value": "#DIV/0!"}, "這個公式算不出結果。", "That formula has no result."),
     ({"op": "read"}, {"text": "Hello there"}, "Hello there", "Hello there"),
@@ -362,6 +362,10 @@ def _fixed(out):
 def test_spoken(action, result, zh, en):
     r = [{"op": action["op"], "ok": True, **result}]
     assert spoken([action], r, "zh") == Say(zh, "zh") and spoken([action], r, "en") == Say(en, "en")
+
+
+def test_question_without_answer_is_not_done():
+    assert "didn't work" in spoken([{"op": "info", "what": "size"}], [], "en").text
 
 
 def test_read_back_of_chinese_uses_the_chinese_voice():
@@ -410,3 +414,17 @@ def test_candidates_are_bounded_and_never_destructive():
         for app in ("writer", "calc", "impress"):
             c = candidates(text, app)
             assert len(c) <= 12 and not any(is_destructive(a) for _, a in c)
+
+
+@pytest.mark.parametrize("text,app,want", [
+    ("標題我想要紅色的大一點的字", "writer", {"op": "format", "target": "title", "color": "#FF0000", "size": {"add": 2}}),
+    ("how about a 24 point title", "writer", {"op": "format", "target": "title", "size": {"abs": 24}}),
+    ("the words are too small", "writer", {"op": "format", "target": "auto", "size": {"add": 2}}),
+    ("把字弄成24號", "writer", {"op": "format", "target": "auto", "size": {"abs": 24}}),
+    ("這段字放在中間比較好看", "writer", {"op": "para", "target": "auto", "align": "center"}),
+    ("B column numbers should be bold", "calc", {"op": "format", "range": "B:B", "bold": True}),
+    ("I need the total of the column B cells", "calc", {"op": "formula", "fn": "sum", "range": "B:B", "cell": None}),
+    ("let me have another slide", "impress", {"op": "new_slide", "layout": "title_content"}),
+])
+def test_first_candidate(text, app, want):
+    assert may_choose(text, app) and candidates(text, app)[0][1] == [want]

@@ -21,14 +21,14 @@ _VOCAB = re.compile(
     r"|slides?|colou?rs?|highlight\w*|bullets?|align\w*|cent(?:er|re)\w*|bigger|larger|smaller|letters)\b"
     r"|字|標題|标题|段|欄|栏|格|列|行|投影片|幻燈片|幻灯片|粗|斜|底線|底线|顏色|颜色|置中|居中|對齊|对齐|清單|清单", re.I)
 _QUESTION = re.compile(
-    r"^(?:what|who|whom|whose|why|how|when|where|which|is|are|was|were|does|do|did|has|have|should|tell me|explain|translate|define)\b"
+    r"^(?:what(?! about)|who|whom|whose|why|how(?! about)|when|where|which|is|are|was|were|does|do|did|has|have|should|tell me|explain|translate|define)\b"
     r"|什麼|什么|為何|为何|誰|谁|哪|怎麼|怎么|如何|多少|是不是|意思|解釋|解释|翻譯|翻译", re.I)
 _NOT = re.compile(r"\b(?:not|no|remove|without|un\w*|take (?:off|away)|get rid of|stop)\b|取消|不要|去掉|移除|拿掉|別|别", re.I)
 _ATTRS = (("bold", r"\bbold\w*\b|粗"), ("italic", r"\bitalic\w*\b|斜"), ("underline", r"\bunderlin\w*\b|底線|底线"),
           ("strike", r"\bstrike\w*\b|刪除線|删除线"))
 _ALIGN = (("center", r"\b(?:cent(?:er|re)\w*|middle)\b|置中|居中|中間|中间"), ("right", r"\bright\b|靠右|右邊|右边"),
           ("left", r"\bleft\b|靠左|左邊|左边"), ("justify", r"\bjustif\w*\b|左右對齊|左右对齐"))
-_TARGETS = (("title", r"\b(?:titles?|headline)\b|標題|标题"), ("last_paragraph", r"\blast (?:paragraph|part|line)\b|最後一段|最后一段"),
+_TARGETS = (("title", r"\b(?:titles?|headline|heading)\b|標題|标题"), ("last_paragraph", r"\blast (?:paragraph|part|line)\b|最後一段|最后一段"),
             ("first_paragraph", r"\bfirst (?:paragraph|part|line)\b|第一段"),
             ("all", r"\b(?:all|everything|whole|entire)\b|全部|整份|整個|整个|所有"))
 _TARGET_NAME = {"auto": "the selected or current text", "title": "the title", "last_paragraph": "the last paragraph",
@@ -47,13 +47,13 @@ def may_choose(text: str, app: str) -> bool:
 
 _COLOR = re.compile(values.COLOR_EN + rf"|{values.COLOR_ZH[:-2]}色|(?<=[变成弄改换]){values.COLOR_ZH[:-2]}")
 _SIZES = (
-    (re.compile(rf"({values.NE})\s*-?\s*(?:points?|pt)\b|\bsize\s+(?:to\s+|of\s+)?({values.NE})(?!\s*times)|({values.NZ})\s*[号点]字?|(?:大小|字号|字级)\D{{0,3}}?({values.NZ})"), "abs"),
+    (re.compile(rf"({values.NE})\s*-?\s*(?:points?|pt)\b|\bsize\s+(?:to\s+|of\s+)?({values.NE})(?!\s*times)|({values.NZ})\s*号|(\d+)\s*点|(?:大小|字号|字级)\D{{0,3}}?({values.NZ})"), "abs"),
     (re.compile(rf"({values.NE})\s*(?:times|x)\b|({values.NZ})\s*倍"), "mul"),
 )
 _SIZE_WORDS = ((r"\b(?:twice|double)\b|加倍", {"mul": 2}), (r"\btriple\b", {"mul": 3}), (r"\bhalf\b|一半", {"mul": 0.5}),
                (r"\b(?:much|way|far|a lot) (?:bigger|larger)\b|\b(?:huge|gigantic|enormous)\b|大很多|大得多|超大", {"add": 8}),
-               (r"\b(?:bigger|larger|enlarge|increase|grow)\b|大[一]?[点些]|放大|变大|加大|太小", {"add": 2}),
-               (r"\b(?:smaller|shrink|reduce|decrease|tiny)\b|小[一]?[点些]|缩小|变小|太大", {"add": -2}))
+               (r"\b(?:bigger|larger|enlarge|increase|grow|too (?:small|tiny))\b|大[一]?[点些]|放大|变大|加大|太小", {"add": 2}),
+               (r"\b(?:smaller|shrink|reduce|decrease|too (?:big|large|huge))\b|小[一]?[点些]|缩小|变小|太大", {"add": -2}))
 
 
 def find_color(text: str) -> str | None:

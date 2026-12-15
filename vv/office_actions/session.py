@@ -159,15 +159,15 @@ def spoken(actions: list, results: list, lang: str) -> Say:
                 out.append(f"總共 {v} 個字。" if zh else f"There {'is 1 word' if v == '1' else f'are {v} words'}.")
             else:
                 name = r.get("cell") if r.get("cell") not in (None, v) else None
-                out.append(f"{name or '儲存格'}是 {v}。" if zh else f"{name or 'The cell'} is {v}.")
+                out.append(f"{f'{name} ' if name else '儲存格'}是 {v}。" if zh else f"{name or 'The cell'} is {v}.")
         elif op == "formula" and v is not None:
             fn, c = _t(_FN.get(a.get("fn"), ("結果", "result")), lang), r.get("cell")
             if v.startswith(("#", "Err:")):
                 out.append("這個公式算不出結果。" if zh else "That formula has no result.")
             else:
                 out.append(f"{fn}是 {v}{f'，在 {c}' if c else ''}。" if zh else f"The {fn} is {v}{f', in {c}' if c else ''}.")
-    if not out:
-        return Say(_t(DONE, lang), lang)
+    if not out:     # a question without an answer is not "done"
+        return Say(_t(ERRORS["failed"] if any(a["op"] in ("read", "info") for a in actions) else DONE, lang), lang)
     text = ("" if zh else " ").join(out)[:MAX_SPOKEN]
     return Say(text, "zh" if re.search(r"[㐀-鿿]", text) else lang)     # an English voice cannot read Chinese
 
