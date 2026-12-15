@@ -1,0 +1,40 @@
+{"text": "列印季報", "op": "print", "query": "季報"}
+{"text": "把季報印出來", "op": "print", "query": "季報"}
+{"text": "幫我印一下合約", "op": "print", "query": "合約"}
+{"text": "请打印季度报告", "op": "print", "query": "季度报告"}
+{"text": "把剛剛上傳的檔案印兩份", "op": "print", "ref": "last", "copies": 2}
+{"text": "把剛剛上傳的檔案印出來", "op": "print", "ref": "last"}
+{"text": "印這個", "op": "print", "ref": "this"}
+{"text": "把這份文件印出來", "op": "print", "ref": "this"}
+{"text": "印第3到5頁", "op": "print", "ref": "this", "pages": "3-5"}
+{"text": "印第三到五頁，雙面", "op": "print", "ref": "this", "pages": "3-5", "duplex": "long"}
+{"text": "把會議記錄印第2頁", "op": "print", "query": "會議記錄", "pages": "2"}
+{"text": "列印報價單三份黑白", "op": "print", "query": "報價單", "copies": 3, "color": false}
+{"text": "彩色列印企劃書", "op": "print", "query": "企劃書", "color": true}
+{"text": "單面印出預算表", "op": "print", "query": "預算表", "duplex": "simplex"}
+{"text": "我有哪些文件", "op": "list"}
+{"text": "顯示我的文件清單", "op": "list"}
+{"text": "打開文件庫", "op": "list"}
+{"text": "打開合約", "op": "open", "query": "合約"}
+{"text": "開啟季報", "op": "open", "query": "季報"}
+{"text": "幫我摘要這份報告", "op": "summarize", "ref": "this"}
+{"text": "總結一下這個文件", "op": "summarize", "ref": "this"}
+{"text": "這份合約的付款期限是什麼時候？", "op": "ask", "ref": "this"}
+{"text": "這個文件裡有提到交貨日期嗎", "op": "ask", "ref": "this"}
+{"text": "列印機狀態", "op": "printer_status"}
+{"text": "印表機狀態", "op": "printer_status"}
+{"text": "現在用哪台印表機", "op": "printer_status"}
+{"text": "刪除我所有的文件", "op": "delete_all"}
+{"text": "文件太多了好煩", "op": null}
+{"text": "印表機是怎麼運作的", "op": null}
+{"text": "我今天要寫很多文件", "op": null}
+{"text": "這個印象很深刻", "op": null}
+{"text": "設定五分鐘的計時器", "op": null}
+{"text": "把牛奶加到購物清單", "op": null}
+{"text": "播放周杰倫的歌", "op": null}
+{"text": "今天天氣怎麼樣", "op": null}
+{"text": "印度的首都是哪裡", "op": null}
+{"text": "你覺得這份工作怎麼樣", "op": null}
+{"text": "打開燈", "op": null}
+{"text": "這張照片裡有什麼", "op": null}
+{"text": "列印出來的東西很漂亮", "op": null}

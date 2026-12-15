@@ -1,0 +1,40 @@
+{"text": "print the quarterly report", "op": "print", "query": "quarterly report"}
+{"text": "Please print the contract", "op": "print", "query": "contract"}
+{"text": "print my invoice 2 copies", "op": "print", "query": "invoice", "copies": 2}
+{"text": "print the file I just uploaded, two copies", "op": "print", "ref": "last", "copies": 2}
+{"text": "print what I just uploaded", "op": "print", "ref": "last"}
+{"text": "print this", "op": "print", "ref": "this"}
+{"text": "print this document double-sided", "op": "print", "ref": "this", "duplex": "long"}
+{"text": "print pages 3 to 5", "op": "print", "ref": "this", "pages": "3-5"}
+{"text": "print page 2 of the meeting notes", "op": "print", "query": "meeting notes", "pages": "2"}
+{"text": "print the budget in black and white", "op": "print", "query": "budget", "color": false}
+{"text": "print the brochure in color", "op": "print", "query": "brochure", "color": true}
+{"text": "print three copies of the price list single-sided", "op": "print", "query": "price list", "copies": 3, "duplex": "simplex"}
+{"text": "can you print the sales plan", "op": "print", "query": "sales plan"}
+{"text": "show my documents", "op": "list"}
+{"text": "what documents do I have", "op": "list"}
+{"text": "list my files", "op": "list"}
+{"text": "open the contract", "op": "open", "query": "contract"}
+{"text": "open the quarterly report", "op": "open", "query": "quarterly report"}
+{"text": "summarize this document", "op": "summarize", "ref": "this"}
+{"text": "give me a summary of the contract", "op": "summarize", "query": "contract"}
+{"text": "in this document, when is the payment due?", "op": "ask", "ref": "this"}
+{"text": "what does this document say about delivery?", "op": "ask", "ref": "this"}
+{"text": "which printer is selected", "op": "printer_status"}
+{"text": "printer status", "op": "printer_status"}
+{"text": "delete all my documents", "op": "delete_all"}
+{"text": "how do printers work", "op": null}
+{"text": "I printed it yesterday at the office", "op": null}
+{"text": "what is a document camera", "op": null}
+{"text": "the printer at work is always jammed", "op": null}
+{"text": "set a timer for 5 minutes", "op": null}
+{"text": "add eggs to my shopping list", "op": null}
+{"text": "play some jazz", "op": null}
+{"text": "open the window please", "op": null}
+{"text": "what is this?", "op": null}
+{"text": "summarize the history of Rome", "op": null}
+{"text": "how much does a 3D printer cost", "op": null}
+{"text": "show my shopping list", "op": null}
+{"text": "what's the weather tomorrow", "op": null}
+{"text": "my documents are a mess", "op": null}
+{"text": "I need to print more often", "op": null}
