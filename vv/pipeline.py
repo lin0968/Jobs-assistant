@@ -47,9 +47,9 @@ class Assistant:
         self.asr.shutdown()
         self.llm.shutdown()
 
-    async def transcribe(self, audio: np.ndarray, language: str | None = None):
+    async def transcribe(self, audio: np.ndarray, language: str | None = None, hint: str = ""):
         async with self._asr_lock:
-            return await asyncio.to_thread(self.asr.transcribe, audio, language)
+            return await asyncio.to_thread(self.asr.transcribe, audio, language, hint)
 
     async def reply(self, text: str, image: Image.Image | None, history: list[Turn],
                     speak: bool = True, t0: float | None = None,

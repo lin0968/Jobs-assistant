@@ -25,6 +25,10 @@ TURN_MAX_BYTES = 10 * 1024 * KB + MAX_IMAGE_BYTES + MULTIPART_SLACK
 PUBLIC_POSTS = {"/api/login"}
 
 
+DRAWING_MAX_BYTES = 5 * 1024 * KB    # POST /api/draw/saved: a PNG (base64) and the strokes
+VOICEPRINT_MAX_BYTES = (6 * 1024 + 256) * KB  # POST /api/kids/profiles/voice: three short recordings (VOICE_MAX_BYTES)
+
+
 def docs_max_body_bytes() -> int:
     """POST /api/docs (docs-library): one upload of VV_DOCS_MAX_MB (default 25) + multipart overhead."""
     from .docs.store import max_bytes
@@ -38,6 +42,10 @@ def max_body_bytes(path: str) -> int:
         return TURN_MAX_BYTES
     if path == "/api/docs":                     # docs-library upload
         return docs_max_body_bytes()
+    if path == "/api/draw/saved":               # drawing pad
+        return DRAWING_MAX_BYTES
+    if path == "/api/kids/profiles/voice":      # Kids mode, optional voiceprint
+        return VOICEPRINT_MAX_BYTES
     return DEFAULT_MAX_BYTES
 
 

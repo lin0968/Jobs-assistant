@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import json
 import logging
 import re
@@ -24,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from .account import data_dir_for, get_display_name, make_router  # settings-v4
 from .metrics import WAKE, audio_fmt, client_kind, format_fields, turn_fields  # data-history
@@ -32,6 +33,7 @@ from .docs.routes import make_docs_router  # docs-library
 from .docqa.routes import make_docqa, make_docqa_router  # docs-qa
 from .routes_history import (make_history_router, memory_command_reply, memory_prompt,  # data-history
                              record_turn, reset_conv)
+from .auth import now as auth_now
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore, client_address
 from .config import CONFIG
 from .health import make_health_router
@@ -43,6 +45,10 @@ from .commands.lists import ListStore
 from .commands.docs import DocsExecutor, parse_docs  # docs-commands
 from .office import OfficeService, parse_office
 from .office.storage import FolderStorage
+from .draw import DrawService, SavedDrawings, make_draw_router  # drawing pad
+from .kids import COOKIE as KIDS_COOKIE, KidsGuard, KidsStore, active as kids_active, make_kids_router, parse_kids_mode, public as kids_public
+from .kids.turn import KidsSay, kids_turn  # Kids mode
+from .kids.voiceprint import VoicePrints
 from .office_actions.choose import may_choose
 from .office_actions.session import OfficeVoice, Say, open_document  # office-voice
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
@@ -72,8 +78,9 @@ PRIVATE_STATIC |= {"commands.js"}  # assistant commands: timer/stopwatch badge a
 PRIVATE_STATIC |= {"history_tabs.js", "history_tabs.css"}  # data-history
 PRIVATE_STATIC |= {"docs.js", "docs.css"}  # docs-ui: library page, print confirmation
 PRIVATE_STATIC |= {"office.js", "office.css"}  # office-collabora
+PRIVATE_STATIC |= {"pad_core.js", "pad.js", "pad.css", "kids.js", "kids.css"}  # drawing pad, Kids mode
 # Section modules (static/sections/): one file per section; integrations are added here later.
-SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
+SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "draw.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
 # (application/wasm is needed for streaming WebAssembly compilation).
 VENDOR_STATIC = {
@@ -100,6 +107,9 @@ class State:
     docs: DocsExecutor | None = None  # docs-commands: built on first use (_docs_executor)
     office = OfficeService(lambda: FolderStorage(data_dir_for(S.users.path) / "office"), CONFIG.port)  # VV_OFFICE=1
     office_voice = OfficeVoice()  # office-voice: edit the open document by voice (VV_OFFICE=1, off with VV_OFFICE_VOICE=0)
+    draw = DrawService(saved=SavedDrawings(lambda: data_dir_for(S.users.path)))  # drawing pad (vv/draw)
+    kids = KidsStore(lambda: data_dir_for(S.users.path))  # Kids mode: child profiles, parent PIN (vv/kids)
+    voiceprints = VoicePrints(CONFIG.models_dir)  # optional: a child's voice switches INTO Kids mode, never out of it
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -175,6 +185,11 @@ def _same_origin(request: Request) -> bool:
     return False
 
 
+# Kids mode: every HTTP and WebSocket request of a locked session outside the allow-list of vv/kids/guard.py is refused
+# (deny by default, also routes added later). Added before headers(), so the refusal gets the security headers too.
+app.add_middleware(KidsGuard, child=lambda conn: _kids_child(conn))
+
+
 @app.middleware("http")
 async def headers(request: Request, call_next):
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _same_origin(request):  # docs-ui: PATCH/DELETE too
@@ -218,6 +233,12 @@ def current_session(request: Request) -> Session | None:
         S.sessions.delete(s.token)
         return None
     return s
+
+
+def _kids_child(conn) -> dict | None:
+    """The child of a request in Kids mode (with the permissions of this moment), None in normal mode."""
+    s = current_session(conn)
+    return kids_active(s, S.kids) if s is not None else None
 
 
 def require_session(request: Request) -> Session:
@@ -267,9 +288,12 @@ app.include_router(make_health_router(lambda: S))
 
 
 def _ws_user(ws: WebSocket) -> str | None:
-    """User of a WebSocket with a valid session from this site (the same checks as /api/wake)."""
+    """User of a WebSocket with a valid session from this site (the same checks as /api/wake). Nobody in Kids mode: an
+    editor that is still open in another tab is closed too (S.office._session_ok)."""
     s = S.sessions.get(ws.cookies.get(COOKIE))
     if s is None or s.user not in S.users.names() or not ws.headers.get("origin") or not _same_origin(ws):
+        return None
+    if s.kids is not None:
         return None
     return s.user
 
@@ -277,6 +301,37 @@ def _ws_user(ws: WebSocket) -> str | None:
 # office-collabora: WOPI host (loopback + token) and the login-protected editor proxy (vv/office/service.py).
 S.office._session_ok = lambda ws: _ws_user(ws) is not None
 app.include_router(S.office.router(require_session, _ws_user, lambda u: u in S.users.names()))
+
+# drawing pad: words, doodles, saved drawings (vv/draw/routes.py)
+app.include_router(make_draw_router(require_session, S.draw, can_save=lambda s: s.kids is None or bool(
+    (kids_active(s, S.kids) or {}).get("save")), child_of=lambda s: s.kids))
+
+
+def _kids_fresh(sess: Session) -> None:
+    """Entering and leaving Kids mode starts a new conversation: the child never sees the parent's, nor the other way round."""
+    sess.history.clear()
+    reset_conv(sess)
+    S.draw.forget(sess.token)
+    _clear_docs_pending(sess.user)
+    S.office_voice.take_pending(sess.token)
+
+
+def _kids_enter(sess: Session, pid: str) -> None:
+    sess.kids = pid
+    _kids_fresh(sess)
+    log.info("kids mode on")
+
+
+def _kids_leave(sess: Session) -> None:
+    sess.kids, sess.kids_left = None, auth_now()
+    _kids_fresh(sess)
+    log.info("kids mode off")
+
+
+# Kids mode: parent PIN, child profiles, enter / leave (vv/kids/routes.py)
+app.include_router(make_kids_router(require_session, lambda: S.kids, verify_password=lambda u, p: S.users.verify(u, p),
+                                    on_enter=_kids_enter, on_leave=_kids_leave, voice=lambda: S.voiceprints))
+
 
 # office-voice: POST /api/office/result, the page's answer to an office_actions event.
 app.include_router(S.office_voice.router(require_session, lambda: S.office.enabled and S.office_voice.enabled))
@@ -341,6 +396,7 @@ async def login(request: Request):
     if old:
         S.sessions.delete(old)
     s = S.sessions.create(username)
+    s.kids = await asyncio.to_thread(S.kids.device_profile, username, request.cookies.get(KIDS_COOKIE))  # a locked tablet stays locked
     log.info("login ok user=%s (ip=%s)", username, ip)
     resp = JSONResponse({"ok": True, "user": username})
     _set_cookie(resp, s.token)
@@ -362,9 +418,21 @@ async def logout(request: Request):
 
 @app.get("/")
 async def index(request: Request):
-    if current_session(request) is None:
+    s = current_session(request)
+    if s is None:
         return RedirectResponse("/login", status_code=303)
-    return FileResponse(STATIC / "index.html")
+    child = kids_active(s, S.kids)
+    return HTMLResponse(kids_page(child)) if child is not None else FileResponse(STATIC / "index.html")
+
+
+# Kids mode gets the same page without the scripts of the adult features, and with the child's profile on <body>.
+KIDS_STRIP = re.compile(r'^.*(?:docs|documents|cloud_camera|cloud_drive|smart_butler|history_tabs|panel|draw)\.(?:js|css)".*\n', re.M)
+
+
+def kids_page(child: dict) -> str:
+    data = json.dumps(kids_public(child), ensure_ascii=False)
+    page = KIDS_STRIP.sub("", (STATIC / "index.html").read_text(encoding="utf-8"))
+    return page.replace("<body>", f'<body class="kids" data-child="{html.escape(data, quote=True)}">', 1)
 
 
 @app.get("/static/{name}")
@@ -497,7 +565,8 @@ async def turn(request: Request,
                lang: str = Form(""),
                music: str = Form("0"),
                printer: str = Form(""),  # docs-commands: desktop default printer name (optional)
-               office_field: str = Form("", alias="office")):  # office-voice: {"app", "file_id"} of the open document
+               office_field: str = Form("", alias="office"),  # office-voice: {"app", "file_id"} of the open document
+               pad_field: str = Form("", alias="pad")):  # drawing pad: what is on it, while it is open (static/pad.js context())
     sess = require_session(request)
     if not S.ready or S.assistant is None:
         return _err("The assistant is still starting. Please wait a moment.", 503)
@@ -507,6 +576,12 @@ async def turn(request: Request,
         return _err("Unknown language.")
     if lang == "nan" and not S.assistant.asr.taigi_available:
         return _err("台語 recognition is not enabled on this server.")
+    pad = _pad_context(pad_field)
+    child = kids_active(sess, S.kids)   # Kids mode: live permissions of this child
+    if child is not None:
+        image, office_field, printer = None, "", ""      # no camera, no documents, no printer in Kids mode
+        if not lang and child.get("lang") in ("zh", "en"):
+            lang = child["lang"]                          # the parent chose the child's language: no guessing
     try:
         audio_b = await _read_limited(audio, MAX_AUDIO_BYTES)
         image_b = await _read_limited(image, 8 * 1024 * 1024)
@@ -552,11 +627,14 @@ async def turn(request: Request,
     async def events():
         t0 = time.perf_counter()
         user_text, reply, intent, mem, asr_s, cmd, office, voice = text, "", None, None, None, None, None, None
+        draw = kids_cmd = voice_child = None
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
-                tr = await a.transcribe(pcm, lang or None)
+                who = asyncio.create_task(asyncio.to_thread(_voice_child, sess, pcm))   # optional voiceprint, next to the ASR
+                tr = await (_hear(a, pcm, lang, sess, pad) if pad is not None else a.transcribe(pcm, lang or None))
                 user_text, asr_s = tr.text, tr.seconds_asr
+                voice_child = await who
                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
                 if not tr.text:
                     yield _line({"type": "error", "message": "No speech was recognised. Please try again."})
@@ -566,13 +644,23 @@ async def turn(request: Request,
                 # typed text: Chinese characters -> Chinese, Devanagari -> Hindi, otherwise English
                 reply_lang = "zh" if has_chinese(text) else ("hi" if re.search(r"[\u0900-\u097f]", text) else "en")
             music_lang = "zh" if reply_lang in ("zh", "nan") else "en"   # 台語 in Mandarin; es/hi fixed lines in English
-            mem = await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
+            kids_cmd = (await asyncio.to_thread(_kids_command, sess.user, user_text, music_lang)   # "start kids mode for Emma"
+                        or _kids_enter_event(voice_child, music_lang))
+            mem = (await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
+                   if kids_cmd is None else None)
             # office: the exact phrases "open Writer / Calc / Impress" (VV_OFFICE=1 only) come before the document commands
-            if mem is None and S.commands_on and S.office.enabled:
+            if kids_cmd is None and mem is None and S.commands_on and S.office.enabled:
                 office = parse_office(user_text)
+            # drawing pad: "draw a cat"; with the pad open also "undo", "red", "another one". While a document is open
+            # and the pad is not, the document's own commands come first ("draw a table").
+            def match_draw():
+                return S.draw.match(user_text, key=sess.token, pad=pad, lang=music_lang, kids=False)
+            if kids_cmd is None and mem is None and office is None and S.commands_on and (pad is not None or not office_field):
+                draw = match_draw()
+            taken = kids_cmd is not None or mem is not None or office is not None or draw is not None
             # docs-commands: document commands after memory, before the other commands. "yes"/「好」/"cancel"
             # are document answers only while a print (or delete-all, or a numbered choice) waits for this user.
-            dcmd, docs_ex = None, (_docs_executor() if mem is None and office is None and S.commands_on else None)
+            dcmd, docs_ex = None, (_docs_executor() if not taken and S.commands_on else None)
             if docs_ex is not None:
                 known = await asyncio.to_thread(docs_ex.titles, sess.user)
                 dcmd = parse_docs(user_text, pending=docs_ex.has_pending(sess.user), known=known)
@@ -581,7 +669,7 @@ async def turn(request: Request,
             doc = None
             if voice_on:
                 asked = S.office_voice.take_pending(sess.token)   # any sentence ends an open question
-                if mem is None and office is None:
+                if not taken:
                     doc = await asyncio.to_thread(open_document, office_field, sess.user, S.office.storage())
                     q = docs_ex.pending(sess.user) if dcmd is not None and dcmd.op in ("confirm", "cancel", "pick") else None
                     voice = S.office_voice.match(user_text, doc, asked, q["expires"] - docs_ex.ttl if q else None)
@@ -589,15 +677,25 @@ async def turn(request: Request,
                 pass
             elif dcmd is not None:
                 cmd = dcmd
-            elif mem is None and office is None and S.commands_on:
+            elif not taken and S.commands_on:
                 cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
-            if doc is not None and voice is None and cmd is None and may_choose(user_text, doc["app"]):
+            if not taken and office_field and voice is None and cmd is None and S.commands_on:
+                draw = match_draw()
+                taken = draw is not None
+            if doc is not None and voice is None and cmd is None and not taken and may_choose(user_text, doc["app"]):
                 voice = await S.office_voice.choose(user_text, doc, a.complete)
             intent = (await _music_intent(a, user_text)
-                      if S.music_on and mem is None and cmd is None and office is None and voice is None else None)
-            if doc is not None and voice is None and cmd is None and intent is None:
+                      if S.music_on and not taken and cmd is None and voice is None else None)
+            if doc is not None and voice is None and cmd is None and intent is None and not taken:
                 voice = S.office_voice.unclear(user_text, doc)   # not to the chat model: it would claim a change
-            if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
+            if kids_cmd is not None:
+                yield _line(kids_cmd[0])
+                gen = a.say(kids_cmd[1], music_lang, speak=want_audio, t0=t0)
+            elif draw is not None:
+                res = S.draw.run(draw, key=sess.token, user=sess.user, lang=music_lang, can_save=True, kids=False)
+                yield _line(res.event)
+                gen = a.say(res.say, music_lang, speak=want_audio, t0=t0)
+            elif mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
             elif office is not None:
                 ev_office = await open_office(office, music_lang)
@@ -646,7 +744,8 @@ async def turn(request: Request,
                     log.info("turn: lang=%s voice=%s image=%s music=%s command=%s in_chars=%d out_chars=%d timings=%s %s",
                              lang or "auto", pcm is not None, frame is not None, intent is not None,
                              ("docs_" + cmd.op if dcmd is not None else cmd.kind) if cmd is not None  # docs-commands
-                             else "office_voice" if voice is not None else "-",
+                             else "office_voice" if voice is not None else "draw_" + res.op if draw is not None
+                             else "kids_mode" if kids_cmd is not None else "-",
                              len(user_text), len(reply), tm,
                              format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
         except asyncio.CancelledError:  # client went away
@@ -655,13 +754,135 @@ async def turn(request: Request,
             log.exception("turn failed")
             yield _line({"type": "error", "message": "Something went wrong. Please try again."})
         finally:
-            if user_text and reply:
-                if voice is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
+            if user_text and reply and sess.kids is None:   # Kids mode switched on meanwhile: not into the child's conversation
+                if voice is None and draw is None and kids_cmd is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
                     _remember(sess, user_text, reply)
-                if intent is None and mem is None and cmd is None and office is None and voice is None:   # music, command and memory-command turns are not stored
+                if intent is None and not taken and cmd is None and voice is None:   # music, command and memory-command turns are not stored
                     record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 
-    return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
+    async def kids_events():
+        """A turn in Kids mode: its own path (vv/kids/turn.py); nothing of events() above is reachable from here."""
+        t0 = time.perf_counter()
+        user_text, asr_s, reply_lang, kind = text, None, "zh" if has_chinese(text) else "en", "-"
+        fin: dict = {}
+        try:
+            if pcm is not None:
+                WAKE.utterance(id(sess))
+                tr = await _hear(a, pcm, lang, sess, pad)
+                user_text, asr_s, reply_lang = tr.text, tr.seconds_asr, tr.language
+                yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
+                if not tr.text:
+                    yield _line({"type": "error", "message": "No speech was recognised. Please try again."})
+                    return
+            pairs = [(u.text, r.text) for u, r in zip(history[::2], history[1::2])]
+            say = None
+            async with aclosing(kids_turn(
+                    user_text, "zh" if reply_lang in ("zh", "nan") else "en", child, key=sess.token, user=sess.user, pad=pad,
+                    music_active=music_active, draw=S.draw, commands=S.commands, music=S.music if S.music_on else None,
+                    complete=a.complete, history=pairs)) as steps:
+                async for ev in steps:
+                    if isinstance(ev, KidsSay):
+                        say = ev
+                    else:
+                        kind = ev["type"]
+                        yield _line(ev)
+            async for out in _reply_lines(a.say(say.text, say.lang, speak=want_audio, t0=t0), fin):
+                yield out
+            log.info("turn: kids voice=%s event=%s in_chars=%d out_chars=%d %s", pcm is not None, kind, len(user_text), len(say.text),
+                     format_fields(turn_fields(fin.get("timings", {}), asr_s, fmt, client, kind == "music")))
+        except asyncio.CancelledError:  # client went away
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("kids turn failed")
+            yield _line({"type": "error", "message": "Something went wrong. Please try again."})
+        finally:
+            if user_text and fin.get("text") and sess.kids is not None:   # in memory only, never stored
+                _remember(sess, user_text, fin["text"])
+
+    return StreamingResponse(kids_events() if child is not None else events(), media_type="application/x-ndjson",
+                             headers={"X-Accel-Buffering": "no"})
+
+
+async def _hear(a: Assistant, pcm, lang: str, sess: Session, pad: dict | None):
+    """Speech recognition while the drawing pad is open or in Kids mode: with example sentences for short commands, and with a
+    second attempt in the other language when the first one was a guess and gave no command."""
+    tr = await a.transcribe(pcm, lang or None, hint="draw")
+    if lang or tr.language not in ("zh", "en") or getattr(tr, "sure", True) or S.draw.knows(tr.text, key=sess.token, pad=pad):
+        return tr
+    two = await a.transcribe(pcm, "en" if tr.language == "zh" else "zh", hint="draw")
+    if S.draw.knows(two.text, key=sess.token, pad=pad) or two.score > tr.score:
+        two.seconds_asr += tr.seconds_asr
+        return two
+    return tr
+
+
+async def _reply_lines(gen, fin: dict):
+    """The events of a spoken reply as NDJSON lines; `fin` gets the full text and the timings."""
+    async for ev in gen:
+        if ev.kind == "text":
+            yield _line({"type": "delta", "text": ev.text})
+        elif ev.kind == "audio" and len(ev.audio):
+            wav = await asyncio.to_thread(to_wav_bytes, ev.audio, ev.sample_rate)
+            yield _line({"type": "audio", "wav": base64.b64encode(wav).decode()})
+        elif ev.kind == "done":
+            fin.update(text=ev.text, timings=ev.timings)
+            yield _line({"type": "done", "text": ev.text,
+                         "timings": {k: round(v, 2) for k, v in ev.timings.items() if isinstance(v, float)}})
+
+
+def _pad_context(raw: str) -> dict | None:
+    """The `pad` form field while the drawing pad is open, None when it is closed, missing or malformed."""
+    if not raw or len(raw) > 2000:
+        return None
+    try:
+        pad = json.loads(raw)
+    except ValueError:
+        return None
+    return pad if isinstance(pad, dict) and pad.get("open") is True else None
+
+
+def _kids_command(user: str, text: str, lang: str) -> tuple[dict, str] | None:
+    """(page event, spoken line) for "start kids mode (for Emma)" / 「開啟兒童模式」, else None. The page then enters through
+    POST /api/kids/enter (it sets the device cookie) and reloads."""
+    kids = S.kids.profiles(user)
+    cmd = parse_kids_mode(text, [k["name"] for k in kids])
+    if cmd is None:
+        return None
+    zh = lang == "zh"
+    none = {"type": "kids", "op": "none"}
+    if cmd[0] == "leave":
+        return none, "兒童模式沒有開啟。" if zh else "Kids mode is not on."
+    if not S.kids.pin_set(user) or not kids:
+        return ({"type": "kids", "op": "setup"}, "請先在設定的「兒童」分頁設定家長密碼和孩子的檔案。" if zh
+                else "Please set a parent PIN and add a child in Settings, under Kids, first.")
+    picked = [k for k in kids if cmd[1] and k["name"] == cmd[1]] or (kids if len(kids) == 1 else [])
+    if not picked:
+        names = [k["name"] for k in kids]
+        return none, f"要幫誰開？{'、'.join(names)}？" if zh else f"For whom? {', '.join(names)}?"
+    return _kids_enter_event(picked[0], lang)
+
+
+def _kids_enter_event(child: dict | None, lang: str) -> tuple[dict, str] | None:
+    if child is None:
+        return None
+    return ({"type": "kids", "op": "enter", "profile": child["id"]},
+            f"好，幫{child['name']}開啟兒童模式。" if lang == "zh" else f"OK, Kids mode for {child['name']}.")
+
+
+KIDS_VOICE_PAUSE_S = 10 * 60   # after a parent has left Kids mode the child's voice does not switch it on again for a while
+
+
+def _voice_child(sess: Session, pcm) -> dict | None:
+    """The child whose stored voiceprint matches this recording (only when a parent has set one up), else None."""
+    try:
+        voices = S.kids.voices(sess.user)
+        if not voices or not S.kids.pin_set(sess.user) or (sess.kids_left and auth_now() - sess.kids_left < KIDS_VOICE_PAUSE_S):
+            return None
+        hit = S.voiceprints.match(pcm, voices)
+        return S.kids.profile(sess.user, hit[0]) if hit else None
+    except Exception:  # noqa: BLE001 - optional: never in the way of a turn
+        log.exception("voiceprint failed")
+        return None
 
 
 # ---------------------------------------------------------------- wake word (UI v4)

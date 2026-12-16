@@ -33,7 +33,7 @@ SPEAK = float(os.environ.get("VV_FAKE_SPEAK_S", "2.5"))
 
 
 class SlowFake(FakeAssistant):
-    async def transcribe(self, pcm, language=None):
+    async def transcribe(self, pcm, language=None, hint=""):
         lang = language or "en"  # auto: English when unclear (vv/asr.py pick_language)
         text = {"zh": "這是什麼東西？", "en": "What is this?", "nan": "這是啥物？"}[lang]
         return Transcript(text, lang, len(pcm) / 16000, 0.01)

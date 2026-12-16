@@ -39,7 +39,7 @@ class MusicFake(FakeAssistant):
         self.said: list[tuple[str, str]] = []
         self.completions = 0
 
-    async def transcribe(self, pcm, language=None):
+    async def transcribe(self, pcm, language=None, hint=""):
         return Transcript(self.heard, language or "en", len(pcm) / 16000, 0.01)
 
     async def say(self, text, language, speak=True, t0=None):

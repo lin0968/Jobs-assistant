@@ -22,6 +22,14 @@ from .textnorm import to_taiwan
 
 SAMPLE_RATE = 16000
 ZH_PROMPT = "以下是繁體中文的對話，使用台灣用語。"
+# Short commands ("畫一隻貓", half a second of speech) are often misheard without a context. While the drawing pad is open and in
+# Kids mode Whisper gets these example sentences instead of the general prompt (transcribe(..., hint="draw")).
+HINTS = {"draw": {
+    "zh": "小朋友對著畫圖板說話，使用台灣用語：畫一隻貓。畫兔子。畫恐龍。幫我畫一台車子。再畫一個。塗成紅色。上一步。全部擦掉。第一個。"
+          "離開兒童模式。天空為什麼是藍色的？",
+    "en": "A child talks to a drawing pad: Draw a cat. Draw a red car. Draw a rainbow. Another one. Make it red. Undo. Start over. "
+          "The first one. Exit Kids mode. Why is the sky blue?"}}
+SURE = 0.6   # auto mode: below this probability the language of a clip is a guess
 LANGUAGES = ("zh", "en", "nan", "es", "hi")
 # Languages Whisper large-v3-turbo transcribes directly (as a manual choice or picked by auto-detection).
 WHISPER_LANGUAGES = ("zh", "en", "es", "hi")
@@ -72,6 +80,8 @@ class Transcript:
     language: str  # "zh" | "en" | "nan" | "es" | "hi"
     seconds_audio: float
     seconds_asr: float
+    sure: bool = True      # False: the language was guessed (auto mode, short or unclear speech)
+    score: float = 0.0     # mean log probability of the words, to compare two attempts
 
 
 class SpeechRecognizer:
@@ -114,28 +124,33 @@ class SpeechRecognizer:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate(chunks).astype(np.float32) / 32768.0
 
-    def transcribe(self, audio: np.ndarray, language: str | None = None) -> Transcript:
+    def transcribe(self, audio: np.ndarray, language: str | None = None, hint: str = "") -> Transcript:
         """language: "zh" (國語), "en", "es", "hi", "nan" (台語) or None (auto: Mandarin, English, or a language
-        in cfg.lang_auto_extra such as Spanish/Hindi; English when unclear)."""
+        in cfg.lang_auto_extra such as Spanish/Hindi; English when unclear). hint: a key of HINTS."""
         assert self._model is not None, "call start() first"
         t0 = time.perf_counter()
         if language == "nan":
             return self._transcribe_taigi(audio, t0)
+        sure = True
         if language in WHISPER_LANGUAGES:
             lang = language
         else:  # auto: English unless another allowed language is clearly more likely (pick_language)
             _, _, probs = self._model.detect_language(audio)
             lang = pick_language(dict(probs), self.cfg.lang_zh_min, self.cfg.lang_auto_extra,
                                  self.cfg.lang_extra_min)
+            p = dict(probs)
+            sure = max(p.get("zh", 0.0) + p.get("yue", 0.0), *(p.get(k, 0.0) for k in ("en", *self.cfg.lang_auto_extra))) >= SURE
         segments, _ = self._model.transcribe(
             audio, language=lang, beam_size=5, vad_filter=True,
-            initial_prompt=ZH_PROMPT if lang == "zh" else None,
+            initial_prompt=HINTS.get(hint, {}).get(lang) or (ZH_PROMPT if lang == "zh" else None),
             condition_on_previous_text=False,
         )
+        segments = list(segments)
         # Always convert: even with English selected, Mandarin speech may come out as (Simplified) Chinese.
         # (OpenCC leaves Latin and Devanagari text untouched.)
         text = to_taiwan("".join(s.text for s in segments).strip())
-        return Transcript(text, lang, len(audio) / SAMPLE_RATE, time.perf_counter() - t0)
+        score = sum(getattr(s, "avg_logprob", 0.0) for s in segments) / len(segments) if segments else -9.0
+        return Transcript(text, lang, len(audio) / SAMPLE_RATE, time.perf_counter() - t0, sure, score)
 
     def _transcribe_taigi(self, audio: np.ndarray, t0: float) -> Transcript:
         if self._taigi is None:

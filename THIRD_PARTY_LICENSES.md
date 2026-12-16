@@ -37,3 +37,18 @@ Models are downloaded by `scripts/download_models.py` into `models/` (not in git
   `/usr/share/coolwsd/collabora-online-sbom.spdx.json` after installation). Not in this repository.
 - Source: https://pkgs.collaboraoffice.com/repos/CollaboraOnline/CODE-deb (signed apt repository), version 26.04.6, installed by
   `scripts/install_collabora.sh`.
+
+## 3D-Speaker CAM++ zh+en (optional, Kids mode): 3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+
+- Use: voiceprint that can switch into Kids mode (`vv/kids/voiceprint.py`), CPU; not in the default download
+  (`download_models.py voiceprint`).
+- License: Apache-2.0 (checked 2026-12-16: model card `iic/speech_campplus_sv_zh_en_16k-common_advanced` on ModelScope, licence field
+  "Apache License 2.0", and the LICENSE file of https://github.com/modelscope/3D-Speaker). By Alibaba / 3D-Speaker, trained on Chinese and English speakers.
+- Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+  (ONNX export by sherpa-onnx; the tag is spelled like this).
+- sha256 `53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b`, 28281165 bytes (same value in the release's checksum.txt).
+
+## Quick, Draw! Dataset (drawings of the drawing pad)
+- Attribution: "The Quick, Draw! Dataset" by Google, https://github.com/googlecreativelab/quickdraw-dataset
+- License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (README and LICENSE checked 2026-12-16).
+- Changes: a hand-checked selection of about 20 drawings in each of 318 categories; the simplified strokes are repacked, not redrawn.
