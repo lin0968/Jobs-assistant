@@ -194,6 +194,21 @@ def check(ok, what: str, info="") -> bool:
     return bool(ok)
 
 
+def wait(p, js: str, timeout: int = 6000) -> None:
+    """Until the expression is true (Playwright's wait_for_function needs eval, which the CSP of the page forbids)."""
+    end = time.time() + timeout / 1000
+    while True:
+        try:
+            if p.evaluate(f"() => !!({js})"):
+                return
+        except Exception as e:  # noqa: BLE001 - the page is just being loaded again
+            if "navigat" not in str(e) and "destroyed" not in str(e) and "null" not in str(e):
+                raise
+        if time.time() > end:
+            raise TimeoutError(f"waited {timeout} ms for: {js}")
+        time.sleep(0.04)
+
+
 SIZES = {"tablet": (1024, 768), "tabletp": (768, 1024), "phone": (390, 844), "phonel": (844, 390), "desktop": (1440, 900)}
 
 # Everything that can be seen or operated outside the parts that belong to Kids mode.
@@ -245,7 +260,7 @@ class Tour:
 
     def open_tab(self, p):
         p.goto(URL + "/")
-        p.wait_for_function("window.VVPanel && window.VVKids && document.querySelector('#vvTab-kids')")
+        wait(p, "window.VVPanel && window.VVKids && document.querySelector('#vvTab-kids')")
         p.click("#settingsBtn")
         p.click("#vvTab-kids")
         p.wait_for_selector(".vvk:not([hidden])")
@@ -283,7 +298,7 @@ class Tour:
         check("too easy" in p.locator("#vvkPinForm .vvp-status").inner_text(), "an easy PIN is refused")
         p.fill("#vvkPin1", PIN); p.fill("#vvkPin2", PIN)
         self.tap(p, "#vvkPinForm button[type=submit]")
-        p.wait_for_function("document.querySelector('#vvkPinForm .vvp-status').textContent.includes('wrong')")
+        wait(p, "document.querySelector('#vvkPinForm .vvp-status').textContent.includes('wrong')")
         check(not st.store.pin_set("tester"), "a wrong account password does not set the PIN")
         p.fill("#vvkAccPw", PASSWORD)
         self.tap(p, "#vvkPinForm button[type=submit]")
@@ -300,7 +315,7 @@ class Tour:
         check(kid["name"] == "Emma" and kid["lang"] == "en" and not kid["music"] and not kid["save"], "child added; music and saving are off at first", kid)
         for perm in ("music", "save"):
             self.tap(p, f".vvk-switch:has([data-perm={perm}])")
-            p.wait_for_function(f"!document.querySelector('[data-perm={perm}]').disabled")
+            wait(p, f"!document.querySelector('[data-perm={perm}]').disabled")
         kid = st.store.profiles("tester")[0]
         check(kid["music"] and kid["save"], "the switches change the permissions on the server", kid)
         # child 2, a name that is taken
@@ -311,20 +326,20 @@ class Tour:
         p.fill("#vvkName-new", "小安")
         self.tap(p, "#vvk-kids .vvk-seg label:nth-child(2)")
         self.tap(p, "#vvk-kids button[type=submit]")
-        p.wait_for_function("document.querySelectorAll('.vvk-kid').length === 2 && !document.querySelector('#vvk-kids form')")
+        wait(p, "document.querySelectorAll('.vvk-kid').length === 2 && !document.querySelector('#vvk-kids form')")
         check(p.locator(".vvk-start").count() == 2 and p.locator(".vvk-start:disabled").count() == 0, "one start button per child")
         # edit and delete
         self.tap(p, ".vvk-kid:nth-child(2) [data-act=edit]")
         p.fill("#vvk-kids form input[type=text]", "小安安")
         self.tap(p, "#vvk-kids button[type=submit]")
-        p.wait_for_function("[...document.querySelectorAll('.vvk-who b')].some((b) => b.textContent === '小安安')")
+        wait(p, "[...document.querySelectorAll('.vvk-who b')].some((b) => b.textContent === '小安安')")
         self.tap(p, ".vvk-kid:nth-child(2) [data-act=delete]")
         self.shot(p, "tab_delete", "#vvk-kids")
         self.tap(p, "[data-act=delete-no]")
         check(len(st.store.profiles("tester")) == 2, "delete asks first")
         self.tap(p, ".vvk-kid:nth-child(2) [data-act=delete]")
         self.tap(p, "[data-act=delete-yes]")
-        p.wait_for_function("document.querySelectorAll('.vvk-kid').length === 1")
+        wait(p, "document.querySelectorAll('.vvk-kid').length === 1")
         check(len(st.store.profiles("tester")) == 1, "a child can be deleted")
         # change PIN: cancel
         self.tap(p, "#vvkPinChange")
@@ -377,11 +392,11 @@ class Tour:
         check(p.locator(".vvk-thumb").count() == 2, "the parent sees the child's drawings", p.locator("#vvk-draw").inner_text())
         self.tap(p, ".vvk-thumb")
         p.wait_for_selector(".vvk-view[open] img")
-        p.wait_for_function("document.querySelector('.vvk-view img').naturalWidth > 0")
+        wait(p, "document.querySelector('.vvk-view img').naturalWidth > 0")
         self.shot(p, "tab_drawing")
         self.tap(p, ".vvk-view [data-act=delete]")
         self.tap(p, ".vvk-view [data-act=delete-yes]")
-        p.wait_for_function("document.querySelectorAll('.vvk-thumb').length === 1 && !document.querySelector('.vvk-view')")
+        wait(p, "document.querySelectorAll('.vvk-thumb').length === 1 && !document.querySelector('.vvk-view')")
         check(p.locator("#settings").evaluate("d => d.open"), "deleting a drawing keeps the settings open")
         p.context.close()
 
@@ -392,9 +407,9 @@ class Tour:
         self.open_tab(p)
         other.goto(URL + "/")
         self.tap(p, f"[data-start='{self.pid()}']")
-        p.wait_for_function("document.body.classList.contains('kids')")
+        wait(p, "document.body.classList.contains('kids')")
         check(st.sess.kids == self.pid(), "the big button starts Kids mode for the child")
-        other.wait_for_function("document.body.classList.contains('kids')", timeout=5000)
+        wait(other, "document.body.classList.contains('kids')", timeout=5000)
         check(True, "the other open tab follows")
         other.close()
         self.locked(p, "tablet")
@@ -408,20 +423,20 @@ class Tour:
         check(p.locator(".vvk-dots i.on").count() == 4, "a dot for each digit")
         p.evaluate("window.__shake = 0; document.querySelector('.vvk-pin-card').addEventListener('animationstart', (e) => { if (e.animationName === 'vvk-shake') window.__shake++; })")
         self.tap(p, "[data-key=ok]")
-        p.wait_for_function("document.querySelector('.vvk-pin-msg').textContent !== ''")
+        wait(p, "document.querySelector('.vvk-pin-msg').textContent !== ''")
         check("not right" in p.locator(".vvk-pin-msg").inner_text() and p.evaluate("window.__shake") == 1 and p.locator(".vvk-dots i.on").count() == 0,
               "a wrong PIN shakes and clears", p.locator(".vvk-pin-msg").inner_text())
         check(p.evaluate("document.body.classList.contains('kids')"), "still in Kids mode")
         p.keyboard.type(WRONG); p.keyboard.press("Backspace"); p.keyboard.type("1")
         check(p.locator(".vvk-dots i.on").count() == 4, "keyboard digits and Backspace work")
         p.keyboard.press("Enter")
-        p.wait_for_function("document.querySelectorAll('.vvk-dots i.on').length === 0")
+        wait(p, "document.querySelectorAll('.vvk-dots i.on').length === 0")
         for _ in range(3):
-            p.wait_for_function("!document.querySelector('[data-key=\"1\"]').disabled")
+            wait(p, "!document.querySelector('[data-key=\"1\"]').disabled")
             self.digits(p, WRONG)
             self.tap(p, "[data-key=ok]")
-            p.wait_for_function("document.querySelectorAll('.vvk-dots i.on').length === 0")
-        p.wait_for_function("document.querySelector('.vvk-pin-msg').dataset.state === 'wait'")
+            wait(p, "document.querySelectorAll('.vvk-dots i.on').length === 0")
+        wait(p, "document.querySelector('.vvk-pin-msg').dataset.state === 'wait'")
         msg = p.locator(".vvk-pin-msg").inner_text()
         check(re.search(r"0:0\d", msg) and p.locator("[data-key='1']").is_disabled(), "five wrong PINs: countdown, keys off", msg)
         self.shot(p, "pin_wait")
@@ -433,10 +448,10 @@ class Tour:
         check(not p.locator("#vvKidsPin").evaluate("d => d.open"), "the PIN pad can be closed")
         self.tap(p, "#vvKidsLock")
         check(p.locator(".vvk-pin-msg").get_attribute("data-state") == "wait", "the countdown goes on after closing and opening")
-        p.wait_for_function("!document.querySelector('[data-key=\"1\"]').disabled", timeout=12000)
+        wait(p, "!document.querySelector('[data-key=\"1\"]').disabled", timeout=12000)
         self.digits(p, PIN)
         self.tap(p, "[data-key=ok]")
-        p.wait_for_function("!document.body.classList.contains('kids') && !!window.VVPanel")
+        wait(p, "!document.body.classList.contains('kids') && !!window.VVPanel")
         check(st.sess.kids is None and p.locator("#settingsBtn").is_visible(), "the right PIN leaves Kids mode")
         store = p.evaluate("JSON.stringify([{...localStorage}, {...sessionStorage}, location.href, document.cookie])")
         check(PIN not in store and WRONG not in store, "the PIN is in no storage, cookie or URL", store)
@@ -448,11 +463,11 @@ class Tour:
         p.fill("#vvkPw", "nope")
         self.shot(p, "pin_password")
         self.tap(p, ".vvk-pw button")
-        p.wait_for_function("document.querySelector('.vvk-pin-msg').textContent !== ''")
+        wait(p, "document.querySelector('.vvk-pin-msg').textContent !== ''")
         check("password is not right" in p.locator(".vvk-pin-msg").inner_text(), "a wrong password is refused", p.locator(".vvk-pin-msg").inner_text())
         p.fill("#vvkPw", PASSWORD)
         p.keyboard.press("Enter")
-        p.wait_for_function("!document.body.classList.contains('kids') && !!window.VVPanel")
+        wait(p, "!document.body.classList.contains('kids') && !!window.VVPanel")
         check(st.sess.kids is None, "the account password leaves Kids mode")
         p.context.close()
 
@@ -462,7 +477,7 @@ class Tour:
 
     def locked(self, p, name):
         """Nothing of the grown-up interface: visible, focusable, reachable by address or by keyboard."""
-        p.wait_for_function("window.VVKids && VVKids.active() && !document.querySelector('#settingsBtn')")
+        wait(p, "window.VVKids && VVKids.active() && !document.querySelector('#settingsBtn')")
         p.wait_for_timeout(400)
         leaks = p.evaluate(LEAKS)
         check(not leaks, f"{name}: nothing of the grown-up interface is visible", leaks)
@@ -511,7 +526,7 @@ class Tour:
         p = self.page("tablet")
         p.clock.install()
         p.goto(URL + "/")
-        p.wait_for_function("window.VVKids && VVKids.active() && !document.querySelector('#settingsBtn')")
+        wait(p, "window.VVKids && VVKids.active() && !document.querySelector('#settingsBtn')")
         p.evaluate("VVKids.askPin()")
         p.clock.run_for(20000)
         p.keyboard.press("5")
@@ -538,7 +553,7 @@ class Tour:
         self.kids_on()
         p = self.page("tablet")
         p.goto(URL + "/")
-        p.wait_for_function("window.VVKids && VVKids.active() && !document.querySelector('#settingsBtn')")
+        wait(p, "window.VVKids && VVKids.active() && !document.querySelector('#settingsBtn')")
         p.evaluate("""() => {
           window.__m = VVMusic.create({ t: (k) => VVI18n.one(k), nowPlayingEl: document.createElement('div') });
           const li = document.createElement('li'), body = document.createElement('span'); li.append(body); document.getElementById('log').append(li);
@@ -564,12 +579,12 @@ class Tour:
         """VVKids.enter() for the voice command: a problem is shown, then Kids mode starts."""
         p = self.page("phone")
         p.goto(URL + "/")
-        p.wait_for_function("!!window.VVKids")
+        wait(p, "!!window.VVKids")
         p.evaluate("VVKids.enter('nope')")
         p.wait_for_selector("#vvKidsToast")
         check("choose a child" in p.locator("#vvKidsToast").inner_text(), "enter(): the server's message is shown")
         p.evaluate("(id) => { VVKids.enter(id); }", self.pid("小安"))
-        p.wait_for_function("document.body.classList.contains('kids')")
+        wait(p, "document.body.classList.contains('kids')")
         check(p.evaluate("document.documentElement.lang") == "zh-Hant-TW", "the page speaks the child's language")
         saved = p.evaluate("JSON.parse(localStorage.getItem('vv.settings.v1')).uiLang")
         check(saved == "en", "the parent's own language setting is unchanged", saved)

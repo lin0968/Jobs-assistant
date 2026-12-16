@@ -71,7 +71,7 @@
     "kids.editOf": { en: "Edit {name}", zh: "編輯 {name}" },
     "kids.delete": { en: "Delete", zh: "刪除" },
     "kids.deleteOf": { en: "Delete {name}", zh: "刪除 {name}" },
-    "kids.deleteAsk": { en: "Delete {name}? This can't be undone.", zh: "要刪除 {name} 嗎？刪除後無法復原。" },
+    "kids.deleteAsk": { en: "Delete {name} and {name}'s saved drawings? This can't be undone.", zh: "要刪除 {name} 和 {name} 存下來的畫嗎？刪除後無法復原。" },
     "kids.ok": { en: "Save", zh: "儲存" },
     "kids.cancel": { en: "Cancel", zh: "取消" },
     "kids.err.name": { en: "Enter a name.", zh: "請輸入名字。" },
@@ -277,9 +277,15 @@
     if (!d.body) { d.addEventListener("DOMContentLoaded", boot, { once: true }); return; }
     if (d.body.classList.contains("kids")) S.child = parseChild(d.body.getAttribute("data-child") || "");
     listenTabs();
-    // A page brought back by the Back button may be from before Kids mode started (or ended).
-    win.addEventListener("pageshow", (e) => { if (e.persisted) reload(); });
+    win.addEventListener("pageshow", (e) => { if (e.persisted) verify(); });
     if (S.child) lockDown();
+  }
+  // A page brought back by the Back button may be from before Kids mode started (or ended).
+  async function verify() {
+    let r;
+    try { r = await api("GET", "/api/kids"); } catch { return; }   // offline: the server still refuses everything else
+    if (r.status === 401) toLogin();
+    else if (r.ok && !!r.data.active !== !!S.child) reload();
   }
 
   // Start Kids mode for a child (voice command through app.js, or the button in the parents' tab; `el` shows a problem).
@@ -383,17 +389,17 @@
   function watchMusic() {
     const log = doc().getElementById("log");
     if (!log || !win.MutationObserver) return;
+    const stopSong = () => { const b = S.dock && S.dock.querySelector(".mc-stop"); if (b) b.click(); };
     new win.MutationObserver(() => {
-      const cards = log.querySelectorAll(".music-card");
-      if (!cards.length) return;
-      if (!S.dock) { S.dock = h("div", { id: "vvKidsMusic", class: "vvk-music" }); doc().body.append(S.dock); }
-      const card = cards[cards.length - 1];
-      for (const c of cards) if (c !== card) c.remove();
-      S.dock.replaceChildren(card, h("button", { type: "button", class: "vvk-x", "aria-label": t("kids.close"), onclick: () => {
-        const b = card.querySelector(".mc-stop"); if (b) b.click();
-        if (S.dock) S.dock.remove();
-        S.dock = null;
-      } }, icon("close")));
+      for (const card of log.querySelectorAll(".music-card")) {
+        if (card.dataset.status !== "ok") { card.remove(); continue; }   // "no results": only a link to YouTube; the spoken line says it
+        stopSong();
+        if (!S.dock) { S.dock = h("div", { id: "vvKidsMusic", class: "vvk-music" }); doc().body.append(S.dock); }
+        S.dock.replaceChildren(card, h("button", { type: "button", class: "vvk-x", "aria-label": t("kids.close"), onclick: () => {
+          stopSong();
+          S.dock.remove(); S.dock = null;
+        } }, icon("close")));
+      }
     }).observe(log, { childList: true, subtree: true });
   }
 
@@ -562,7 +568,8 @@
     return null;
   }
 
-  async function refresh() {
+  // force: also rebuild the list of children (a form there has just been saved)
+  async function refresh(force) {
     const root = P.root, d = await ask(P.status, "GET", "/api/kids");
     if (!d || root !== P.root) return;
     if (d.active) { reload(); return; }
@@ -571,10 +578,10 @@
       avatars: Array.isArray(d.avatars) && d.avatars.length ? d.avatars : AVATARS, max: Number(d.max_profiles) || MAX_KIDS };
     const same = P.st && JSON.stringify(P.st) === JSON.stringify(st);
     P.st = st; P.root.hidden = false;
-    if (!same || !P.pin.childElementCount) renderAll();
+    if (!same || force || !P.pin.childElementCount) renderAll(force);
     else loadDrawings();
   }
-  function renderAll() { renderPin(); renderKids(); renderStart(); renderDrawings(); }
+  function renderAll(force) { renderPin(); renderKids(force); renderStart(); renderDrawings(); }
   const setDone = (num, n, done) => { num.classList.toggle("done", done); num.replaceChildren(done ? icon("check") : String(n)); };
 
   // ---- step 1: PIN
@@ -647,6 +654,16 @@
       inp, h("span", { class: "vvk-track", "aria-hidden": "true" }));
   }
 
+  // A child's drawings go with the child: afterwards nobody could see or delete them.
+  async function deleteDrawings(child, msg) {
+    const url = (id) => `/api/draw/saved${id ? `/${encodeURIComponent(id)}` : ""}?child=${encodeURIComponent(child)}`;
+    let r;
+    try { r = await api("GET", url()); } catch { tell(msg, T("kids.err.network")); return false; }
+    if (!r.ok && r.status !== 404) { tell(msg, errorText(r, P.L)); return false; }
+    for (const it of (r.ok && r.data.items) || []) if (!(await ask(msg, "DELETE", url(it.id)))) return false;
+    return true;
+  }
+
   function kidCard(p) {
     const msg = h("p", { class: "vvp-status", role: "status" });
     const head = h("div", { class: "vvk-head" }, avatar(p), h("span", { class: "vvk-who" }, h("b", { text: p.name }),
@@ -657,9 +674,9 @@
         h("div", { class: "vvk-line" },
           h("button", { type: "button", class: "vvk-danger vvk-tap", "data-act": "delete-yes", text: T("kids.delete"), onclick: async (e) => {
             const b = e.currentTarget; b.disabled = true;
-            const r = await ask(msg, "POST", "/api/kids/profiles/delete", { id: p.id });
+            const r = (await deleteDrawings(p.id, msg)) && (await ask(msg, "POST", "/api/kids/profiles/delete", { id: p.id }));
             b.disabled = false;
-            if (r) { P.del = ""; await refresh(); }
+            if (r) { P.del = ""; refresh(true); }
           } }),
           h("button", { type: "button", class: "vvk-tap", "data-act": "delete-no", text: T("kids.cancel"), onclick: () => { P.del = ""; renderKids(true); } })), msg));
       return card;
@@ -695,9 +712,7 @@
       ok.disabled = true;
       const r = await ask(msg, "POST", "/api/kids/profiles", profileBody({ id: p.id, name: name.value, avatar: val("avatar"), lang: val("lang") }));
       ok.disabled = false;
-      if (!r) return;
-      openEditor(null);
-      refresh();
+      if (r) { P.edit = null; refresh(true); }
     });
     return form;
   }
@@ -769,7 +784,7 @@
     if (p.voice) {
       body.append(h("p", { class: "vvk-ok", text: T("kids.voice.on", { name: p.name }) }),
         h("div", { class: "vvk-line" }, h("button", { type: "button", class: "vvk-tap", "data-act": "voice-delete", onclick: async () => {
-          if (await ask(msg, "POST", "/api/kids/profiles/voice/delete", { id: p.id })) refresh();
+          if (await ask(msg, "POST", "/api/kids/profiles/voice/delete", { id: p.id })) refresh(true);
         } }, icon("trash"), T("kids.voice.delete"))), msg);
     } else {
       const agree = h("input", { type: "checkbox", id: `vvkAgree-${p.id}` }), stage = h("div", { class: "vvk-stage" });
@@ -794,13 +809,15 @@
     const rec = P.rec = { clips: [], dead: false };
     // Away from Home the assistant does not listen, so it does not answer what the child says here.
     if (win.VVSections && win.VVSections.current() === "home") { rec.away = true; win.VVSections.go("sections"); }
-    const fail = (key) => { stopRec(); stage.replaceChildren(start()); if (key) tell(msg, T(key)); };
+    const fail = (key) => { stopRec(); stage.replaceChildren(start()); tell(msg, key ? T(key) : ""); };
+    const dlg = stage.closest("dialog");   // settings closed: the microphone goes off
+    if (dlg) dlg.addEventListener("close", (e) => { if (e.target === dlg && P.rec === rec) fail(""); }, { once: true });
     tell(msg, "");
     try {
+      rec.ctx = new (win.AudioContext || win.webkitAudioContext)();   // before any await: iOS wants the tap
       const base = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
       rec.stream = await win.navigator.mediaDevices.getUserMedia(win.VVDevices ? win.VVDevices.micConstraints(base) : base);
       if (rec.dead) { rec.stream.getTracks().forEach((x) => x.stop()); return; }
-      rec.ctx = new (win.AudioContext || win.webkitAudioContext)();
       await rec.ctx.resume();
       await rec.ctx.audioWorklet.addModule("/static/wake-worklet.js");   // 16 kHz int16 frames
     } catch { if (!rec.dead) fail("kids.voice.mic"); return; }
@@ -837,8 +854,8 @@
       rec.clips.forEach((c, i) => fd.append(`clip${i + 1}`, c, `clip${i + 1}.wav`));
       stopRec();
       stage.replaceChildren(note(T("kids.voice.send")));
-      if (!(await ask(msg, "POST", "/api/kids/profiles/voice", fd))) { fail(""); return; }
-      await refresh();
+      if (!(await ask(msg, "POST", "/api/kids/profiles/voice", fd))) { stage.replaceChildren(start()); return; }
+      await refresh(true);
       const box = P.kids.querySelector(`[data-kid="${win.CSS.escape(p.id)}"] .vvk-voice`);
       if (box) { box.open = true; box.querySelector(".vvk-voice-body").append(okLine("kids.voice.saved")); }
     };
