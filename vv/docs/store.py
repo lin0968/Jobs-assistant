@@ -5,7 +5,8 @@ Layout (one directory per user, mode 0700, files 0600):
     data/docs/<user>/<id>.<type>     the original upload (bytes as received)
     data/docs/<user>/<id>.pdf        the printable PDF (for type pdf the original itself is used)
     data/docs/<user>/<id>.txt        the text layer (UTF-8, pages separated by "\f"); absent when empty
-<id> is the first 16 hex chars of the upload's sha256, so the same bytes map to the same document (dedup).
+<id> is the first 16 hex chars of the upload's sha256; the same bytes map to the same document (dedup by the stored
+sha256). replace() gives a document new content under its old id, so an id alone says nothing about the content.
 User names are checked against a strict pattern and ids against [0-9a-f]{16}: no path can leave data/docs/<user>.
 Nothing here logs titles, file names or content.
 """
@@ -17,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 import unicodedata
@@ -225,62 +227,125 @@ class DocStore:
         return used, quota_bytes()
 
     # ------------------------------------------------------------ changes
-    def add(self, user: str, filename: str, data: bytes) -> DocMeta:
-        self._dir(user)  # validates the user name
+    @staticmethod
+    def _same_bytes(docs: dict, sha: str) -> str | None:
+        """Id of the document whose current content has this hash."""
+        return next((k for k, v in docs.items() if isinstance(v, dict) and v.get("sha256") == sha), None)
+
+    @staticmethod
+    def _free_id(docs: dict, sha: str) -> str:
+        """sha[:16]; another id when a document with that id has other content now (replace(), or a copy of the same bytes)."""
+        doc_id, n = sha[:16], 0
+        while doc_id in docs:
+            n += 1
+            doc_id = hashlib.sha256(f"{sha}:{n}".encode()).hexdigest()[:16]
+        return doc_id
+
+    @staticmethod
+    def _checked(data: bytes) -> str:
+        """The sha256 of an acceptable upload."""
         if len(data) > max_bytes():
             raise DocError("too_large", f"The file is larger than {max_bytes() // MB} MB.")
         if not data:
             raise DocError("bad_type", "The file is empty.")
-        sha = hashlib.sha256(data).hexdigest()
-        doc_id = sha[:16]
-        now = time.time()
-        with self._locked(user) as d:  # dedup: same bytes -> the existing document
-            docs = self._read_index(d)
-            if doc_id in docs:
-                docs[doc_id]["last_used"] = now
-                self._write_index(d, docs)
-                log.info("docs: dedup id=%s", doc_id)
-                return DocMeta.from_dict(docs[doc_id])
-        typ = extract.detect_type(filename, data)
+        return hashlib.sha256(data).hexdigest()
+
+    def _room(self, user: str, new: int, old: int = 0) -> None:
         used, limit = self.usage(user)
-        if used + 2 * len(data) > limit:  # original + converted PDF (estimate)
+        if used - old + new > limit:
             raise DocError("quota", "Your document library is full; delete some documents first.")
-        # conversion runs outside the lock (it can take seconds)
-        text = ""
+
+    @staticmethod
+    def _convert(typ: str, data: bytes) -> tuple[bytes, str]:
+        """(printable PDF, text of a plain-text upload). Can take seconds: never under the lock."""
         if typ == "pdf":
-            pdf = data
-        elif typ in ("png", "jpg"):
-            pdf = convert.image_to_pdf(data)
-        elif typ == "txt":
+            return data, ""
+        if typ in ("png", "jpg"):
+            return convert.image_to_pdf(data), ""
+        if typ == "txt":
             text = extract.decode_text(data) or ""
-            pdf = convert.text_to_pdf(text)
-        else:
-            pdf = convert.office_to_pdf(data, typ)
+            return convert.text_to_pdf(text), text
+        return convert.office_to_pdf(data, typ), ""
+
+    def _store(self, d: Path, doc_id: str, typ: str, data: bytes, pdf: bytes, text: str) -> tuple[int, bool]:
+        """Writes the files of a document -> (pages, has_text). All of them are complete on disk before the first one
+        takes its place, so a full disk does not leave a mix of old and new content."""
+        pdf_p, txt_p = d / f"{doc_id}.pdf", d / f"{doc_id}.txt"
+        tmp = d / f".tmp.{doc_id}.new"
+        shutil.rmtree(tmp, ignore_errors=True)  # left by a crash
+        tmp.mkdir(mode=0o700)
+        try:
+            self._write_atomic(tmp / pdf_p.name, pdf)
+            pages, pdf_text = extract.pdf_info(tmp / pdf_p.name)
+            if typ != "txt":
+                text = "" if typ in ("png", "jpg") else pdf_text  # images: no OCR
+            if typ != "pdf":
+                self._write_atomic(tmp / f"{doc_id}.{typ}", data)
+            if text.strip():
+                self._write_atomic(tmp / txt_p.name, text.encode("utf-8"))
+            for p in tmp.iterdir():
+                os.replace(p, d / p.name)
+            if not text.strip() and typ != "txt":
+                txt_p.unlink(missing_ok=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return pages, bool(text.strip())
+
+    def add(self, user: str, filename: str, data: bytes, *, title: str | None = None, dedup: bool = True) -> DocMeta:
+        """A new document. The same bytes again return the existing one, unless dedup is off (a copy under another name)."""
+        self._dir(user)  # validates the user name
+        sha, now = self._checked(data), time.time()
+        if dedup:
+            with self._locked(user) as d:  # dedup: same bytes -> the existing document
+                docs = self._read_index(d)
+                same = self._same_bytes(docs, sha)
+                if same is not None:
+                    docs[same]["last_used"] = now
+                    self._write_index(d, docs)
+                    log.info("docs: dedup id=%s", same)
+                    return DocMeta.from_dict(docs[same])
+        typ = extract.detect_type(filename, data)
+        self._room(user, 2 * len(data))  # original + converted PDF (estimate)
+        pdf, text = self._convert(typ, data)
         name = _clean_name(filename)
         stem = name.rsplit(".", 1)[0] if "." in name else name
         with self._locked(user) as d:
             docs = self._read_index(d)
-            if doc_id in docs:  # a parallel upload of the same bytes won
-                return DocMeta.from_dict(docs[doc_id])
-            used, limit = self.usage(user)
-            if used + len(data) + (len(pdf) if typ != "pdf" else 0) > limit:
-                raise DocError("quota", "Your document library is full; delete some documents first.")
-            self._write_atomic(d / f"{doc_id}.{typ}", data)
-            pdf_p = d / f"{doc_id}.pdf"
-            if typ != "pdf":
-                self._write_atomic(pdf_p, pdf)
-            pages, pdf_text = extract.pdf_info(pdf_p)
-            if typ != "txt":
-                text = pdf_text
-            if typ in ("png", "jpg"):
-                text = ""  # no OCR
-            if text.strip():
-                self._write_atomic(d / f"{doc_id}.txt", text.encode("utf-8"))
-            m = DocMeta(id=doc_id, title=stem or "document", name=name, type=typ, pages=pages, size=len(data),
-                        uploaded=now, last_used=now, has_text=bool(text.strip()), sha256=sha)
+            same = self._same_bytes(docs, sha) if dedup else None
+            if same is not None:  # a parallel upload of the same bytes won
+                return DocMeta.from_dict(docs[same])
+            self._room(user, len(data) + (len(pdf) if typ != "pdf" else 0))
+            doc_id = self._free_id(docs, sha)
+            pages, has_text = self._store(d, doc_id, typ, data, pdf, text)
+            m = DocMeta(id=doc_id, title=clean_title(title or "") or stem or "document", name=name, type=typ, pages=pages,
+                        size=len(data), uploaded=now, last_used=now, has_text=has_text, sha256=sha)
             docs[doc_id] = m.to_dict()
             self._write_index(d, docs)
         log.info("docs: added id=%s type=%s size=%d pages=%d", doc_id, typ, len(data), pages)
+        return m
+
+    def replace(self, user: str, doc_id: str, filename: str, data: bytes) -> DocMeta:
+        """New content for a document: PDF, text, pages, size, name, type and sha256 change; id, title and uploaded stay."""
+        if self.get(user, doc_id) is None:
+            raise DocError("not_found", "Document not found.")
+        sha = self._checked(data)
+        typ = extract.detect_type(filename, data)
+        pdf, text = self._convert(typ, data)
+        with self._locked(user) as d:
+            docs = self._read_index(d)
+            if doc_id not in docs:  # deleted during the conversion
+                raise DocError("not_found", "Document not found.")
+            old = DocMeta.from_dict(docs[doc_id])
+            self._room(user, len(data) + (len(pdf) if typ != "pdf" else 0),
+                       sum(p.stat().st_size for p in set(self._files(d, old)) if p.is_file()))
+            pages, has_text = self._store(d, doc_id, typ, data, pdf, text)
+            if old.type not in (typ, "pdf", "txt"):  # .pdf and .txt are written (or removed) by _store
+                (d / f"{doc_id}.{old.type}").unlink(missing_ok=True)
+            docs[doc_id].update(name=_clean_name(filename), type=typ, pages=pages, size=len(data), last_used=time.time(),
+                                has_text=has_text, sha256=sha)
+            self._write_index(d, docs)
+            m = DocMeta.from_dict(docs[doc_id])
+        log.info("docs: replaced id=%s type=%s size=%d pages=%d", doc_id, typ, len(data), pages)
         return m
 
     def _update(self, user: str, doc_id: str, **changes) -> DocMeta:

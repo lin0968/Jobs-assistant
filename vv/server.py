@@ -41,7 +41,8 @@ from .llm import Turn
 from .commands import Executor as CommandExecutor, parse as parse_command
 from .commands.lists import ListStore
 from .commands.docs import DocsExecutor, parse_docs  # docs-commands
-from .office import OfficeService, parse_office
+from .office import LibraryVoice, OfficeLibrary, OfficeService, parse_office
+from .office.service import page_origin
 from .office.storage import FolderStorage
 from .office_actions.choose import may_choose
 from .office_actions.session import OfficeVoice, Say, open_document  # office-voice
@@ -98,8 +99,10 @@ class State:
     commands = CommandExecutor(lists=ListStore(data_dir_for(CONFIG.users_file)))  # vv/commands: timers, clock, calc, weather, lists
     commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
     docs: DocsExecutor | None = None  # docs-commands: built on first use (_docs_executor)
-    office = OfficeService(lambda: FolderStorage(data_dir_for(S.users.path) / "office"), CONFIG.port)  # VV_OFFICE=1
+    office = OfficeService(lambda: FolderStorage(data_dir_for(S.users.path) / "office"), CONFIG.port,  # VV_OFFICE=1
+                           library=OfficeLibrary(lambda: S.office.storage(), lambda: _docs_store()))  # office-library
     office_voice = OfficeVoice()  # office-voice: edit the open document by voice (VV_OFFICE=1, off with VV_OFFICE_VOICE=0)
+    office_library = LibraryVoice(office.library, office_voice)  # office-library: "save it as …", "open … in Writer"
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -276,6 +279,15 @@ def _ws_user(ws: WebSocket) -> str | None:
 
 # office-collabora: WOPI host (loopback + token) and the login-protected editor proxy (vv/office/service.py).
 S.office._session_ok = lambda ws: _ws_user(ws) is not None
+
+
+def _office_opened(token: str, ev: dict) -> dict:  # every card passes here, opened by voice or from the library page
+    if ev.get("file_id"):
+        S.office_voice.opened(token, ev["file_id"])     # a command that comes soon waits for the editor to load
+    return ev if S.commands_on and S.office_voice.enabled else {**ev, "voice": False}   # no "say what to change" hint
+
+
+S.office.on_open = _office_opened
 app.include_router(S.office.router(require_session, _ws_user, lambda u: u in S.users.names()))
 
 # office-voice: POST /api/office/result, the page's answer to an office_actions event.
@@ -410,7 +422,7 @@ async def health(request: Request):
     taigi = bool(S.ready and S.assistant and S.assistant.asr.taigi_available)
     return {"ready": S.ready, "error": S.error, "image_source": S.image_source.name,
             "browser_image": S.image_source.uses_browser_image, "taigi": taigi, "user": s.user,
-            "music": S.music.enabled, "wake": S.wake.available,
+            "music": S.music.enabled, "wake": S.wake.available, "office": S.office.enabled,
             "display_name": get_display_name(s.user, data_dir_for(S.users.path))}  # settings-v4
 
 
@@ -539,19 +551,17 @@ async def turn(request: Request,
     want_audio = speak == "1"
     music_active = music == "1"   # the page has a song playing or paused (for "next song", 「下一首」, …)
 
-    page_origin = request.headers.get("origin") or str(request.base_url).rstrip("/")   # office: postMessage origin
-
     voice_on = S.commands_on and S.office.enabled and S.office_voice.enabled   # office-voice
 
     async def open_office(app_: str, lang_: str) -> dict:
-        ev = await S.office.open_new(app_, sess.user, lang_, page_origin)
-        if ev.get("file_id"):
-            S.office_voice.opened(sess.token, ev["file_id"])     # a command that comes soon waits for the editor to load
-        return ev if voice_on else {**ev, "voice": False}      # the card hides its "say what to change" hint
+        return _office_opened(sess.token, await S.office.open_new(app_, sess.user, lang_, page_origin(request)))
+
+    async def open_doc(doc_id: str, lang_: str) -> dict:   # office-library
+        return _office_opened(sess.token, await S.office.open_doc(doc_id, sess.user, lang_, page_origin(request)))
 
     async def events():
         t0 = time.perf_counter()
-        user_text, reply, intent, mem, asr_s, cmd, office, voice = text, "", None, None, None, None, None, None
+        user_text, reply, intent, mem, asr_s, cmd, office, voice, lib = text, "", None, None, None, None, None, None, None
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
@@ -570,9 +580,14 @@ async def turn(request: Request,
             # office: the exact phrases "open Writer / Calc / Impress" (VV_OFFICE=1 only) come before the document commands
             if mem is None and S.commands_on and S.office.enabled:
                 office = parse_office(user_text)
+            # office-library: "save to my documents", "open the contract in Writer", the answer to "What should I call it?".
+            # Every sentence passes here: it ends an open question.
+            if voice_on:
+                lib = await asyncio.to_thread(S.office_library.match, sess.token, sess.user, user_text)
+                lib = lib if mem is None and office is None else None
             # docs-commands: document commands after memory, before the other commands. "yes"/「好」/"cancel"
             # are document answers only while a print (or delete-all, or a numbered choice) waits for this user.
-            dcmd, docs_ex = None, (_docs_executor() if mem is None and office is None and S.commands_on else None)
+            dcmd, docs_ex = None, (_docs_executor() if mem is None and office is None and lib is None and S.commands_on else None)
             if docs_ex is not None:
                 known = await asyncio.to_thread(docs_ex.titles, sess.user)
                 dcmd = parse_docs(user_text, pending=docs_ex.has_pending(sess.user), known=known)
@@ -583,19 +598,20 @@ async def turn(request: Request,
                 asked = S.office_voice.take_pending(sess.token)   # any sentence ends an open question
                 if mem is None and office is None:
                     doc = await asyncio.to_thread(open_document, office_field, sess.user, S.office.storage())
+                if mem is None and office is None and lib is None:
                     q = docs_ex.pending(sess.user) if dcmd is not None and dcmd.op in ("confirm", "cancel", "pick") else None
                     voice = S.office_voice.match(user_text, doc, asked, q["expires"] - docs_ex.ttl if q else None)
-            if voice is not None:
+            if voice is not None or lib is not None:
                 pass
             elif dcmd is not None:
                 cmd = dcmd
             elif mem is None and office is None and S.commands_on:
                 cmd = parse_command(user_text)   # rules only, no LLM call (vv/commands)
-            if doc is not None and voice is None and cmd is None and may_choose(user_text, doc["app"]):
+            if doc is not None and voice is None and lib is None and cmd is None and may_choose(user_text, doc["app"]):
                 voice = await S.office_voice.choose(user_text, doc, a.complete)
             intent = (await _music_intent(a, user_text)
-                      if S.music_on and mem is None and cmd is None and office is None and voice is None else None)
-            if doc is not None and voice is None and cmd is None and intent is None:
+                      if S.music_on and mem is None and cmd is None and office is None and voice is None and lib is None else None)
+            if doc is not None and voice is None and lib is None and cmd is None and intent is None:
                 voice = S.office_voice.unclear(user_text, doc)   # not to the chat model: it would claim a change
             if mem is not None:   # explicit "remember …" / 「記住…」 / forget / list (vv/memory.py)
                 gen = a.say(mem[0], mem[1], speak=want_audio, t0=t0)
@@ -603,10 +619,14 @@ async def turn(request: Request,
                 ev_office = await open_office(office, music_lang)
                 yield _line(ev_office)
                 gen = a.say(ev_office["say"], music_lang, speak=want_audio, t0=t0)
-            elif voice is not None:
-                async with aclosing(S.office_voice.run(
-                        voice, token=sess.token, user=sess.user, lang=music_lang, doc=doc, complete=getattr(a, "complete", None),
-                        open_new=lambda app_: open_office(app_, music_lang))) as steps:
+            elif voice is not None or lib is not None:
+                steps = (S.office_library.run(lib, token=sess.token, user=sess.user, lang=music_lang, doc=doc,   # office-library
+                                              open_doc=lambda id_: open_doc(id_, music_lang)) if lib is not None
+                         else S.office_library.edit(S.office_voice.run(
+                             voice, token=sess.token, user=sess.user, lang=music_lang, doc=doc,
+                             complete=getattr(a, "complete", None), open_new=lambda app_: open_office(app_, music_lang)),
+                             user=sess.user, lang=music_lang))
+                async with aclosing(steps):
                     async for ev in steps:
                         if isinstance(ev, Say):
                             line = ev
@@ -646,7 +666,7 @@ async def turn(request: Request,
                     log.info("turn: lang=%s voice=%s image=%s music=%s command=%s in_chars=%d out_chars=%d timings=%s %s",
                              lang or "auto", pcm is not None, frame is not None, intent is not None,
                              ("docs_" + cmd.op if dcmd is not None else cmd.kind) if cmd is not None  # docs-commands
-                             else "office_voice" if voice is not None else "-",
+                             else "office_voice" if voice is not None else f"office_{lib.op}" if lib is not None else "-",
                              len(user_text), len(reply), tm,
                              format_fields(turn_fields(ev.timings, asr_s, fmt, client, intent is not None)))
         except asyncio.CancelledError:  # client went away
@@ -656,9 +676,9 @@ async def turn(request: Request,
             yield _line({"type": "error", "message": "Something went wrong. Please try again."})
         finally:
             if user_text and reply:
-                if voice is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
+                if voice is None and lib is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
                     _remember(sess, user_text, reply)
-                if intent is None and mem is None and cmd is None and office is None and voice is None:   # music, command and memory-command turns are not stored
+                if intent is None and mem is None and cmd is None and office is None and voice is None and lib is None:   # music, command and memory-command turns are not stored
                     record_turn(data_dir, sess, user_text, reply, reply_lang, frame is not None)
 
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})

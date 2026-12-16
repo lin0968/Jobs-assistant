@@ -18,7 +18,9 @@ from starlette.background import BackgroundTask
 from starlette.websockets import WebSocketDisconnect
 
 from ..health import is_direct_loopback
+from ..docs import DocError
 from .blank import EXT, blank
+from .library import APPS, REASONS, OfficeLibrary, split_name
 from .storage import FILE_ID_RE, MAX_FILE_BYTES, OfficeFile, OfficeStorage, TooLarge
 from .tokens import TokenStore
 
@@ -32,6 +34,7 @@ _BROWSER_PATH = re.compile(r"^/office/browser/[0-9a-z]+/(?!.*(?:\.\.|//|/admin|%
 _MAX_FORM = 16 * 1024            # POST cool.html: the access token and a few small fields
 _MAX_WS_PER_USER = 8
 _RENEW_S = 60
+_SYNC_S = 4.0                    # the library copy of a linked document follows this long after its last stored change
 _PASS_REQ = ("accept", "accept-language", "if-none-match", "if-modified-since", "content-type", "user-agent")
 _PASS_RESP = ("content-type", "cache-control", "etag", "last-modified", "content-security-policy", "content-encoding",
               "content-length", "vary")
@@ -39,8 +42,12 @@ _PASS_RESP = ("content-type", "cache-control", "etag", "last-modified", "content
 
 class OfficeService:
     def __init__(self, storage: Callable[[], OfficeStorage], app_port: int, port: int | None = None,
-                 enabled: bool | None = None):
+                 enabled: bool | None = None, library: OfficeLibrary | None = None):
         self.storage = storage            # looked up per request (tests swap the data folder)
+        self.library = library
+        self.on_open: Callable[[str, dict], dict] = lambda token, ev: ev    # set by the server: every opened card passes here
+        self._sync: dict[tuple, asyncio.TimerHandle] = {}
+        self._tasks: set[asyncio.Task] = set()
         self.enabled = os.environ.get("VV_OFFICE", "0") == "1" if enabled is None else enabled
         self.port = port or int(os.environ.get("VV_OFFICE_PORT", "9980"))
         self.tokens = TokenStore()
@@ -70,17 +77,49 @@ class OfficeService:
         zh = lang == "zh"
         path = await self.editor_path() if self.enabled else None
         if path is None:
-            return {"type": "office", "app": app, "error": "unavailable",
-                    "say": "文書編輯器目前無法使用。" if zh else "The office editor isn't available right now."}
+            return self._unavailable(app, zh)
         title = f"{TITLES[app][0 if zh else 1]} {time.strftime('%Y-%m-%d %H%M')}"
         f: OfficeFile = await asyncio.to_thread(self.storage().create, user, f"{title}.{EXT[app]}", blank(EXT[app]))
+        return self._card(path, app, f, title, user, zh, origin, f"已打開 {NAMES[app]}。" if zh else f"Opening {NAMES[app]}.")
+
+    async def open_doc(self, doc_id: str, user: str, lang: str, origin: str) -> dict:
+        """The same event for a document of the library; DocError("not_found" | "bad_type")."""
+        zh = lang == "zh"
+        f = await asyncio.to_thread(self.library.open_copy, user, doc_id)
+        doc = await asyncio.to_thread(self.library.docs().touch, user, doc_id)      # "print it" means this one now
+        app, path = APPS[split_name(f.name)[1]], await self.editor_path() if self.enabled else None
+        if path is None:
+            return self._unavailable(app, zh)
+        return self._card(path, app, f, doc.title, user, zh, origin,
+                          f"用 {NAMES[app]} 打開『{doc.title}』。" if zh else f"Opening “{doc.title}” in {NAMES[app]}.")
+
+    @staticmethod
+    def _unavailable(app: str, zh: bool) -> dict:
+        return {"type": "office", "app": app, "error": "unavailable",
+                "say": "文書編輯器目前無法使用。" if zh else "The office editor isn't available right now."}
+
+    def _card(self, path: str, app: str, f: OfficeFile, title: str, user: str, zh: bool, origin: str, say: str) -> dict:
         token, g = self.tokens.issue(user, f.id, origin)
         src = quote(self.wopi_base + f.id, safe="")
         return {"type": "office", "app": app, "title": title, "file_id": f.id,
                 "action": f"{path}?WOPISrc={src}&lang={'zh-TW' if zh else 'en'}",
                 # the real end of the token slides (TokenStore); the editor is told the hard end
-                "access_token": token, "access_token_ttl": int(g.hard_end * 1000),
-                "say": f"已打開 {NAMES[app]}。" if zh else f"Opening {NAMES[app]}."}
+                "access_token": token, "access_token_ttl": int(g.hard_end * 1000), "say": say}
+
+    def _follow(self, user: str, file_id: str) -> None:
+        """The library copy of a linked document follows every stored change, also an autosave or a closed browser tab."""
+        if self.library is None:
+            return
+        loop, key = asyncio.get_running_loop(), (user, file_id)
+
+        def start():
+            self._sync.pop(key, None)
+            t = loop.create_task(asyncio.to_thread(self.library.refresh, user, file_id))
+            self._tasks.add(t)
+            t.add_done_callback(self._tasks.discard)
+        if old := self._sync.pop(key, None):
+            old.cancel()
+        self._sync[key] = loop.call_later(_SYNC_S, start)
 
     # ------------------------------------------------------------ routes
     def router(self, require_session, ws_user: Callable[[WebSocket], str | None],
@@ -143,6 +182,48 @@ class OfficeService:
             stored, failed, last_ok = self._saves.get(file_id, (0, 0, True))
             return {"stored": stored, "failed": failed, "last_ok": last_ok}
 
+        def refused(e: DocError) -> JSONResponse:
+            return JSONResponse({"error": REASONS.get(e.code, (0, e.message))[1], "code": e.code}, status_code=e.status)
+
+        async def fields(request: Request) -> dict:
+            try:
+                b = await request.json()
+            except ValueError:
+                b = None
+            if not self.enabled or self.library is None:
+                raise HTTPException(404, "Not found.")
+            if not isinstance(b, dict):
+                raise HTTPException(400, "Bad request.")
+            return b
+
+        @r.post("/api/office/{file_id}/library")
+        async def to_library(file_id: str, request: Request):
+            """The stored file -> the user's documents library (the page has let the editor save before)."""
+            user = require_session(request).user
+            title = (await fields(request)).get("title")
+            if title is not None and not isinstance(title, str):
+                raise HTTPException(400, "Bad request.")
+            lib, run = self.library, asyncio.to_thread
+            try:
+                if not (title or "").strip() and await run(lib.linked, user, file_id) is None:
+                    return JSONResponse({"error": "Please give the document a name.", "code": "name_needed",
+                                         "suggest": await run(lib.suggest, user, file_id),
+                                         "blank": await run(lib.is_blank, user, file_id)}, status_code=409)
+                return {"doc": (await run(lib.save, user, file_id, title)).to_dict()}
+            except DocError as e:
+                return refused(e)
+
+        @r.post("/api/office/open")
+        async def open_doc(request: Request):
+            """A document of the library in an editor card."""
+            s = require_session(request)
+            b = await fields(request)
+            try:
+                return self.on_open(s.token, await self.open_doc(str(b.get("doc_id", "")), s.user, str(b.get("lang", "")),
+                                                                 page_origin(request)))
+            except DocError as e:
+                return refused(e)
+
         async def store(file_id: str, request: Request):
             g = grant(request, file_id)
             data = await _body(request, MAX_FILE_BYTES)
@@ -154,6 +235,7 @@ class OfficeService:
                 raise HTTPException(404, "Not found.") from None
             except TooLarge:
                 raise HTTPException(413, "Too large.") from None
+            self._follow(g.user, file_id)
             return {"LastModifiedTime": modified(f)}
 
         @r.api_route("/office/browser/{rest:path}", methods=["GET", "POST"])
@@ -266,6 +348,11 @@ class OfficeService:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+
+
+def page_origin(request: Request) -> str:
+    """The only origin the editor exchanges postMessages with."""
+    return request.headers.get("origin") or str(request.base_url).rstrip("/")
 
 
 def _public_host(request: Request) -> str:

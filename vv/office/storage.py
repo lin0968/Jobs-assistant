@@ -1,13 +1,16 @@
-"""Where the documents live. The WOPI host only uses OfficeStorage; FolderStorage keeps them in
-<data>/office/<user>/<id>_<name>.<ext>. The documents library (branch docs-library) can implement the same methods."""
+"""Where the editor's files live. The WOPI host only uses OfficeStorage; FolderStorage keeps them in
+<data>/office/<user>/<id>_<name>.<ext>, and in library.json which document of the library belongs to which file."""
 from __future__ import annotations
 
+import fcntl
+import json
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import ContextManager, Iterator, Protocol
 
 from ..auth import USERNAME_RE
 
@@ -33,6 +36,8 @@ class OfficeStorage(Protocol):
     def stat(self, user: str, file_id: str) -> OfficeFile | None: ...
     def read(self, user: str, file_id: str) -> bytes: ...
     def write(self, user: str, file_id: str, data: bytes) -> OfficeFile: ...
+    def links(self, user: str) -> dict[str, dict]: ...                    # file id -> link (library.py), a copy
+    def edit_links(self, user: str) -> ContextManager[dict[str, dict]]: ...    # the same under a lock; changes are stored at the end
 
 
 class FolderStorage:
@@ -94,3 +99,25 @@ class FolderStorage:
             raise FileNotFoundError(file_id)
         self._replace(p, data)
         return self._info(p)
+
+    def links(self, user: str) -> dict[str, dict]:
+        try:
+            d = json.loads((self._dir(user) / "library.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in d.items() if FILE_ID_RE.match(k) and isinstance(v, dict)} if isinstance(d, dict) else {}
+
+    @contextmanager
+    def edit_links(self, user: str) -> Iterator[dict[str, dict]]:
+        d = self._dir(user)
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(d / ".library.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            links = self.links(user)
+            before = json.dumps(links, sort_keys=True)
+            yield links
+            if json.dumps(links, sort_keys=True) != before:
+                self._replace(d / "library.json", json.dumps(links, indent=1, sort_keys=True).encode())
+        finally:
+            os.close(fd)      # also ends the lock
