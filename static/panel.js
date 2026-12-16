@@ -1,7 +1,7 @@
 // Vision Voice settings panel v4: turns the existing <dialog id="settings"> into a tabbed panel at load time.
 // Tabs: Settings (the existing #settingsForm, wired by app.js, regrouped into sub-sections), Device (microphone,
-// speaker, volume, camera; devices.js), User (display name, password, log out), Conversations and Memory (coming
-// soon), Report (feedback / problem to the owner). Pure helpers are unit-tested in Node (tests/js/panel.test.js).
+// speaker, volume, camera; devices.js), User (display name, password, log out), Kids (Kids mode for a child; kids.js),
+// Conversations and Memory (coming soon), Report (feedback / problem to the owner). Pure helpers are unit-tested in Node (tests/js/panel.test.js).
 // Loaded in the page as window.VVPanel; works whether app.js runs before or after it (the DOM is changed on
 // DOMContentLoaded, or at once if the document is already parsed). app.js stays the owner of the settings and
 // of the mute state: this file only moves its elements, dispatches "input" on #settingsForm and clicks #muteBtn
@@ -19,7 +19,7 @@
     }
   }
 })(typeof self !== "undefined" ? self : this, function (I, D) {
-  const TABS = ["settings", "device", "user", "conversations", "memory", "report"];
+  const TABS = ["settings", "device", "user", "kids", "conversations", "memory", "report"];
   const TAB_KEY = "vv.panel.tab";
   const PW_MIN = 10, PW_MAX_BYTES = 72, REPORT_MAX = 4000, TURNS_MAX = 5, TURN_TEXT_MAX = 2000, NAME_MAX = 40;
 
@@ -27,6 +27,7 @@
     "vvp.tab.settings": { en: "Settings", zh: "設定" },
     "vvp.tab.device": { en: "Device", zh: "裝置" },
     "vvp.tab.user": { en: "User", zh: "使用者" },
+    "vvp.tab.kids": { en: "Kids", zh: "兒童" },
     "vvp.tab.conversations": { en: "Conversations", zh: "對話紀錄" },
     "vvp.tab.memory": { en: "Memory", zh: "記憶" },
     "vvp.tab.report": { en: "Report", zh: "回報" },
@@ -96,6 +97,7 @@
     "vvp.err.network": { en: "Could not reach the server", zh: "無法連到伺服器" },
     // placeholders
     "vvp.soon": { en: "Coming soon", zh: "即將推出" },
+    "vvp.kids.note": { en: "Kids mode will appear here.", zh: "之後會在這裡顯示兒童模式。" },
     "vvp.conv.note": { en: "Saved conversations will appear here. Nothing is stored now: a conversation is gone when you leave the page.",
       zh: "之後會在這裡顯示儲存的對話。目前不儲存任何內容：離開頁面後對話就消失。" },
     "vvp.mem.note": { en: "Things the assistant remembers about you will appear here. Nothing is stored now.",
@@ -280,6 +282,12 @@
       buildSoon(S.panes.memory, "vvp.mem.note");
     }
     buildReport(S.panes.report);
+    const KM = typeof window !== "undefined" ? window.VVKids : null;
+    if (KM && KM.mountPanel) {   // kids: loaded when the tab is shown, rebuilt in the new interface language
+      const mountKids = () => KM.mountPanel(S.panes.kids, lang());
+      S.historyMounts = { ...S.historyMounts, kids: mountKids };
+      S.langRenders.push(() => { if (S.panes.kids.childElementCount) mountKids(); });
+    } else buildSoon(S.panes.kids, "vvp.kids.note");
 
     renderTabLabels();
     if (I) { I.apply(dlg, lang()); I.onChange(() => { renderTabLabels(); for (const f of S.langRenders) f(); }); }

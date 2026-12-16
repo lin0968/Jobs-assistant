@@ -1,12 +1,14 @@
 """Download the pinned models into ./models (idempotent: verified models are skipped).
 
     .venv/bin/python scripts/download_models.py [llm] [asr] [tts] [kws]     (no argument = all four)
+    .venv/bin/python scripts/download_models.py voiceprint                  (optional, only for Kids mode)
     .venv/bin/python scripts/download_models.py --check [...]   (offline presence check, exit 0/1)
 
 - llm: Qwen/Qwen3.5-2B at a pinned revision (~4.3 GB)
 - asr: Whisper large-v3-turbo, CTranslate2 (deepdml), pinned revision (~1.6 GB)
 - tts: MeloTTS zh_en and Kokoro multi-lang v1.1 (sherpa-onnx release tarballs, sha256-pinned, ~530 MB)
 - kws: sherpa-onnx KWS zipformer zh-en 3M (wake word, CPU; release tarball, sha256-pinned, ~33 MB)
+- voiceprint: 3D-Speaker CAM++ zh+en (speaker embedding for Kids mode, CPU; Apache-2.0, sha256-pinned, ~28 MB)
 Breeze-ASR-26 (台語) is separate: scripts/convert_breeze.py (download + fp16 conversion).
 """
 from __future__ import annotations
@@ -41,6 +43,11 @@ KWS_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
            "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2")
 KWS_SHA256 = "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6"
 KWS_SIZE = 32885699
+# Optional, not in the default selection: a child's voice can switch INTO Kids mode (vv/kids/voiceprint.py).
+VOICEPRINT_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+                  "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx")
+VOICEPRINT_SHA256 = "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"
+VOICEPRINT_SIZE = 28281165
 # files that must exist for a model to count as present
 REQUIRED = {
     "llm": (CONFIG.llm_path, ["config.json", "model.safetensors-00001-of-00001.safetensors", "tokenizer.json"]),
@@ -66,6 +73,15 @@ def tts_present(target: Path) -> bool:
 
 def kws_present() -> bool:
     return present(CONFIG.kws_path, ["tokens.txt", "en.phone"])
+
+
+def voiceprint_path() -> Path:
+    return CONFIG.models_dir / "voiceprint" / VOICEPRINT_URL.rsplit("/", 1)[1]
+
+
+def voiceprint_present() -> bool:
+    p = voiceprint_path()
+    return p.is_file() and p.stat().st_size == VOICEPRINT_SIZE
 
 
 def get_tts(name: str) -> None:
@@ -121,10 +137,29 @@ def get_kws() -> None:
     print("kws: ok (sha256 verified)")
 
 
+def get_voiceprint() -> None:
+    target = voiceprint_path()
+    if voiceprint_present():
+        print("voiceprint: present")
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    print(f"voiceprint: downloading {VOICEPRINT_SIZE / 1e6:.0f} MB")
+    with urllib.request.urlopen(VOICEPRINT_URL, timeout=60) as r, open(part, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    got = sha256(part)
+    if got != VOICEPRINT_SHA256 or part.stat().st_size != VOICEPRINT_SIZE:
+        part.unlink()
+        raise SystemExit(f"error: sha256/size mismatch for {target.name}: {got}")
+    part.replace(target)
+    print("voiceprint: ok (sha256 verified)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("which", nargs="*", default=["llm", "asr", "tts", "kws"],
-                    help="llm | asr | tts | kws | tts-ml (optional Kokoro v1.0 es/hi, not in the default)")
+                    help="llm | asr | tts | kws | voiceprint (optional, Kids mode) | tts-ml (optional Kokoro v1.0 "
+                         "es/hi); the optional ones are not in the default")
     ap.add_argument("--check", action="store_true",
                     help="only verify that the selected model files are present (offline, no download); "
                          "exit 0 if all are present, 1 and the missing names otherwise")
@@ -153,6 +188,8 @@ def main() -> None:
             get_tts(name)
     if "kws" in a.which:
         get_kws()
+    if "voiceprint" in a.which:
+        get_voiceprint()
     if "tts-ml" in a.which:
         for name in TTS_OPTIONAL:
             get_tts(name)
@@ -166,6 +203,8 @@ def check(which: list[str]) -> list[str]:
         missing += [n for n, (_, _, t) in TTS.items() if not tts_present(t)]
     if "kws" in which and not kws_present():
         missing.append("kws")
+    if "voiceprint" in which and not voiceprint_present():
+        missing.append("voiceprint")
     if "tts-ml" in which:
         missing += [n for n, (_, _, t) in TTS_OPTIONAL.items() if not tts_present(t)]
     return missing
