@@ -153,6 +153,8 @@ a robot dog = dog
 a bowl of noodles = missing:noodles
 a glass of water = cup
 a monkey with a banana in his hand = monkey, banana
+a crocodile with big teeth = crocodile
+a hand and a foot = hand, foot
 a cat with a hat on its head = cat, hat
 a bear in the forest = bear
 a fish in the sea = fish
@@ -246,6 +248,11 @@ OK繃 = bandage
 水裡的鴨子 = duck
 猴子手上拿香蕉 = monkey, banana
 圓圓的太陽 = sun
+戴帽子的貓 = cat
+鱷魚有很大的牙齒 = crocodile
+手和腳 = hand, foot
+會噴火的龍 = dragon
+鯨魚噴水 = whale
 咖啡色的熊 = bear
 橘色的貓 = cat
 剪刀 = scissors
@@ -326,11 +333,11 @@ TOPICS = {"animals": "Animals", "people": "People", "fantasy": "Fairy tales, rob
           "music": "Music", "tools": "School and tools", "body": "Body", "shapes": "Shapes and signs", "days": "Holidays and parties"}
 TOP = ["dinosaur", "unicorn", "princess", "robot", "rocket", "heart", "balloon", "ghost", "monster", "baby", "girl", "boy", "mom", "dad", "person", "chicken",
        "egg", "fox", "koala", "excavator", "garbage truck", "christmas tree", "santa", "elsa", "pikachu", "hello kitty", "peppa pig", "spider-man", "doraemon", "totoro"]
-SAME = [("boat", "船"), ("ship", "輪船"), ("turtle", "烏龜"), ("slide", "溜滑梯"), ("swing", "盪鞦韆"), ("fire", "火"), ("scooter", "機車"), ("jet", "噴射機"), ("UFO", "幽浮"),
+SAME = [("boat", "船"), ("ship", "輪船"), ("turtle", "烏龜"), ("fire", "火"), ("scooter", "機車"), ("jet", "噴射機"), ("UFO", "幽浮"),
         ("pony", "小馬"), ("lamb", "小羊"), ("rat", "老鼠"), ("chimpanzee", "黑猩猩"), ("polar bear", "北極熊"), ("orca", "虎鯨"), ("alligator", "鱷魚"), ("toad", "蟾蜍"),
         ("goldfish", "金魚"), ("pigeon", "鴿子"), ("crow", "烏鴉"), ("moth", "飛蛾"), ("wasp", "虎頭蜂"), ("sunflower", "向日葵"), ("cherry blossom", "櫻花"),
-        ("snow", "下雪"), ("lake", "湖"), ("thunder", "打雷"), ("hill", "山坡"), ("toast", "吐司"), ("meat", "肉"), ("biscuit", "餅乾"), ("clothes", "衣服"), ("jeans", "牛仔褲"),
-        ("bow", "蝴蝶結"), ("bag", "包包"), ("sandals", "涼鞋"), ("football", "足球"), ("stuffed animal", "布偶"), ("glass", "玻璃杯"), ("desk", "書桌"), ("lamp", "檯燈"),
+        ("snow", "下雪"), ("lake", "湖"), ("thunder", "打雷"), ("hill", "山坡"), ("toast", "吐司"), ("meat", "肉"), ("biscuit", "餅乾"), ("shirt", "上衣"), ("jeans", "牛仔褲"),
+        ("sandals", "涼鞋"), ("football", "足球"), ("stuffed animal", "布偶"), ("glass", "玻璃杯"), ("desk", "書桌"),
         ("head", "人臉"), ("palace", "皇宮"), ("phone", "手機")]
 
 
@@ -354,7 +361,8 @@ def render() -> str:
            "Famous characters are protected: the pad never draws or promises them, it only offers an ordinary thing that fits.", "",
            "## 2. In the dataset, but not used", "",
            "These drawings were unusable or unsuitable in the visual review, so the words are answered like missing words:", "", *table(NO_DRAWING),
-           f"Left out from the start, not for children or not a thing one can ask for: {', '.join(LEFT_OUT)}.", "",
+           f"Left out from the start, not for children or not a thing one can ask for: {', '.join(LEFT_OUT)}. "
+           "(A line or a squiggle is answered with a zigzag.)", "",
            "## 3. Other names for something we can draw", "",
            "These get a drawing at once, because the picture shows what the child means. (Baby words, plurals and breeds such as puppy, kitty, 狗狗, 兔兔 are not listed.)", "",
            "| Child says | 中文 | We draw | 我們畫 |", "|---|---|---|---|"]

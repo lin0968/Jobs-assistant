@@ -7,7 +7,7 @@ The doodles come from Google's Quick, Draw! dataset. It has 345 categories; 318 
 > "Draw a dinosaur." - "I can't draw a dinosaur yet. Shall I draw a dragon or a crocodile?"  
 > 「畫一隻恐龍。」-「我還不會畫恐龍耶。要不要畫龍，還是鱷魚？」
 
-In short: 318 things can be drawn (with 1972 other names for them, English and Chinese), 500 more words are known but have no drawing, and 320 words are never drawn. An image model can fill the gaps later.
+In short: 318 things can be drawn (with 1977 other names for them, English and Chinese), 549 more words are known but have no drawing, and 320 words are never drawn. An image model can fill the gaps later.
 
 ## 1. The 30 missing words we expect most often
 
@@ -34,7 +34,7 @@ In short: 318 things can be drawn (with 1972 other names for them, English and C
 | koala | 無尾熊 | bear, panda, teddy bear | 熊、貓熊、泰迪熊 |
 | excavator | 挖土機 | bulldozer, tractor | 推土機、拖拉機 |
 | garbage truck | 垃圾車 | truck, bulldozer | 卡車、推土機 |
-| christmas tree | 聖誕樹 | tree, star | 樹、星星 |
+| Christmas tree | 聖誕樹 | tree, star | 樹、星星 |
 | Santa Claus | 聖誕老人 | snowman, sock | 雪人、襪子 |
 | Elsa | 愛莎 | crown, snowflake, castle | 皇冠、雪花、城堡 |
 | Pikachu | 皮卡丘 | rabbit, lightning, mouse | 兔子、閃電、老鼠 |
@@ -61,7 +61,7 @@ These drawings were unusable or unsuitable in the visual review, so the words ar
 | elbow | 手肘 | arm | 手臂 |
 | finger | 手指 | hand | 手 |
 
-Left out from the start, not for children or not a thing one can ask for: rifle, cannon, sword, knife, axe, syringe, skull, jail, wine bottle, wine glass, lighter, matches, underwear, animal migration, camouflage, squiggle, stitches, line, goatee.
+Left out from the start, not for children or not a thing one can ask for: rifle, cannon, sword, knife, axe, syringe, skull, jail, wine bottle, wine glass, lighter, matches, underwear, animal migration, camouflage, squiggle, stitches, line, goatee. (A line or a squiggle is answered with a zigzag.)
 
 ## 3. Other names for something we can draw
 
@@ -72,8 +72,6 @@ These get a drawing at once, because the picture shows what the child means. (Ba
 | boat | 船 | sailboat | 帆船 |
 | ship | 輪船 | cruise ship | 大船 |
 | turtle | 烏龜 | sea turtle | 海龜 |
-| slide | 溜滑梯 | slide | 溜滑梯 |
-| swing | 盪鞦韆 | swing | 鞦韆 |
 | fire | 火 | campfire | 營火 |
 | scooter | 機車 | motorbike | 摩托車 |
 | jet | 噴射機 | airplane | 飛機 |
@@ -100,16 +98,13 @@ These get a drawing at once, because the picture shows what the child means. (Ba
 | toast | 吐司 | bread | 麵包 |
 | meat | 肉 | steak | 牛排 |
 | biscuit | 餅乾 | cookie | 餅乾 |
-| clothes | 衣服 | T-shirt | T恤 |
+| shirt | 上衣 | T-shirt | T恤 |
 | jeans | 牛仔褲 | pants | 褲子 |
-| bow | 蝴蝶結 | bow | 蝴蝶結 |
-| bag | 包包 | bag | 包包 |
 | sandals | 涼鞋 | flip flops | 拖鞋 |
 | football | 足球 | soccer ball | 足球 |
 | stuffed animal | 布偶 | teddy bear | 泰迪熊 |
 | glass | 玻璃杯 | cup | 杯子 |
 | desk | 書桌 | table | 桌子 |
-| lamp | 檯燈 | lamp | 檯燈 |
 | head | 人臉 | face | 臉 |
 | palace | 皇宮 | castle | 城堡 |
 | phone | 手機 | cell phone | 手機 |
@@ -139,7 +134,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 
 ## 5. All words without a drawing
 
-### Animals (73)
+### Animals (76)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -216,6 +211,9 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | wings | 翅膀 | feather, butterfly, angel | 羽毛、蝴蝶、天使 |
 | tail | 尾巴 | squirrel, monkey | 松鼠、猴子 |
 | bone | 骨頭 | dog, leg | 狗、腿 |
+| spider web | 蜘蛛網 | spider | 蜘蛛 |
+| birdcage | 鳥籠 | bird, parrot | 小鳥、鸚鵡 |
+| claw | 爪子 | crab, cat | 螃蟹、貓 |
 
 ### People (38)
 
@@ -260,7 +258,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | driver | 司機 | bus, car | 公車、車子 |
 | bride | 新娘 | crown, flower, birthday cake | 皇冠、花、生日蛋糕 |
 
-### Fairy tales, robots, space (34)
+### Fairy tales, robots, space (42)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -283,7 +281,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | troll | 怪物巨人 | dragon, frog | 龍、青蛙 |
 | zombie | 殭屍 | face, bat | 臉、蝙蝠 |
 | vampire | 吸血鬼 | bat, castle | 蝙蝠、城堡 |
-| egyptian mummy | 木乃伊 | bandage, face | OK繃、臉 |
+| Egyptian mummy | 木乃伊 | bandage, face | OK繃、臉 |
 | giant | 巨人 | castle, foot | 城堡、腳 |
 | elf | 小矮人 | mushroom, hat | 蘑菇、帽子 |
 | robot | 機器人 | flying saucer, helicopter | 飛碟、直升機 |
@@ -298,6 +296,14 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | shield | 盾牌 | helmet, castle | 安全帽、城堡 |
 | Jesus | 耶穌 | angel, church, star | 天使、教堂、星星 |
 | Buddha | 佛祖 | lantern, flower | 燈籠、花 |
+| meteor | 隕石 | star, moon | 星星、月亮 |
+| satellite | 人造衛星 | flying saucer, star | 飛碟、星星 |
+| black hole | 黑洞 | circle, star | 圓形、星星 |
+| Cupid | 丘比特 | angel | 天使 |
+| the Nian monster | 年獸 | lion, dragon | 獅子、龍 |
+| Chang'e | 嫦娥 | moon, rabbit | 月亮、兔子 |
+| scarecrow | 稻草人 | hat, barn | 帽子、穀倉 |
+| puppet | 木偶 | teddy bear, smiley face | 泰迪熊、笑臉 |
 
 ### Famous characters (89)
 
@@ -393,7 +399,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | OPEN-chan | OPEN小將 | dog, rainbow | 狗、彩虹 |
 | Butt Detective | 屁屁偵探 | hat, book | 帽子、書 |
 
-### Food and drink (63)
+### Food and drink (70)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -460,8 +466,15 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | honey | 蜂蜜 | bee, bear | 蜜蜂、熊 |
 | ice cream truck | 冰淇淋車 | ice cream, truck | 冰淇淋、卡車 |
 | McDonald's | 麥當勞 | hamburger, ice cream | 漢堡、冰淇淋 |
+| salad | 沙拉 | broccoli, carrot | 花椰菜、紅蘿蔔 |
+| butter | 奶油 | bread, cookie | 麵包、餅乾 |
+| jam | 果醬 | strawberry, bread | 草莓、麵包 |
+| gingerbread man | 薑餅人 | cookie, snowman | 餅乾、雪人 |
+| gingerbread house | 薑餅屋 | house, cookie | 房子、餅乾 |
+| candy cane | 拐杖糖 | lollipop | 棒棒糖 |
+| night market | 夜市 | lollipop, hamburger, lantern | 棒棒糖、漢堡、燈籠 |
 
-### Things that go (23)
+### Things that go (25)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -488,8 +501,10 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | sled | 雪橇 | snowman, snowflake | 雪人、雪花 |
 | carriage | 馬車 | horse, wheel | 馬、輪子 |
 | road | 馬路 | car, traffic light | 車子、紅綠燈 |
+| engine | 引擎 | car, train | 車子、火車 |
+| wagon | 手推車 | wheel, bucket | 輪子、水桶 |
 
-### Nature (23)
+### Nature (24)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -516,8 +531,9 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | bamboo | 竹子 | panda, leaf | 貓熊、葉子 |
 | little plant | 小豆苗 | leaf, house plant | 葉子、盆栽 |
 | acorn | 橡實 | squirrel, peanut | 松鼠、花生 |
+| branch | 樹枝 | tree, leaf | 樹、葉子 |
 
-### Places (20)
+### Places (30)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -541,8 +557,18 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | Statue of Liberty | 自由女神 | Eiffel Tower, crown | 艾菲爾鐵塔、皇冠 |
 | sandcastle | 沙堡 | castle, beach | 城堡、海灘 |
 | room | 房間 | bed, door | 床、門 |
+| fountain | 噴水池 | pond, pool | 池塘、游泳池 |
+| fire station | 消防局 | fire truck | 消防車 |
+| police station | 警察局 | police car | 警車 |
+| post office | 郵局 | mailbox, envelope | 信箱、信封 |
+| bus stop | 公車站 | bus, bench | 公車、長椅 |
+| garage | 車庫 | car, house | 車子、房子 |
+| gate | 柵門 | fence, door | 籬笆、門 |
+| wall | 牆壁 | fence, house | 籬笆、房子 |
+| roof | 屋頂 | house | 房子 |
+| chimney | 煙囪 | house, fireplace | 房子、壁爐 |
 
-### At home (34)
+### At home (41)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -580,8 +606,15 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | pee | 尿尿 | toilet | 馬桶 |
 | fart | 屁 | cloud | 雲 |
 | booger | 鼻屎 | nose | 鼻子 |
+| mop | 拖把 | broom, bucket | 掃把、水桶 |
+| towel | 毛巾 | bathtub, sink | 浴缸、水槽 |
+| rope | 繩子 | snake | 蛇 |
+| rug | 地毯 | couch, bed | 沙發、床 |
+| faucet | 水龍頭 | sink, bathtub | 水槽、浴缸 |
+| jar | 罐子 | vase, cup | 花瓶、杯子 |
+| newspaper | 報紙 | book, envelope | 書、信封 |
 
-### Clothes (16)
+### Clothes (21)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -601,8 +634,13 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | swimsuit | 泳衣 | pool, shorts | 游泳池、短褲 |
 | hair clip | 髮夾 | bow, flower | 蝴蝶結、花 |
 | makeup | 化妝品 | lipstick | 口紅 |
+| button | 鈕扣 | circle, T-shirt | 圓形、T恤 |
+| pocket | 口袋 | pants, jacket | 褲子、外套 |
+| zipper | 拉鍊 | jacket, zigzag | 外套、鋸齒線 |
+| apron | 圍裙 | frying pan, T-shirt | 平底鍋、T恤 |
+| diaper | 尿布 | shorts, teddy bear | 短褲、泰迪熊 |
 
-### Toys, games, sports (27)
+### Toys, games, sports (32)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -633,6 +671,11 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | slime | 史萊姆 | smiley face, snail | 笑臉、蝸牛 |
 | trophy | 獎盃 | crown, star | 皇冠、星星 |
 | medal | 獎牌 | star, crown | 星星、皇冠 |
+| whistle | 哨子 | trumpet, megaphone | 小喇叭、大聲公 |
+| hula hoop | 呼拉圈 | circle, wheel | 圓形、輪子 |
+| marble | 彈珠 | circle, soccer ball | 圓形、足球 |
+| play dough | 黏土 | smiley face, snowman | 笑臉、雪人 |
+| action figure | 公仔 | teddy bear, soccer ball | 泰迪熊、足球 |
 
 ### Music (10)
 
@@ -668,7 +711,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | wrench | 扳手 | screwdriver, pliers | 螺絲起子、鉗子 |
 | robot arm | 機器手臂 | arm, bulldozer | 手臂、推土機 |
 
-### Body (7)
+### Body (8)
 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
@@ -679,6 +722,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | fingernail | 指甲 | hand, foot | 手、腳 |
 | sad face | 哭臉 | face, smiley face | 臉、笑臉 |
 | angry face | 生氣的臉 | face, smiley face | 臉、笑臉 |
+| neck | 脖子 | giraffe, necklace | 長頸鹿、項鍊 |
 
 ### Shapes and signs (12)
 
@@ -702,7 +746,7 @@ Weapons, alcohol, cigarettes, drugs, underwear and nudity, blood and death, and 
 | Child says | 中文 | We offer | 我們建議 |
 |---|---|---|---|
 | Santa Claus | 聖誕老人 | snowman, sock | 雪人、襪子 |
-| christmas tree | 聖誕樹 | tree, star | 樹、星星 |
+| Christmas tree | 聖誕樹 | tree, star | 樹、星星 |
 | Christmas | 聖誕節 | snowman, candle, star | 雪人、蠟燭、星星 |
 | gift | 禮物 | birthday cake, teddy bear | 生日蛋糕、泰迪熊 |
 | birthday | 生日 | birthday cake, hot air balloon | 生日蛋糕、熱氣球 |

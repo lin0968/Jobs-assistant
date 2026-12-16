@@ -46,10 +46,13 @@ _BEFORE_WEAK = set("a an the my your his her our their some one two three four f
 _NOT_AFTER_WEAK = set("a an the it this that them him her me my your i you we one ones".split())
 _BODY = set("arm ear elbow eye face finger foot hand knee leg mouth nose toe tooth".split())
 _ARTICLES = ("a", "an", "one", "another", "big", "little", "small")
-# "a dog in the forest", "a monkey with a banana in his hand": a place or a body part, not one more thing to draw
+# "a dog in the forest": a place, not one more thing to draw
 _PLACE_EN = re.compile(r"\b(?:in|on|at|into|under|over|from|through|to|inside|near|by|behind|across|beside|around)(?: (?:the|a|an|my|his|her|its|their|some))?(?: \w+)? $")
 _PLACE_ZH = re.compile(r"[在到去从](?:一[一-鿿])?$")
 _INSIDE_ZH = re.compile(r"(?:里|上|下|中|边|旁)(?:面|边)?的?")
+# body parts belong to the thing before them ("a cat with big eyes", 「鱷魚有大牙齒」), except in a list
+_LIST = re.compile(r"[ ,，、]*(?:(?:and|or|plus|then|also|&)\b|和|跟|还有|与|加)?[ ,，]*(?:(?:a|an|the|one|two|some) )?(?:[一两二三]?[只个张颗条双])?")
+_VERB_ZH = "戴穿拿抱骑吃坐有背开玩踢打喝咬喷会在着著正"      # 「戴帽子的貓」
 
 
 def _tokens(norm: str) -> list[str]:
@@ -224,9 +227,13 @@ class Vocab:
                         word.endswith("'s") or word not in self._plural and (h.kind == "missing" or self.group(h.key) != self.group(nxt.key)))
                 if part:
                     start = h.start
+                    while zh and start > 0 and h.start - start < 3 and norm[start - 1] in _VERB_ZH:
+                        start -= 1
                     continue
-            if has_word and (h.kind == "missing" or out and h.key in _BODY):
-                before = norm[out[-1].end if out else 0:h.start]
+            before = norm[out[-1].end if out else 0:h.start]
+            if out and h.key in _BODY and not _LIST.fullmatch(before):
+                continue
+            if has_word and h.kind == "missing":
                 if _PLACE_ZH.search(before) or _INSIDE_ZH.match(norm, h.end) if zh else out and _PLACE_EN.search(before):
                     continue
             out.append(h)
