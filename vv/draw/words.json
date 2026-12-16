@@ -447,7 +447,7 @@
   "sister": {"en": "sister", "zh": "姊姊", "mw": "個", "topic": "people", "alts": ["mermaid", "face"], "syn_en": ["big sister"], "syn_zh": ["姐姐"]},
   "little sister": {"en": "little sister", "zh": "妹妹", "mw": "個", "topic": "people", "alts": ["angel", "face"], "syn_en": ["baby sister"], "syn_zh": ["小妹妹"]},
   "friend": {"en": "friend", "zh": "好朋友", "mw": "個", "topic": "people", "alts": ["smiley face", "dog"], "syn_en": ["best friend"], "syn_zh": ["朋友"]},
-  "myself": {"en": "myself", "zh": "我自己", "mw": "", "topic": "people", "art": "", "alts": ["computer", "smiley face"], "syn_en": ["^you$", "^yourself$", "^a picture of you$"], "syn_zh": ["^你$", "^你自己$", "^你的樣子$"]},
+  "myself": {"en": "myself", "zh": "我自己", "mw": "", "topic": "people", "art": "", "alts": ["computer", "smiley face"], "syn_en": ["^yourself$", "^a picture of you$"], "syn_zh": ["^你自己$", "^你的樣子$"]},
   "teacher": {"en": "teacher", "zh": "老師", "mw": "位", "topic": "people", "alts": ["book", "school bus"], "syn_en": [], "syn_zh": []},
   "student": {"en": "student", "zh": "學生", "mw": "個", "topic": "people", "alts": ["backpack", "school bus"], "syn_en": [], "syn_zh": []},
   "doctor": {"en": "doctor", "zh": "醫生", "mw": "位", "topic": "people", "alts": ["stethoscope", "ambulance"], "syn_en": [], "syn_zh": ["醫師"]},
