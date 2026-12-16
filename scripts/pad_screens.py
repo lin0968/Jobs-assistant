@@ -8,7 +8,7 @@ area around the finger only, a stroke paints under the line, undo / redo give th
 nothing, the eraser keeps the doodle, turning the tablet keeps the drawing, save and reopen give the same picture.
 
     PLAYWRIGHT_BROWSERS_PATH=/workspace/vision-voice-ui/.cache/ms-playwright flock /workspace/.locks/e2e.lock \\
-        .venv/bin/python -I scripts/pad_screens.py [--only tablet,portrait,phone,desktop,kids,errors] [--shots DIR]
+        .venv/bin/python -I scripts/pad_screens.py [--only tablet,portrait,phone,desktop,kids,sizes,errors] [--shots DIR]
 """
 from __future__ import annotations
 
@@ -53,6 +53,9 @@ def find(rel: str) -> Path:
     raise SystemExit(f"missing {rel}")
 
 
+LABELS: dict[str, dict] = {}     # every word of the asset with its names, also those that are not in the picker
+
+
 def load_groups(cats: dict) -> list[dict]:
     """The C4 answer of GET /api/draw/words from vv/draw/words.json, or from the small table above."""
     try:
@@ -60,6 +63,7 @@ def load_groups(cats: dict) -> list[dict]:
         groups = [{"id": g["id"], "label": {"en": g["en"], "zh": g["zh"]},
                    "words": [{"word": k, "label": {"en": v["en"], "zh": v["zh"]}} for k, v in w["words"].items()
                              if v.get("group") == g["id"] and v.get("pick")]} for g in w["groups"]]
+        LABELS.update({k: {"en": v["en"], "zh": v["zh"]} for k, v in w["words"].items()})
     except (SystemExit, KeyError, ValueError):
         groups = [{"id": i, "label": {"en": en, "zh": zh}, "words": [{"word": k, "label": {"en": k, "zh": z}} for k, z in ws.items()]}
                   for i, (en, zh, ws) in WORDS.items()]
@@ -84,6 +88,8 @@ HARNESS_JS = r"""
   const H = window.HARNESS = { lang: q.get("lang") || "en", save: q.get("save") !== "0", opened: 0, closed: 0, s401: 0, csp: [] };
   document.addEventListener("securitypolicyviolation", (e) => H.csp.push(e.violatedDirective + " " + e.blockedURI));
   VVI18n.setLang(H.lang);
+  const tl = VVPadCore.timeline;               // H.fast: most checks need the drawing, not five seconds of drawing it
+  VVPadCore.timeline = (p, o) => tl(p, H.fast ? { minMs: 80, maxMs: 150 } : o);
   VVSections.init({ homeEl: $("#home"), rootEl: $("#sectionsRoot"), sectionsBtn: $("#sectionsBtn"), t: VVI18n, getLang: () => H.lang });
   VVPad.init({ t: VVI18n.t, one: VVI18n.one, getLang: () => H.lang, kids: q.get("kids") === "1", canSave: () => H.save,
     voiceEls: [$("#orb"), $(".status-line")], onOpen: () => H.opened++, onClose: () => H.closed++, onSession401: () => H.s401++ });
@@ -130,6 +136,10 @@ HARNESS_JS = r"""
     // share of the paper where layer n has exactly this colour
     share(n, hex) { const d = data(n).data, v = parseInt(hex.slice(1), 16), r = v >> 16, g = (v >> 8) & 255, b = v & 255; let k = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] === 255 && d[i] === r && d[i + 1] === g && d[i + 2] === b) k++; return k / (d.length / 4); },
   };
+  // how long the page works on one touch event (our handlers only)
+  H.cost = { pointerdown: [], pointermove: [], pointerup: [] };
+  for (const n of Object.keys(H.cost)) { let t = 0; window.addEventListener(n, () => { t = performance.now(); }, true); window.addEventListener(n, () => { H.cost[n].push(performance.now() - t); }); }
+  H.worst = (n) => Math.round(10 * Math.max(0, ...H.cost[n])) / 10;
   H.ready = true;
 })();
 """
@@ -141,7 +151,7 @@ class Stub:
     def __init__(self):
         self.cats = json.loads(gzip.decompress(find("vv/draw/assets/doodles.json.gz").read_bytes()))["categories"]
         self.groups = load_groups(self.cats)
-        self.labels = {w["word"]: w["label"] for g in self.groups for w in g["words"]}
+        self.labels = {**{w["word"]: w["label"] for g in self.groups for w in g["words"]}, **LABELS}
         self.saved: list[dict] = []
         self.fail: int | str | None = None
         self.csp = page_csp()
@@ -154,7 +164,7 @@ class Stub:
 
     def item(self, word: str, skip: str = "", nth: int | None = None) -> dict | None:
         if word == "*":
-            word = random.choice(list(self.labels))
+            word = random.choice([w["word"] for g in self.groups for w in g["words"]])
         if word not in self.cats:
             return None
         lst = self.cats[word]
@@ -367,6 +377,7 @@ class Dev:
         self.page.wait_for_function("() => !document.getElementById('vvPad').classList.contains('pad-drawing')", timeout=15000)
 
     def show(self, *words, color=None, wait=True, nth=0, op="show"):
+        self.js("(f) => { HARNESS.fast = f; }", wait)
         ev = {"type": "draw", "op": op, "items": [self.st.item(w, nth=nth) for w in words]}
         if color:
             ev["color"] = color
@@ -453,10 +464,11 @@ def check_fill(d: Dev):
     ok(spot, "no closed area in the cat")
     color = d.js("() => VVPad.context().color")
     ink = d.px("hash('ink')")
-    t0 = time.perf_counter()
+    d.wait(300)
+    d.js("() => { HARNESS.cost.pointerdown.length = 0; }")
     d.f.tap(*d.paper(spot["fx"], spot["fy"]), slip=5)
     d.page.wait_for_function("() => HARNESS.px.count('paint') > 0", timeout=3000, polling=15)
-    d.notes.append(f"fill after {1000 * (time.perf_counter() - t0):.0f} ms (tap 40 ms included)")
+    d.notes.append(f"fill {d.js('() => HARNESS.worst(`pointerdown`)')} ms")
     share = d.px(f"share('paint', '{color}')")
     ok(d.px(f"at('paint', {spot['fx']}, {spot['fy']})")[3] == 255, "the tapped place has no colour")
     ok(spot["share"] * 0.85 < share < 0.6, f"coloured {share:.3f} of the paper, the area has at least {spot['share']:.3f}")
@@ -466,6 +478,25 @@ def check_fill(d: Dev):
     ok(d.px("hash('ink')") == ink, "the fill touched the doodle")
     ok(d.js("() => VVPad.context().dirty"), "not dirty after a fill")
     return spot
+
+
+def check_open_shapes(d: Dev):
+    """A rainbow band and a mountain are open at the bottom: a tap inside colours the shape, a tap beside it the background."""
+    for word in ("rainbow", "mountain"):
+        d.show(word)
+        x0, y0, x1, y1 = d.px("box('ink')")
+        col = d.js("(b) => { const c = document.querySelector('.pad-l-ink'), d = c.getContext('2d').getImageData(Math.round((b[0] + b[2]) / 2 * c.width), 0, 1, c.height).data; "
+                   "const on = []; for (let y = 0; y < c.height; y++) if (d[y * 4 + 3] > 127 && (!on.length || y / c.height - on[on.length - 1] > 0.02)) on.push(y / c.height); return on; }", [x0, y0, x1, y1])
+        top, nxt = col[0], col[1] if len(col) > 1 else y1
+        d.f.tap(*d.paper((x0 + x1) / 2, (top + min(nxt, y1)) / 2 + 0.004))
+        d.wait(200)
+        a = d.px("box('paint')")
+        ok(d.px("count('paint')") > 0 and a[0] > x0 - 0.02 and a[2] < x1 + 0.02 and a[1] > y0 - 0.02 and a[3] < y1 + 0.02, f"{word}: the colour left the shape: {a} {[x0, y0, x1, y1]}")
+        d.shot(word)
+        d.js("() => VVPad.apply({type:'draw', op:'undo'})")
+        d.f.tap(*d.paper(0.03, 0.03))
+        d.wait(200)
+        ok(d.px("at('paint', 0.97, 0.03)")[3] == 255, f"{word}: the background was not coloured")
 
 
 def check_strokes(d: Dev):
@@ -486,8 +517,10 @@ def check_strokes(d: Dev):
     step("fill")
     d.press('.pad-color[data-color="#1e70e5"]')
     d.tool("brush")
+    d.js("() => { HARNESS.cost.pointermove.length = 0; HARNESS.cost.pointerup.length = 0; }")
     d.f.line([d.paper(0.15, 0.5), d.paper(0.5, 0.42), d.paper(0.85, 0.52)])
     d.wait(80)
+    d.notes.append(f"brush: at most {d.js('() => HARNESS.worst(`pointermove`)')} ms a move, {d.js('() => HARNESS.worst(`pointerup`)')} ms at the end")
     step("brush")
     ok(d.px("share('paint', '#1e70e5')") > 0.02, "the finger left no paint")
     mid = d.px("at('paint', 0.5, 0.42)")
@@ -557,6 +590,16 @@ def check_fingers(d: Dev):
     d.f.tap(*d.paper(0.7, 0.75))
     d.wait(60)
     ok(d.px("at('paint', 0.7, 0.75)")[3] == 255, "a tap with the brush leaves no dot")
+    # a thumb that holds the tablet rests on the paper: the other hand can still paint
+    d.f.press(*d.paper(0.06, 0.5), fid=1)
+    d.wait(800)
+    d.f.press(*d.paper(0.5, 0.06), fid=2)
+    for i in range(6):
+        d.f.move(*d.paper(0.5 + i * 0.03, 0.06), fid=2)
+    d.f.lift(2)
+    d.f.lift(1)
+    d.wait(80)
+    ok(d.px("at('paint', 0.6, 0.06)")[3] == 255 and d.px("at('paint', 0.06, 0.5)")[3] == 0, "a resting thumb blocks the finger")
     # touch while the pencil is drawing
     d.show("cat")
     full = d.px("hash('ink')")
@@ -666,10 +709,12 @@ def check_commands(d: Dev):
     ap(op="size", delta=1)
     ok(d.js("() => [...document.querySelectorAll('.pad-dots i')].findIndex((i) => i.classList.contains('on'))") == 2, "size +1")
     full = d.px("hash('ink')")
+    d.js("() => { HARNESS.fast = false; }")
     ap(op="again")
     ok(d.drawing(), "again does not draw")
     d.done()
     ok(d.px("hash('ink')") == full, "again changed the drawing")
+    d.wait(100)
     d.press(".pad-acts .pad-btn:nth-child(2)")      # another one
     d.page.wait_for_function("() => document.getElementById('vvPad').classList.contains('pad-drawing')", timeout=4000)
     d.done()
@@ -689,14 +734,17 @@ def check_close(d: Dev):
 
 def run_device(browser, st, name, vp, dpr, shots, **kw):
     least, share = (56, 0.52) if min(vp) >= 700 else (44, 0.5)
+    t0 = time.time()
     d = Dev(browser, st, name, vp, dpr, shots=shots, **kw)
     try:
         check_picker(d)
         check_animation(d)
+        d.notes.append(f"first drawing done after {time.time() - t0:.0f} s")
         d.js("() => VVPad.caption(HARNESS.lang === 'zh' ? '這是一隻貓，來塗顏色吧！' : 'Here is a cat! Now colour it.', 'assistant')")
         check_layout(d, least, share)
         check_fill(d)
         d.shot("cat")
+        check_open_shapes(d)
         check_strokes(d)
         if d.touch:
             check_fingers(d)
@@ -748,6 +796,28 @@ def run_kids(browser, st, shots):
     return d.notes
 
 
+def run_sizes(browser, st, shots):
+    """Other windows: iPads with the browser's bars, phones on their side, a small phone, an iPhone with a notch."""
+    notes = []
+    for name, vp, dpr, least, share, safe in (("ipad_bars", (1180, 746), 2, 48, 0.6, None), ("ipad_upright", (820, 1106), 2, 56, 0.6, None), ("ipad_mini", (1024, 654), 2, 48, 0.55, None),
+                                              ("phone_side", (844, 390), 3, 44, 0.4, None), ("phone_small", (360, 640), 2, 40, 0.42, None), ("phone_notch", (390, 844), 3, 44, 0.42, (47, 34))):
+        for kids in ("0", "1"):
+            d = Dev(browser, st, name + ("_kids" if kids == "1" else ""), vp, dpr, query=f"kids={kids}&lang={'zh' if kids == '1' else 'en'}", shots=shots)
+            if safe:
+                d.js("(s) => { const r = document.documentElement.style; r.setProperty('--sat', s[0] + 'px'); r.setProperty('--sab', s[1] + 'px'); }", list(safe))
+            d.show("owl")
+            d.js("() => VVPad.caption(HARNESS.lang === 'zh' ? '我還不會畫恐龍。要畫龍還是鱷魚呢？' : 'I can’t draw a dinosaur yet. Shall I draw a dragon or a crocodile?', 'assistant')")
+            d.wait(250)
+            d.shot("owl")
+            try:
+                check_layout(d, least, share)
+            except Check as e:
+                raise Check(f"{d.name}: {e}") from None
+            d.notes and notes.append(f"{d.name} {d.notes[-1].split('= ')[1].split(' ')[0]}")
+            d.finish()
+    return notes
+
+
 def run_errors(browser, st, shots):
     d = Dev(browser, st, "errors", (768, 1024), 2, shots=shots)
     d.expect_http = True
@@ -768,7 +838,7 @@ def run_errors(browser, st, shots):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", default="", help="comma list: tablet,portrait,phone,desktop,kids,errors")
+    ap.add_argument("--only", default="", help="comma list: tablet,portrait,phone,desktop,kids,sizes,errors")
     ap.add_argument("--shots", default=str(SHOTS))
     a = ap.parse_args()
     from playwright.sync_api import sync_playwright
@@ -783,6 +853,7 @@ def main() -> int:
         "phone": lambda b: run_device(b, st, "phone", (390, 844), 3, shots),
         "desktop": lambda b: run_device(b, st, "desktop", (1440, 900), 1, shots, touch=False, scheme="dark"),
         "kids": lambda b: run_kids(b, st, shots),
+        "sizes": lambda b: run_sizes(b, st, shots),
         "errors": lambda b: run_errors(b, st, shots),
     }
     failed = []

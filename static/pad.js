@@ -52,7 +52,7 @@
     "pad.clearShort": { en: "New", zh: "新的紙" },
     "pad.again": { en: "Again", zh: "再看一次" },
     "pad.another": { en: "Another one", zh: "換另一個畫法" },
-    "pad.anotherShort": { en: "Other", zh: "換一個" },
+    "pad.anotherShort": { en: "Another", zh: "換一個" },
     "pad.save": { en: "Save", zh: "存起來" },
     "pad.gallery": { en: "My drawings", zh: "我的畫" },
     "pad.galleryShort": { en: "My art", zh: "我的畫" },
@@ -104,10 +104,10 @@
   let C = null;                          // VVPadCore
   let el = null;                         // DOM nodes, built on first use
   let doc = null, isOpenNow = false, seq = 0;
-  let tool = "pen", color = HEX.orange, picked = false;    // picked: the child or the voice chose the colour
+  let tool = "pen", paintTool = "fill", color = HEX.orange, picked = false;    // picked: the child or the voice chose the colour
   const sizeIx = { brush: 1, pen: 1, eraser: 1 };
   const vis = {}, base = {};             // {cv, ctx} of each layer
-  let mk = null, warmT = 0;              // masks for the fill tool, null = out of date
+  let mk = null, warmT = 0, warmed = false;   // masks for the fill tool, null = out of date
   let view = { k: 1, s: 1, w: 0, h: 0, pw: 0, ph: 0 };
   let anim = null, live = null, penAt = -1e9;
   let words = null, sheetKind = "", lastSay = null, savedKey = "", savedBusy = false, toastT = 0;
@@ -429,12 +429,20 @@
   // ready before the finger comes back, so that a tap answers at once
   function warm() {
     clearTimeout(warmT);
-    warmT = setTimeout(() => { if (isOpenNow && doc && !live && !anim && tool === "fill") masks(); }, 120);
+    warmT = setTimeout(() => {
+      if (!isOpenNow || !doc || live || anim || tool !== "fill") return;
+      const m = masks();
+      // one fill for nothing: the browser compiles the code now and not under the child's first tap
+      if (!warmed && !isBlank()) { warmed = true; C.fill({ w: m.w, h: m.h, lines: m.lines, paint: m.paint, strokes: m.strokes, x: m.w >> 1, y: m.h >> 1, lineHalf: INK_W / 2 }); }
+    }, 120);
   }
   function fillOp(x, y) {
     const m = masks(), px = Math.max(0, Math.min(m.w - 1, Math.floor(x))), py = Math.max(0, Math.min(m.h - 1, Math.floor(y)));
     const r = C.fill({ w: m.w, h: m.h, lines: m.lines, paint: m.paint, strokes: m.strokes, x: px, y: py, lineHalf: INK_W / 2 });
-    return r && r.spans.length ? { t: "fill", x: px, y: py, color, spans: r.spans } : null;
+    if (!r || !r.spans.length) return null;
+    const c = C.colorKey(color), q = r.spans;
+    for (let i = 0; i < q.length; i += 3) for (let j = q[i] * m.w + q[i + 1], e = q[i] * m.w + q[i + 2]; j < e; j++) if (m.paint[j] !== c) return { t: "fill", x: px, y: py, color, spans: q };
+    return null;                          // it has this colour already: no empty undo step
   }
 
   // ---------------------------------------------------------------- finger, pen, mouse on the paper
@@ -449,6 +457,7 @@
     else if (e.pointerType === "touch" && now() - penAt < 900) return;         // the palm next to a pen
     if (live) {
       if (e.pointerType === "pen" && live.type === "touch") endLive(false);     // the pen wins over a finger or palm
+      else if (live.type === "touch" && now() - live.t > 700 && rests(live.pts)) endLive(false);   // a thumb that holds the tablet
       else { if (live.tool === "fill") live.extra = true; return; }             // a second finger does nothing
     }
     finishAnim();
@@ -456,7 +465,7 @@
     const rect = el.paper.getBoundingClientRect(), [x, y] = at(e, rect);
     if (tool === "fill" && (x < -12 || y < -12 || x > view.pw + 12 || y > view.ph + 12)) return;
     try { el.stage.setPointerCapture(e.pointerId); } catch (_) { /* a script's event */ }
-    live = { id: e.pointerId, type: e.pointerType, tool, color, size: SIZES[tool] ? SIZES[tool][sizeIx[tool]] : 0, rect, pts: [x, y], op: null };
+    live = { id: e.pointerId, type: e.pointerType, tool, color, size: SIZES[tool] ? SIZES[tool][sizeIx[tool]] : 0, rect, pts: [x, y], op: null, t: now() };
     el.hint.hidden = true;
     if (tool === "fill") {
       splash(x, y);
@@ -467,6 +476,7 @@
     for (const c of liveLayers(tool)) { c.ctx.setTransform(view.k, 0, 0, view.k, 0, 0); brushUp(c.ctx, live); dot(c.ctx, x, y, live.size / 2); }
     ring(x, y);
   }
+  const rests = (p) => { for (let i = 2; i < p.length; i += 2) if (Math.hypot(p[i] - p[0], p[i + 1] - p[1]) > 12) return false; return true; };
   const liveLayers = (t) => (t === "brush" ? [vis.paint] : t === "pen" ? [vis.lines] : [vis.paint, vis.lines]);
   function onMove(e) {
     if (!live || e.pointerId !== live.id) return;
@@ -548,6 +558,8 @@
   function setTool(t) {
     if (!TOOLS.includes(t)) return;
     tool = t;
+    if (t !== "eraser") paintTool = t;
+    if (t === "fill") warm();
     for (const k of TOOLS) el.btn[k].setAttribute("aria-pressed", String(k === t));
     el.root.dataset.tool = t;
     showSize();
@@ -558,7 +570,7 @@
     if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return;
     for (const [, c] of COLORS) { const a = rgb(c), b = rgb(hex), d = a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0); if (d < bd) { bd = d; best = c; } }
     color = best || hex.toLowerCase();
-    if (tool === "eraser") setTool("fill");
+    if (tool === "eraser") setTool(paintTool);   // a colour after the eraser: go on with the tool used before
     for (const b of el.colors) b.setAttribute("aria-pressed", String(b.dataset.color === color));
     el.root.style.setProperty("--pc", color);
   }
