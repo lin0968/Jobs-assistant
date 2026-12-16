@@ -87,7 +87,7 @@ class KidsGuard:
             child = self.child(HTTPConnection(scope))
             ws = scope["type"] == "websocket"
             if child is not None and not allowed_request("WEBSOCKET" if ws else scope["method"], scope["path"], child):
-                log.info("kids: request refused")
+                log.debug("kids: request refused")
                 if ws:
                     await receive()   # websocket.connect
                     await send({"type": "websocket.close", "code": 1008})
@@ -103,10 +103,11 @@ class KidsGuard:
 # The words of a polite beginning are written so that only one of them fits at a time: no exponential backtracking.
 
 _EN_NOT = r"(?!(?:do|dont|not|never|no|why|how|what|who|when|where|is|are|was|did|does|should|if)\b)"
-_EN_PLAY = r"(?:§|(?:my|the|our) \w+) (?:wants?|would like|needs?) to (?:play|draw|paint|use (?:it|this|the \w+))"   # "Emma wants to draw"
+_EN_PLAY = r"(?:§|(?:my|the|our) \w+|i|we|mum|mom|mommy|mummy|dad|daddy) (?:wants?|would like|needs?) to (?:play|draw|paint|use (?:it|this|the \w+))"   # "Emma wants to draw"
 _EN_PRE = (rf"(?:(?:hey|hi|hello|ok|okay) {_EN_NOT}\S+ )?(?:(?:hey|hi|hello|ok|okay|alright|jarvis|now|so|and|well|please|just|go ahead and|"
            r"(?:can|could|would|will) (?:you|we)|id like (?:you )?to|(?:i|we) (?:would like|want|need)(?: you)? to|lets|let us|time to|"
-           rf"its time to|(?:its|it is) §s? turn|{_EN_PLAY}) )*")
+           r"its time to|(?:(?:its|it is) )?(?:§s?|my) turn|(?:all|im|i am|were|we are) (?:all )?(?:done|finished)|thats enough(?: for (?:today|now))?|"
+           rf"times up|time is up|{_EN_PLAY}) )*")
 _EN_KM = (r"(?:(?:the|a|my|our|§s?) ){0,2}(?:kids?|kits|kidz|kiddies?|kiddos?|childs?|childrens?) ?(?:safe |friendly )?"
           r"(?:mode|mod|mood)")
 _EN_TAIL = (rf"(?: (?:for |with |as )?§| (?:for|with) (?:\S+ ){{0,3}}?\S+?)??(?: {_EN_PLAY})?"
@@ -141,6 +142,7 @@ _ZH_WHO = rf"(?:§|{_ZH_SOME}{{1,6}}?)(?:妹妹|弟弟|姐姐|姊姊|哥哥)?"
 _ZH_THING = r"(?:平板電腦|平板|手機|電腦|模式|畫面|螢幕|ipad|它)"
 _ZH_PLAY = rf"(?:§|{_ZH_CHILD}|妹妹|弟弟|姐姐|哥哥|女兒|兒子)(?:要|想|想要)(?:來)?(?:玩|用|畫畫|畫圖)(?:了|平板|手機)?"   # 「安安要畫畫」
 _ZH_START = (rf"(?:(?:嘿|嗨|喂|哈囉){_ZH_SOME}{{1,5}}?)?{_ZH_PRE}(?:{_ZH_PLAY}{_ZH_PRE})?"                        # 「嘿，小幫手」
+             rf"(?:{_ZH_THING}(?:給|讓){_ZH_WHO}(?:用|玩)了?{_ZH_PRE})?"                                           # 「平板給安安用，」
              rf"(?:(?:幫|給|替|為|讓|換){_ZH_WHO}{_ZH_PRE})?"                                                     # 「幫安安」
              rf"(?:(?:(?:把|將)(?:這台|這個)?{_ZH_THING}?|(?:這台|這個)?{_ZH_THING}){_ZH_PRE})?")                    # 「把平板」
 _ZH_END = (rf"(?:(?:給|幫){_ZH_WHO})?§?(?:用|玩)?(?:{_ZH_PLAY})?"
@@ -152,7 +154,9 @@ _ZH_ENTER = tuple(p + _ZH_END for p in (
     _ZH_START + _ZH_KM + r"(?:打開|開啟|開起來|啟動|啟用|開)",
     _ZH_PRE + r"(?:(?:幫|給|讓)§)?" + _ZH_KM,
 ))
-_ZH_LEAVE = tuple(r"(?:我是(?:媽媽|爸爸|媽咪|爸比|大人|家長))?" + _ZH_START + p + _ZH_END for p in (
+_ZH_DONE = (r"(?:(?:ok|好|我|我們|我是|換|那)?(?:媽媽|爸爸|媽咪|爸比|大人|家長)?(?:要用平板|要用手機|要用|用|了|好了|夠了|可以了|畫完|玩完|用完|畫好|時間到|"
+            r"不玩|不畫|不用|結束)?了?)")                                                                        # 「我是媽媽，」「畫完了，」
+_ZH_LEAVE = tuple(_ZH_DONE + _ZH_START + p + _ZH_END for p in (
     r"(?:離開|退出|關掉|關閉|關上|關|解除|結束|停止|停用|停掉|取消|跳出|脫離|終止|解鎖|解開|走出|出去|不要|不用|不玩|不要再用|不要用|不再用)"
     r"(?:一下|了)?" + _ZH_KM + r"了?",
     _ZH_KM + _ZH_PRE + r"(?:關掉|關閉|關起來|關上|關|解除|結束|停止|停掉|取消|解鎖|off)(?:一下)?了?",
