@@ -142,8 +142,8 @@ def test_kids_page_has_no_adult_scripts(child):
     body = re.search(r"<body[^>]*>", page).group(0)
     assert 'class="kids"' in body and "Emma" in body
     for x in ("docs.js", "documents.js", "panel.js", "history_tabs.js", "cloud_drive.js", "smart_butler.js"):
-        assert x not in page, x
-    assert "pad.js" in page and "kids.js" in page and "app.js" in page
+        assert f"/{x}" not in page, x
+    assert all(f'src="/static/{x}"' in page for x in ("pad.js", "pad_core.js", "kids.js", "app.js"))
 
 
 def test_name_is_escaped(parent):
