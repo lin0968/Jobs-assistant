@@ -103,12 +103,13 @@ class KidsGuard:
 # The words of a polite beginning are written so that only one of them fits at a time: no exponential backtracking.
 
 _EN_NOT = r"(?!(?:do|dont|not|never|no|why|how|what|who|when|where|is|are|was|did|does|should|if)\b)"
+_EN_PLAY = r"(?:§|(?:my|the|our) \w+) (?:wants?|would like|needs?) to (?:play|draw|paint|use (?:it|this|the \w+))"   # "Emma wants to draw"
 _EN_PRE = (rf"(?:(?:hey|hi|hello|ok|okay) {_EN_NOT}\S+ )?(?:(?:hey|hi|hello|ok|okay|alright|jarvis|now|so|and|well|please|just|go ahead and|"
            r"(?:can|could|would|will) (?:you|we)|id like (?:you )?to|(?:i|we) (?:would like|want|need)(?: you)? to|lets|let us|time to|"
-           r"its time to|(?:its|it is) §s? turn|§ (?:wants|would like|needs) to (?:play|draw|paint|use (?:it|this|the \w+))) )*")
+           rf"its time to|(?:its|it is) §s? turn|{_EN_PLAY}) )*")
 _EN_KM = (r"(?:(?:the|a|my|our|§s?) ){0,2}(?:kids?|kits|kidz|kiddies?|kiddos?|childs?|childrens?) ?(?:safe |friendly )?"
           r"(?:mode|mod|mood)")
-_EN_TAIL = (r"(?: (?:for |with |as )?§| (?:for|with) (?:\S+ ){0,3}?\S+?)??"
+_EN_TAIL = (rf"(?: (?:for |with |as )?§| (?:for|with) (?:\S+ ){{0,3}}?\S+?)??(?: {_EN_PLAY})?"
             r"(?: (?:please|now|right now|right away|thanks|thank you|again|today|for me|ok|okay|jarvis))*")
 _EN_IT = r"(?: (?:it|this|that|everything|(?:the|my|our|this) \w+))?"
 _EN_ENTER = tuple(_EN_PRE + p for p in (
@@ -119,28 +120,30 @@ _EN_ENTER = tuple(_EN_PRE + p for p in (
     r"§ (?:wants|needs|would like) )?" + _EN_KM + r"(?: on)?" + _EN_TAIL,
     r"(?:let § (?:use|have|play(?: in)?)|§ (?:wants|would like|needs) to (?:use|have|start|play(?: in| with)?|go (?:in)?to)) " + _EN_KM + _EN_TAIL,
 ))
-_EN_LEAVE = tuple(r"(?:(?:can|could|may) i )?" + _EN_PRE + p for p in (
+_EN_LEAVE = tuple(r"(?:(?:(?:this is|its|im|i am) (?:\w+ )?(?:mum|mom|mommy|mummy|mama|dad|daddy|papa|parent|grown ?up|adult) )?"
+                  r"(?:(?:can|could|may) i )?)" + _EN_PRE + p for p in (
     r"(?:exit|leave|quit|stop|end|finish|close|disable|deactivate|cancel|unlock|escape|remove|stop using|turn off|switch off|shut off|"
     r"shut down|exit from|no more|(?:(?:get|go|come|let|take|bring)(?: me| us| it| this)?) out of|"
     r"(?:im|i am|were|we are) (?:done|finished|through) with) " + _EN_KM + _EN_TAIL,
     r"(?:turn|switch|shut) " + _EN_KM + r" off" + _EN_TAIL,
     _EN_KM + r" off" + _EN_TAIL,
+    r"(?:i|we) dont (?:want|need) " + _EN_KM + r" (?:any ?more|any longer)",
     rf"(?:(?:switch|change|go|turn|get|return|come|bring|take|put|set)(?: me| us|{_EN_IT}) )?(?:back )?(?:(?:in)?to |in )?(?:the )?"
     r"(?:normal|regular|standard|adults?|parents?|grown ?ups?) mode" + _EN_TAIL,
 ))
 
-_ZH_PRE = (r"(?:嘿|嗨|喂|哈囉|賈維斯|好|好的|ok|okay|hey|hi|那|就|現在|馬上|立刻|直接|快|快點|先|再|來|請|麻煩|拜託|幫忙|幫我|幫我們|給我|"
-           r"可不可以|可以|能不能|能|可否|我|我們|你|要|想|please)*")
+_ZH_PRE = (r"(?:嘿|嗨|喂|哈囉|賈維斯|好|好的|ok|okay|hey|hi|jarvis|那|就|現在|馬上|立刻|直接|快|快點|先|再|來|請|麻煩|拜託|幫忙|幫我|幫我們|"
+           r"給我|可不可以|可以|能不能|能|可否|我|我們|你|要|想|please)*")
 _ZH_CHILD = r"(?:小朋友|小孩|小孩子|孩子|兒童|幼兒|寶寶|小寶貝)(?:們)?"
 _ZH_KM = (rf"(?:§的?)?(?:(?:kids?|kidz|childrens?|{_ZH_CHILD})(?:安全|專用|鎖定)?的?|(?:給|讓)?{_ZH_CHILD}(?:專用|使用|用|玩)的?)(?:模式|mode)")
 _ZH_SOME = r"(?:(?!不|別|什麼|怎|誰|哪|離|退|關|解).)"            # a character of a name that is not in the list
 _ZH_WHO = rf"(?:§|{_ZH_SOME}{{1,6}}?)(?:妹妹|弟弟|姐姐|姊姊|哥哥)?"
 _ZH_THING = r"(?:平板電腦|平板|手機|電腦|模式|畫面|螢幕|ipad|它)"
-_ZH_START = (rf"(?:(?:嘿|嗨|喂|哈囉){_ZH_SOME}{{1,5}}?)?{_ZH_PRE}"                                                 # 「嘿，小幫手」
-             rf"(?:(?:§|{_ZH_CHILD}|妹妹|弟弟|姐姐|哥哥|女兒|兒子)(?:要|想|想要)(?:玩|用|畫畫|畫圖)(?:了|平板|手機)?{_ZH_PRE})?"   # 「安安要玩，」
-             rf"(?:(?:幫|給|替|為|讓){_ZH_WHO}{_ZH_PRE})?"                                                        # 「幫安安」
+_ZH_PLAY = rf"(?:§|{_ZH_CHILD}|妹妹|弟弟|姐姐|哥哥|女兒|兒子)(?:要|想|想要)(?:來)?(?:玩|用|畫畫|畫圖)(?:了|平板|手機)?"   # 「安安要畫畫」
+_ZH_START = (rf"(?:(?:嘿|嗨|喂|哈囉){_ZH_SOME}{{1,5}}?)?{_ZH_PRE}(?:{_ZH_PLAY}{_ZH_PRE})?"                        # 「嘿，小幫手」
+             rf"(?:(?:幫|給|替|為|讓|換){_ZH_WHO}{_ZH_PRE})?"                                                     # 「幫安安」
              rf"(?:(?:(?:把|將)(?:這台|這個)?{_ZH_THING}?|(?:這台|這個)?{_ZH_THING}){_ZH_PRE})?")                    # 「把平板」
-_ZH_END = (rf"(?:(?:給|幫){_ZH_WHO})?§?(?:用|玩)?"
+_ZH_END = (rf"(?:(?:給|幫){_ZH_WHO})?§?(?:用|玩)?(?:{_ZH_PLAY})?"
            r"(?:吧|喔|哦|啊|啦|囉|嘍|嘛|一下|謝謝|謝謝你|感謝|拜託|麻煩|麻煩你|好嗎|好不好|可以嗎|行嗎|please|now)*")
 _ZH_ENTER = tuple(p + _ZH_END for p in (
     _ZH_START +
@@ -149,7 +152,7 @@ _ZH_ENTER = tuple(p + _ZH_END for p in (
     _ZH_START + _ZH_KM + r"(?:打開|開啟|開起來|啟動|啟用|開)",
     _ZH_PRE + r"(?:(?:幫|給|讓)§)?" + _ZH_KM,
 ))
-_ZH_LEAVE = tuple(_ZH_START + p + _ZH_END for p in (
+_ZH_LEAVE = tuple(r"(?:我是(?:媽媽|爸爸|媽咪|爸比|大人|家長))?" + _ZH_START + p + _ZH_END for p in (
     r"(?:離開|退出|關掉|關閉|關上|關|解除|結束|停止|停用|停掉|取消|跳出|脫離|終止|解鎖|解開|走出|出去|不要|不用|不玩|不要再用|不要用|不再用)"
     r"(?:一下|了)?" + _ZH_KM + r"了?",
     _ZH_KM + _ZH_PRE + r"(?:關掉|關閉|關起來|關上|關|解除|結束|停止|停掉|取消|解鎖|off)(?:一下)?了?",
@@ -194,6 +197,8 @@ def parse_kids_mode(text: str, names: Iterable[str] = ()) -> tuple[str, str | No
     t = _plain(text, zh)
     if len(t) > (60 if zh else 120):
         return None
+    if twice := re.fullmatch(r"(.+?)\1+" if zh else r"(.+?)(?: \1)+", t):   # said again because nothing happened
+        t = twice[1]
     for name in sorted(names, key=len, reverse=True):
         n = _plain(name, zh)
         if not n:

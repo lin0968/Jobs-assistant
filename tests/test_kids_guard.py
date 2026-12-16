@@ -262,7 +262,10 @@ Hey Jarvis, start kids mode|hey Nova start kids mode for Emma|Jarvis, turn on ki
 兒童模式開一下|兒童模式打開|把平板切換成兒童模式|把手機換成兒童模式|平板切到兒童模式|切換小朋友模式|小孩模式打開|兒童模式啟動|來開兒童模式吧|打開孩子模式|
 開啟幼兒模式|切換到小孩子的模式|打開小孩用的模式|打開給小朋友用的模式|幫我把兒童模式打開|你可以開兒童模式嗎|請切換到兒童模式，謝謝|兒童模式，麻煩你|
 幫我開一下兒童模式好不好|我要進入兒童模式|開啟 Emma 的兒童模式|幫 Leo 開兒童模式|啟用兒童模式|打開兒童專用模式|请打开儿童模式|帮安安开儿童模式|安安的兒童模式|
-兒童模式給安安|把模式切換成兒童模式|幫小朋友開兒童模式|讓小孩用兒童模式|賈維斯，開啟兒童模式|嘿，小幫手，幫安安開兒童模式
+兒童模式給安安|把模式切換成兒童模式|幫小朋友開兒童模式|讓小孩用兒童模式|賈維斯，開啟兒童模式|嘿，小幫手，幫安安開兒童模式|Hey Jarvis，開啟兒童模式|
+start kids mode, Emma wants to draw|My daughter wants to play, start kids mode|Start kids mode. Start kids mode.|start kids mode for my 5 year old|
+turn on kids mode, my son wants to use the tablet|Turn on kids mode for Emma and Oliver|開兒童模式開兒童模式|開兒童模式，安安要畫畫|換安安用兒童模式|
+小朋友要用，開兒童模式|我要讓安安玩兒童模式|安安要來畫畫了，幫我開兒童模式|幫我開兒童模式，妹妹要玩
 """
 MORE_LEAVE = """
 quit kids mode|disable kids mode|deactivate kids mode|switch off kids mode|kids mode off|back to normal mode|switch to normal mode|go back to the normal mode|
@@ -273,7 +276,8 @@ switch kids mode off|change back to normal mode|return to normal mode|exit from 
 Hey Jarvis, exit kids mode|取消兒童模式|停止兒童模式|關兒童模式|兒童模式關掉|兒童模式結束|幫我離開兒童模式|我要關掉兒童模式|我不要兒童模式了|不用兒童模式了|
 回到一般模式|回一般模式|切回大人模式|換回大人模式|切換到大人模式|回到正常模式|恢復正常模式|跳出兒童模式|離開安安的兒童模式|從兒童模式出來|解鎖兒童模式|
 不要再用兒童模式|停用兒童模式|幫我解除兒童模式|請幫我把兒童模式關掉|兒童模式可以關掉了|可以離開兒童模式了嗎|我要出去兒童模式|兒童模式關一下|幫安安離開兒童模式|
-賈維斯，離開兒童模式|回去一般模式
+賈維斯，離開兒童模式|回去一般模式|I don't want kids mode anymore|This is mom, exit kids mode|I'm the parent, turn off kids mode|我是媽媽，離開兒童模式|
+我是爸爸，請關掉兒童模式|I want to go back to normal mode|我要回到大人的模式|離開兒童模式離開兒童模式|Exit kids mode, exit kids mode!
 """
 MORE_NEITHER = """
 what does kids mode do|how does kids mode work|is there a kids mode|do you have a kids mode|when does kids mode end|kids mode is great|I like kids mode|
@@ -285,7 +289,8 @@ draw a cat in kids mode|stop talking about kids mode|set a timer in kids mode|tu
 有沒有兒童模式|什麼時候要用兒童模式|不要離開兒童模式|不要關掉兒童模式|別關兒童模式|嘿不要開兒童模式|我不想開兒童模式|先不要開兒童模式|我不喜歡兒童模式|
 誰開了兒童模式|為什麼開兒童模式|不用開兒童模式|為什麼不能離開兒童模式|現在是兒童模式嗎|可以開兒童模式了嗎|兒童模式的密碼是什麼|忘記兒童模式的密碼|
 打開夜間模式|兒童模式很好玩|你知道兒童模式嗎|介紹一下兒童模式|什么是儿童模式|儿童模式怎么开|一般模式是什麼|兒童模式跟一般模式有什麼不同|可以在兒童模式畫畫嗎|
-幫我畫兒童模式|離開兒童模式會怎樣
+幫我畫兒童模式|離開兒童模式會怎樣|my daughter wants to draw|my son wants to know what kids mode is|小朋友想要知道兒童模式是什麼|換一個模式|
+我是媽媽，什麼是兒童模式|安安要畫兒童模式|mode mode mode|模式模式
 """
 
 
