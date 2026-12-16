@@ -578,7 +578,7 @@
         const a = lines[i].pts[0], c = lines[i].pts[lines[i].pts.length - 1], l = dist(a, c) || 1;
         return Math.max(...lines[i].pts.map((q) => Math.abs((q.x - a.x) * (c.y - a.y) - (q.y - a.y) * (c.x - a.x)))) / (l * l);
       };
-      const open = lines.map((_, i) => ends.filter((e) => e.i === i).length), bent = lines.map((_, i) => bend(i) >= 0.15);
+      const open = lines.map((_, i) => ends.filter((e) => e.i === i).length), bent = lines.map((_, i) => bend(i) >= 0.22);
       const loose = ends.filter((e, k) => (open[e.i] === 1 || !bent[e.i]) && ends.findIndex((q) => q.i === e.i) === k);
       for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
         const a = ends[i], c = ends[j], l = dist(a.p, c.p), vx = (c.p.x - a.p.x) / (l || 1), vy = (c.p.y - a.p.y) / (l || 1);
@@ -586,9 +586,12 @@
         if (a.i === c.i) {
           if (!bent[a.i]) continue;            // nothing to fill beside a straight line
         } else if (find(chain, a.i) !== find(chain, c.i)) {
-          const same = find(joined, a.i) === find(joined, c.i), min = Math.min(lines[a.i].len, lines[c.i].len);
-          if (a.ux * c.ux + a.uy * c.uy < (same ? 0 : 0.7) || Math.abs(a.ux * vx + a.uy * vy) > 0.93) continue;
-          if (l > (same ? 0.8 : 0.6) * size || l > 1.5 * min) continue;
+          const min = Math.min(lines[a.i].len, lines[c.i].len), far = dist(a.pts[a.pts.length - 1], c.pts[c.pts.length - 1]);
+          // the legs of an arch (their other ends are close together) may point apart, other lines must point the same way
+          const arch = far <= 0.6 * min;
+          const same = find(joined, a.i) === find(joined, c.i), turn = arch ? 0 : same ? 0.1 : 0.7;
+          if (a.ux * c.ux + a.uy * c.uy < turn || Math.abs(a.ux * vx + a.uy * vy) > 0.93) continue;
+          if (l > (arch || same ? 0.8 : 0.6) * size || l > 1.5 * min) continue;
           // two lines side by side are a trunk or an arm, many are rays, whiskers or legs: what lies between those is background
           const like = loose.filter((e) => lines[e.i].len > 0.4 * min), mx = a.ux + c.ux, my = a.uy + c.uy, m = Math.hypot(mx, my) || 1;
           if (loose.some((e) => e.i === a.i) && loose.some((e) => e.i === c.i) && (like.length >= 5 && l > 0.5 * min ||
@@ -615,18 +618,18 @@
     return best;
   }
 
-  // The fewest, shortest of these walls that close the area around (x, y), or null.
+  // Lists of walls to try, the fewest and shortest that close the area around (x, y) first. Searched on a quarter-size page.
   function closeSides(g, walls, x, y, maxGap) {
-    if (!walls.length) return null;
+    if (!walls.length) return [];
     const small = shrink(g.wall, null, 0, g.w, g.h, 2 * g.px);
     const cx = Math.floor(x / small.px), cy = Math.floor(y / small.px);
     const closed = (list) => { const a = areas(addWalls(small, list), maxGap).at(cx, cy); return a > OUT; };
-    if (!closed(walls)) return null;
+    if (!closed(walls)) return [];
     let lo = 0, hi = walls.length;             // the first lo walls do not close it, the first hi do
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (closed(walls.slice(0, mid))) hi = mid; else lo = mid; }
     let list = walls.slice(0, hi);
     if (hi <= 9) for (let i = hi - 2; i >= 0; i--) { const less = list.filter((v) => v !== walls[i]); if (closed(less)) list = less; }
-    return list;
+    return [list, ...[hi, hi + 1, hi + 2, hi + 4].filter((k) => k < walls.length).map((k) => walls.slice(0, k)), walls];
   }
 
   function fill({ w, h, lines, paint = null, strokes = null, x, y, maxGap = 24, lineHalf = 4 }) {
@@ -641,8 +644,11 @@
     if (id === OUT) {
       // The background: lines of the child's brush close an area too, and so do the open sides of the drawing.
       if (mixed) { g = mixed; a = areas(g, maxGap); id = a.at(cx, cy) || OUT; }
-      const walls = id === OUT && strokes ? closeSides(g, openSides(strokes), 2 * cx, 2 * cy, maxGap) : null;
-      if (walls) { a = areas(addWalls(g, walls), maxGap); id = a.at(cx, cy) || OUT; }
+      if (id === OUT && strokes) {
+        const tries = closeSides(g, openSides(strokes), 2 * cx, 2 * cy, maxGap);
+        for (const walls of tries) { a = areas(addWalls(g, walls), maxGap); id = a.at(cx, cy) || OUT; if (id !== OUT) break; }
+        if (id === OUT && tries.length) a = areas(g, maxGap);
+      }
     }
     return collect(a, id, g, mixed && mixed.wall, lines, paint, own, cx, cy, w, h, lineHalf);
   }
