@@ -277,15 +277,20 @@
     if (!d.body) { d.addEventListener("DOMContentLoaded", boot, { once: true }); return; }
     if (d.body.classList.contains("kids")) S.child = parseChild(d.body.getAttribute("data-child") || "");
     listenTabs();
-    win.addEventListener("pageshow", (e) => { if (e.persisted) verify(); });
+    win.addEventListener("pageshow", (e) => { if (e.persisted) verify(true); });
+    d.addEventListener("visibilitychange", () => { if (!d.hidden) verify(false); });
     if (S.child) lockDown();
   }
-  // A page brought back by the Back button may be from before Kids mode started (or ended).
-  async function verify() {
+  // A page brought back by the Back button, or a tab that a tablet had frozen (it misses the channel's message), may be
+  // from before Kids mode started or ended: ask the server which page fits.
+  async function verify(back) {
+    if (S.leaving) return;
     let r;
     try { r = await api("GET", "/api/kids"); } catch { return; }   // offline: the server still refuses everything else
-    if (r.status === 401) toLogin();
+    if (S.leaving) return;
+    if (r.status === 401) { if (back || S.child) toLogin(); }      // else app.js deals with the end of the session
     else if (r.ok && !!r.data.active !== !!S.child) reload();
+    else if (r.ok && S.child) Object.assign(S.child, parseChild(r.data.active));
   }
 
   // Start Kids mode for a child (voice command through app.js, or the button in the parents' tab; `el` shows a problem).
@@ -333,7 +338,6 @@
     S.lastInput = S.lastPing = Date.now();
     for (const ev of ["pointerdown", "keydown"]) on(ev, () => { S.lastInput = Date.now(); });
     win.setInterval(ping, 30000);
-    d.addEventListener("visibilitychange", () => { if (!d.hidden) ping(); });
     S.lock = h("button", { type: "button", id: "vvKidsLock", class: "vvk-lock", onclick: () => askPin() }, icon("lock"));
     d.body.append(S.lock);
     refreshTexts();
@@ -431,7 +435,7 @@
     const key = (k, cls, label) => (pad.keys[k] = h("button", { type: "button", class: `vvk-key ${cls}`, "data-key": k, onclick: () => press(k) }, label));
     pad.grid = h("div", { class: "vvk-keys" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) => key(n, "", n)),
       key("back", "vvk-key-back", icon("back")), key("0", "", "0"), key("ok", "vvk-key-ok", ""));
-    pad.pw = h("input", { type: "password", id: "vvkPw", autocomplete: "new-password", maxLength: 200 });   // "new": no autofill
+    pad.pw = h("input", { type: "password", id: "vvkPw", autocomplete: "one-time-code", maxLength: 200 });   // no saved password, no "strong password" on iPad
     pad.pwL = h("label", { for: "vvkPw" });
     pad.pwOk = h("button", { type: "submit", class: "primary vvk-tap" });
     pad.form = h("form", { class: "vvk-pw", noValidate: true, onsubmit: (e) => { e.preventDefault(); press("ok"); } }, pad.pwL, pad.pw, pad.pwOk);

@@ -23,7 +23,7 @@ body.kids .pad::after { content: ""; grid-area: close; width: 48px; }
   border-radius: 22px; background: var(--panel); color: var(--text); box-shadow: 0 10px 34px rgba(28, 38, 74, .35); }
 .vvk-music .mc-frame { pointer-events: none; }
 .vvk-music .mc-others, .vvk-music .mc-queue, .vvk-music .mc-sub, .vvk-music .mc-open { display: none !important; }
-.vvk-music .mc-title { -webkit-line-clamp: 1; line-clamp: 1; padding-right: 2.4rem; }
+.vvk-music .mc-title { -webkit-line-clamp: 1; line-clamp: 1; }
 .vvk-music .mc-actions { flex-wrap: nowrap; gap: 6px; }
 .vvk-music .mc-btn { min-height: 48px; min-width: 48px; justify-content: center; }
 .vvk-music .mc-btn:not(.mc-play) .ml { display: none; }
@@ -40,7 +40,7 @@ body.kids .vvk-music .mc-frame, body.kids iframe { pointer-events: none; }
   background: var(--panel); touch-action: manipulation; }
 .vvk-pin h2 { margin: 0; padding: 0 2.6rem; font-size: 1.35rem; text-align: center; }
 .vvk-pin-sub { margin: 0; color: var(--muted); font-size: .95rem; text-align: center; text-wrap: balance; }
-.vvk-dots { display: flex; gap: .7rem; padding: .6rem 0 .1rem; min-height: 2.1rem; align-items: center; }
+.vvk-dots { display: flex; gap: .7rem; padding: .6rem 0 .1rem; min-height: 2.1rem; align-items: center; justify-content: center; }
 .vvk-dots i { width: 1.05rem; height: 1.05rem; border-radius: 50%; border: 2px solid var(--muted); }
 .vvk-dots i.on { background: var(--accent); border-color: var(--accent); }
 .vvk-pin-msg { margin: 0; min-height: 1.5rem; font-weight: 600; font-size: .95rem; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -153,6 +153,9 @@ body.kids .vvk-music .mc-frame, body.kids iframe { pointer-events: none; }
 .vvk-toast { position: fixed; z-index: 60; left: 50%; bottom: calc(24px + var(--safe-b, 0px)); transform: translateX(-50%); margin: 0; max-width: min(520px, 92vw);
   padding: .8rem 1.2rem; border-radius: 16px; background: #2b3550; color: #fff; font-weight: 600; box-shadow: 0 8px 28px #0006; }
 
+/* pressed: a shade instead of the browser's grey box around a tapped element */
+.vvk, .vvk-pin, .vvk-view, .vvk-music { -webkit-tap-highlight-color: transparent; }
+.vvk button:active, .vvk-pin button:active, .vvk-view button:active, .vvk-music button:active { filter: brightness(.92); }
 @media (prefers-color-scheme: dark) { .vvk-lock { color: #aab4cf; } .vvk-start .vvk-ava { background: #ffffffd9; } }
 
 /* ---------- smaller windows: the same steps as the pad's own layouts (pad.css) ---------- */
@@ -170,7 +173,7 @@ body.kids .vvk-music .mc-frame, body.kids iframe { pointer-events: none; }
   .vvk-pin { width: min(620px, calc(100vw - 16px)); }
   .vvk-pin-card { display: grid; grid-template-columns: 1fr auto; grid-template-rows: 1fr auto auto auto auto 1fr; gap: .25rem 1.2rem; padding: .7rem 3.6rem .7rem 1rem; }
   .vvk-pin-card > * { grid-column: 1; }
-  .vvk-pin h2 { padding: 0; grid-row: 2; } .vvk-pin-sub { grid-row: 3; } .vvk-dots { grid-row: 4; } .vvk-pin-msg { grid-row: 5; } .vvk-link { grid-row: 6; align-self: start; }
+  .vvk-pin h2 { padding: 0; grid-row: 2; } .vvk-pin-sub { grid-row: 3; } .vvk-dots { grid-row: 4; } .vvk-pin-msg { grid-row: 5; } .vvk-link { grid-row: 6; align-self: start; justify-self: center; }
   .vvk-pin .vvk-keys { grid-column: 2; grid-row: 1 / -1; grid-template-columns: repeat(3, 72px); gap: 6px; } .vvk-key { height: 64px; }
   .vvk-pin .vvk-pw { grid-column: 2; grid-row: 1 / -1; align-self: center; width: 280px; }
   .vvk-pin[data-mode="pw"] { margin-top: 8px; }
