@@ -68,7 +68,7 @@ def clean_pin(pin: Any) -> str:
 
 def pin_problem(pin: str) -> str | None:
     if not _PIN.fullmatch(pin):
-        return "The PIN needs 4 to 8 digits. 密碼需要 4 到 8 個數字。"
+        return "The PIN needs 4 to 8 digits. 家長密碼需要 4 到 8 個數字。"
     steps = {(int(b) - int(a)) % 10 for a, b in zip(pin, pin[1:])}
     if steps in ({0}, {1}, {9}):   # 0000, 1234, 4321 (also 7890, 0987)
         return ("That PIN is too easy to guess (like 0000 or 1234). Please choose another one. "

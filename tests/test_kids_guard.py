@@ -4,10 +4,12 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from conftest import PASSWORDS, login
 from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocketDisconnect
 
 import vv.server as server
-from vv.kids.guard import KidsGuard, active, allowed_request, parse_kids_mode
+from vv.kids.guard import REFUSED as REFUSAL, KidsGuard, active, allowed_request, parse_kids_mode
 from vv.kids.store import KidsStore
 
 NOTHING = {"id": "a", "music": False, "save": False}
@@ -315,3 +317,39 @@ def test_no_input_is_slow():
             parse_kids_mode((w * 100)[:56 if not w.isascii() else 108] + end, [*NAMES, "a", "我"])
             worst = max(worst, time.perf_counter() - t0)
     assert worst < 0.25    # about 0.02 s on a free CPU
+
+
+# ---------------------------------------------------------------- the real server, once Kids mode is wired into it
+
+@pytest.mark.skipif(not hasattr(server.S, "kids"), reason="Kids mode is not wired into vv/server.py in this branch")
+def test_every_route_of_the_real_server_with_a_locked_session(app_client):
+    """A real request to every route: what the lists refuse gets the refusal of the guard, the rest reaches its route."""
+    c = app_client
+    login(c)
+    assert c.post("/api/kids/pin", json={"password": PASSWORDS["alice"], "pin": "2580"}).status_code == 200
+    pid = c.post("/api/kids/profiles", json={"name": "Emma"}).json()["profile"]["id"]
+    assert c.post("/api/kids/enter", json={"profile": pid}).status_code == 200
+    refused = 0
+    for method, path in routes_of(server.app):
+        key = f"{method} {re.sub(r'{[^}]*}', '{}', path)}"
+        url = re.sub(r"\{[^}]*\}", "0123456789abcdef", re.sub(r"\{name\}", "app.js", re.sub(r"\{[^}]*:path\}", "dist/app.js", path)))
+        blocked = key not in _list(ALLOWED)
+        if method == "WEBSOCKET":
+            try:
+                with c.websocket_connect(f"wss://testserver{url}", headers={"origin": "https://testserver"}):
+                    assert not blocked, key
+            except WebSocketDisconnect as e:
+                assert blocked and e.code == 1008, key
+            continue
+        r = c.request(method, url, follow_redirects=False, **({"json": {}} if method == "POST" else {}))
+        if blocked:
+            refused += 1
+            assert r.status_code == 403 and r.json() == {"error": REFUSAL, "kids": True}, key
+            assert r.headers["content-security-policy"] and r.headers["cache-control"] == "no-store", key
+        else:
+            assert r.status_code != 403, (key, r.status_code)
+    assert refused > 40 and c.get("/api/kids").json()["active"]["id"] == pid
+    login(c)                                                           # a new login on this device
+    assert c.get("/api/kids").json()["active"]["id"] == pid and c.get("/api/me").status_code == 403
+    assert c.post("/api/kids/leave", json={"pin": "2580"}).status_code == 200
+    assert c.get("/api/me").status_code == 200 and c.get("/api/kids").json()["active"] is None
