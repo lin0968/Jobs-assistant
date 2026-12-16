@@ -52,6 +52,10 @@ EXCLUDED = frozenset((
     "rifle", "cannon", "sword", "knife", "axe", "syringe", "skull", "jail", "wine bottle", "wine glass", "lighter",
     "matches", "underwear", "animal migration", "camouflage", "squiggle", "stitches", "line", "goatee"))
 
+# Single drawings that must never come back, whatever is sampled or ranked again (found in the visual review: a slur written
+# on a stop sign, a hate symbol).
+BLOCKED_IDS = frozenset(("4800065572962304", "5233876244889600"))
+
 MAX_TOTAL_BYTES = 1_000_000_000  # hard stop for all downloads together
 PER_CATEGORY = 20
 CANDIDATES = 40
@@ -510,10 +514,10 @@ def cmd_pack(args) -> None:
             if p.get("drop_category") or len(keep) < 5:
                 dropped.append(cat)
                 continue
-            result[cat] = [cands[i - 1] for i in keep[:PER_CATEGORY]]
+            result[cat] = [c for c in (cands[i - 1] for i in keep) if c["id"] not in BLOCKED_IDS][:PER_CATEGORY]
         else:
             cands = json.loads((CACHE / "candidates" / f"{slug(cat)}.json").read_text(encoding="utf-8"))
-            result[cat] = cands[:PER_CATEGORY]
+            result[cat] = [c for c in cands if c["id"] not in BLOCKED_IDS][:PER_CATEGORY]
             automatic.append(cat)
     body = json.dumps({"version": 1, "source": SOURCE, "categories": result}, separators=(",", ":")).encode()
     ASSET.parent.mkdir(parents=True, exist_ok=True)
