@@ -11,15 +11,16 @@ Steps (run with python -I, the downloaded files are untrusted data and are only 
   build_doodles.py sheets           contact sheets (PNG) + index.json for a visual review
   build_doodles.py pack [--picks D] write the asset, from the reviewers' picks or the automatic top 20
 
-`rank --classifier` also trains a small CPU network on all categories (about two minutes) and prefers
+`rank --classifier` also trains a small CPU network on all categories (about five minutes) and prefers
 drawings that it recognises as their own category.
 """
 from __future__ import annotations
 
 import os
 
-for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ.setdefault(_name, "1")  # one thread per worker process
+os.environ.setdefault("OMP_NUM_THREADS", "1")  # one thread per worker process
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 import argparse
 import concurrent.futures as cf
@@ -54,7 +55,7 @@ EXCLUDED = frozenset((
 MAX_TOTAL_BYTES = 1_000_000_000  # hard stop for all downloads together
 PER_CATEGORY = 20
 CANDIDATES = 40
-PROCESSES = 24
+PROCESSES = 8  # the development pod shows 48 CPUs, but its quota is about five
 
 # Review order of the contact sheets: what children ask for most comes first; the rest follows by name.
 REVIEW_ORDER = """
@@ -67,7 +68,7 @@ sun,moon,star,rainbow,cloud,flower,tree,rain,lightning,snowflake,snowman,mountai
 apple,banana,strawberry,grapes,watermelon,pineapple,pear,carrot,ice cream,cake,birthday cake,cookie,donut,pizza,
 hamburger,hot dog,lollipop,popsicle,sandwich,bread,broccoli,
 house,castle,crown,angel,face,smiley face,soccer ball,basketball,baseball,drums,guitar,piano,
-door,bed,chair,table,couch,bathtub,book,pencil,crayon,umbrella,balloon,candle,key,clock,cup,teapot,
+door,bed,chair,table,couch,bathtub,book,pencil,crayon,umbrella,candle,key,clock,cup,teapot,
 eye,nose,mouth,ear,hand,foot,finger,arm,leg,tooth,
 hat,shoe,sock,pants,t-shirt,sweater,jacket,shorts,bowtie,belt,necklace,bracelet,purse,backpack,eyeglasses,helmet,
 circle,square,triangle,hexagon,octagon,diamond,zigzag,
@@ -247,6 +248,42 @@ def measure(strokes: list) -> list[float]:
             enclosed(strokes, w, h)]
 
 
+def loose_ends(strokes: list) -> float:
+    """Share of the ends of the longer strokes that touch nothing: unfinished outlines, a door without a side."""
+    lines = []
+    for k, s in enumerate(strokes):
+        p = np.stack([np.asarray(s[0], float), np.asarray(s[1], float)], 1)
+        if len(p) < 2:
+            continue
+        cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+        if cum[-1] < 1:
+            continue
+        t = np.linspace(0, cum[-1], max(2, int(cum[-1] / 4) + 1))
+        lines.append((np.stack([np.interp(t, cum, p[:, 0]), np.interp(t, cum, p[:, 1])], 1), np.full(len(t), k), t))
+    if not lines:
+        return 1.0
+    pts, owner, along = (np.concatenate([ln[i] for ln in lines]) for i in range(3))
+    ends = loose = 0
+    for q, k, t in lines:
+        if t[-1] < 25:  # eyes, dots, other small details
+            continue
+        for e, te in ((q[0], 0.0), (q[-1], t[-1])):
+            other = (owner != k[0]) | (np.abs(along - te) > 30)
+            ends += 1
+            loose += not (other.any() and float(((pts[other] - e) ** 2).sum(1).min()) < 100)
+    return loose / max(ends, 1)
+
+
+def areas(strokes: list) -> int:
+    """Number of separate areas to colour (a house with a door and a window has more than an empty one)."""
+    img = paint(strokes, 280, 12, 4, aa=False)
+    free = (img == 0).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(free, connectivity=4)
+    outside = int(np.argmax([stats[i, cv2.CC_STAT_LEFT] == 0 and stats[i, cv2.CC_STAT_TOP] == 0 and
+                             stats[i, cv2.CC_STAT_WIDTH] == 280 for i in range(n)]))
+    return sum(1 for i in range(1, n) if i != outside and stats[i, cv2.CC_STAT_AREA] >= 90)
+
+
 def features(cat: str) -> tuple[str, int]:
     cv2.setNumThreads(1)
     rows = load(cat, 2400)
@@ -267,7 +304,7 @@ def cmd_classify(args) -> None:
     from torch import nn
     import torch.nn.functional as F
 
-    torch.set_num_threads(PROCESSES)
+    torch.set_num_threads(args.threads)
     torch.manual_seed(1)
     cats = categories()
     data = [np.load(CACHE / "features" / f"{slug(c)}.npz", allow_pickle=False)["rasters"] for c in cats]
@@ -275,10 +312,10 @@ def cmd_classify(args) -> None:
     x = torch.from_numpy(np.concatenate([d[:n_train] for d in data]))
     y = torch.from_numpy(np.concatenate([np.full(min(n_train, len(d)), i) for i, d in enumerate(data)]))
     net = nn.Sequential(
-        nn.Conv2d(1, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(), nn.MaxPool2d(2),
-        nn.Conv2d(32, 64, 3, padding=1), nn.BatchNorm2d(64), nn.ReLU(), nn.MaxPool2d(2),
-        nn.Conv2d(64, 128, 3, padding=1), nn.BatchNorm2d(128), nn.ReLU(), nn.MaxPool2d(2),
-        nn.Flatten(), nn.Linear(2048, 256), nn.ReLU(), nn.Dropout(0.2), nn.Linear(256, len(cats)))
+        nn.Conv2d(1, 32, 5, stride=2, padding=2), nn.BatchNorm2d(32), nn.ReLU(),
+        nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.BatchNorm2d(64), nn.ReLU(),
+        nn.Conv2d(64, 96, 3, padding=1), nn.BatchNorm2d(96), nn.ReLU(), nn.MaxPool2d(2),
+        nn.Flatten(), nn.Linear(1536, 256), nn.ReLU(), nn.Dropout(0.1), nn.Linear(256, len(cats)))
     net = net.to(memory_format=torch.channels_last)
     batch = 512
     steps = args.epochs * (len(x) // batch)
@@ -297,7 +334,7 @@ def cmd_classify(args) -> None:
             if step < steps - 1:
                 sched.step()
             step += 1
-            if step % 200 == 0:
+            if step % 100 == 0:
                 log(f"  step {step}/{steps} loss {loss.item():.2f} {time.time() - t0:.0f} s")
             if step >= steps or time.time() - t0 >= args.seconds:
                 break
@@ -351,21 +388,27 @@ def rank(cat: str) -> tuple[str, int, float]:
     k = min(40, len(idx) - 1)
     dens = pct(np.partition(sim, -k, axis=1)[:, -k:].mean(1))
     detail = 0.5 * pct(ink[idx]) + 0.5 * pct(n[idx])
-    detail = 1 - np.abs(detail - 0.65) / 0.65
+    detail = 1 - np.abs(detail - 0.8) / 0.8  # more detail than the median
     c = closed[idx]
     top = np.percentile(c, 85)
     weight = float(np.clip(np.median(c) / 0.10, 0, 1))  # no meaning for rain, a fence or a rake
     colour = np.clip(c / max(top, 1e-3), 0, 1)
     jitter = 0.5 * pct(rough[idx]) + 0.5 * pct(turns[idx] / np.maximum(n[idx], 1))
-    score = 1.0 * dens + 0.5 * detail + 0.6 * weight * colour - 0.5 * np.clip((jitter - 0.5) / 0.5, 0, 1)
+    score = dens + 0.7 * detail + 0.5 * weight * colour - 0.5 * np.clip((jitter - 0.5) / 0.5, 0, 1)
+    score -= 0.3 * np.clip((pct(scribble[idx]) - 0.6) / 0.4, 0, 1)
     probs = CACHE / "probs" / f"{slug(cat)}.npy"
     if probs.exists():
-        lp = np.load(probs, allow_pickle=False)[idx]
-        score += 1.0 * pct(lp) + 0.5 * np.exp(lp) - 0.5 * dens
-    order = np.argsort(-score, kind="stable")
+        # Above 0.9 a drawing is simply recognisable; from there on the other criteria decide.
+        lp = np.minimum(np.load(probs, allow_pickle=False)[idx], np.log(0.9))
+        score += 0.7 * pct(lp) + 0.7 * np.exp(lp) - 0.5 * dens
+    order = np.argsort(-score, kind="stable")[:450]
+    score[order] -= 0.7 * pct(np.array([loose_ends(rows[idx[i]][1]) for i in order]))
+    count = np.array([areas(rows[idx[i]][1]) for i in order])
+    score[order] += 0.9 * pct(np.minimum(count, np.percentile(count, 92)))
+    order = order[np.argsort(-score[order], kind="stable")]
     chosen: list[int] = []
-    for limit in (0.86, 0.90, 0.94, 0.97, 1.01):
-        for i in order:
+    for limit, depth in ((0.87, 160), (0.91, 240), (0.95, 320), (1.01, 450)):  # variety, but not at any price
+        for i in order[:depth]:
             if len(chosen) >= CANDIDATES:
                 break
             if i not in chosen and all(sim[i, j] < limit for j in chosen):
@@ -495,8 +538,9 @@ def main() -> None:
     p.set_defaults(fn=cmd_rank)
     p = sub.add_parser("classify", help="only the network (rank uses its result from then on)")
     p.add_argument("--train", type=int, default=1100, help="drawings per category for training")
-    p.add_argument("--epochs", type=int, default=2)
+    p.add_argument("--epochs", type=int, default=3)
     p.add_argument("--seconds", type=float, default=150, help="time limit for the training")
+    p.add_argument("--threads", type=int, default=5)
     p.set_defaults(fn=cmd_classify)
     p = sub.add_parser("sheets", help="contact sheets for the review")
     p.set_defaults(fn=cmd_sheets)
