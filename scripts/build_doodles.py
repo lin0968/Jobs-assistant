@@ -52,9 +52,14 @@ EXCLUDED = frozenset((
     "rifle", "cannon", "sword", "knife", "axe", "syringe", "skull", "jail", "wine bottle", "wine glass", "lighter",
     "matches", "underwear", "animal migration", "camouflage", "squiggle", "stitches", "line", "goatee"))
 
-# Single drawings that must never come back, whatever is sampled or ranked again (found in the visual review: a slur written
-# on a stop sign, a hate symbol).
-BLOCKED_IDS = frozenset(("4800065572962304", "5233876244889600"))
+# Single drawings that must never come back, whatever is sampled or ranked again. Found in the visual review: a slur written on
+# a stop sign, a hate symbol; the others are precautions of the second, safety-only look at the whole pack.
+BLOCKED_IDS = frozenset("""
+    4800065572962304 5233876244889600 6358754759016448 6345228745179136 5224625791303680 5415424718012416
+    6336117374713856 6497098352558080 5106870287073280 4670346135339008 6161237631041536 6078738808700928
+    6180593790353408 6016651969429504 5430430692016128 5651529136603136 6183923920928768 5421501287235584
+    4942182538543104 5220714518937600 6320045493846016 6212338598281216 5415499007524864
+""".split())
 
 MAX_TOTAL_BYTES = 1_000_000_000  # hard stop for all downloads together
 PER_CATEGORY = 20
