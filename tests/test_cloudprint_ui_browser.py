@@ -68,7 +68,8 @@ class FakeCloudPrint:
         cid, now = f"c{self.n}", time.time()
         return {"id": cid, "code": code, "title": job["title"] if job else None, "doc_id": job["doc_id"] if job else None,
                 "pages": job["pages"] if job else 0, "cost": job["cost"] if job else None, "added": now, "expires": now + left,
-                "source": source, "check": not re.fullmatch(r"\d{10}", code), "has_qr": False,
+                "source": source, "check": not re.fullmatch(r"\d{10}", code), "has_qr": False, "expires_known": job is not None,
+                "part": 1 if job else None, "parts": len(job["files"]) if job else 0,
                 "qr_url": f"/api/cloudprint/codes/{cid}/qr", "reminded": [], **kw}
 
     def handle(self, route):
@@ -106,8 +107,10 @@ class FakeCloudPrint:
         if method in ("POST", "PATCH") and "code" in data and not re.fullmatch(r"[0-9A-Z]{6,10}", clean):
             return error(400, "bad_code")
         if (method, path) == ("POST", "codes"):
-            p = self.pickup(clean, self.jobs.get(data.get("job_id")))
-            self.codes.append(p)
+            p = next((c for c in self.codes if c["code"] == clean), None)     # the same code again: the same entry
+            if p is None:
+                p = self.pickup(clean, self.jobs.get(data.get("job_id")))
+                self.codes.append(p)
             return answer({"code": p})
         m = re.fullmatch(r"codes/(\w+)(?:/(qr|reminded))?", path)
         p = m and next((c for c in self.codes if c["id"] == m[1]), None)
@@ -391,6 +394,9 @@ def test_parts_and_warning(run):
     p.click(f"{CARD} .vvcp-save")
     r.wait_js("document.querySelector('.vvcp-guide .vvcp-form').innerText.includes('2 of 2')")
     assert r.count(".vvcp.vvcp-code") == 1 and p.input_value(".vvcp-guide .vvcp-input") == ""
+    p.fill(f"{CARD} .vvcp-input", "111 111 1111")                 # the first code again: not taken for the second part
+    p.click(f"{CARD} .vvcp-save")
+    r.wait_js("document.querySelector('.vvcp-guide .vvcp-err').textContent.includes('already')")
     # the second one is spoken: the guide becomes its card, below the answer
     job = next(iter(r.cp.jobs.values()))
     code = r.cp.pickup("2222222222", job, source="spoken")

@@ -63,6 +63,8 @@
     "cloudprint.change": { en: "Change", zh: "修改" },
     "cloudprint.cancel": { en: "Cancel", zh: "取消" },
     "cloudprint.valid": { en: "Valid until about {when} ({left} left)", zh: "大約到 {when} 有效（還有 {left}）" },
+    "cloudprint.validMax": { en: "Valid for 72 hours after the upload: until {when} at the latest", zh: "上傳後 72 小時內有效，最晚到 {when}" },
+    "cloudprint.part": { en: "Part {n} of {total}", zh: "第 {n} 份（共 {total} 份）" },
     "cloudprint.expired": { en: "This code has probably expired: 7-ELEVEN keeps files for 72 hours.", zh: "這個取件編號應該已經過期：7-ELEVEN 只保留檔案 72 小時。" },
     "cloudprint.leftD": { en: "{d} d {h} h", zh: "{d} 天 {h} 小時" },
     "cloudprint.leftH": { en: "{h} h {m} min", zh: "{h} 小時 {m} 分" },
@@ -107,6 +109,7 @@
     // errors in plain words
     "cloudprint.retry": { en: "Try again", zh: "再試一次" },
     "cloudprint.err.empty": { en: "Please enter the pickup code first.", zh: "請先輸入取件編號。" },
+    "cloudprint.err.same": { en: "You have entered this code already. Each part has its own code.", zh: "這個號碼已經輸入過了，每一份都有自己的取件編號。" },
     "cloudprint.err.bad_code": { en: "That can't be a pickup code: it has 6 to 10 digits or letters, usually 10 digits. Please check it on 7-ELEVEN's page.", zh: "這不像取件編號：應該是 6 到 10 個數字或英文字母，通常是 10 位數字。請再看一次 7-ELEVEN 的網頁。" },
     "cloudprint.err.not_found": { en: "I can't find that any more. It may have been deleted.", zh: "找不到了，可能已經被刪除。" },
     "cloudprint.err.not_printable": { en: "This document can't be turned into a PDF for printing.", zh: "這份文件無法轉成可以列印的 PDF。" },
@@ -152,8 +155,10 @@
     return new Intl.DateTimeFormat(L === "zh" ? "zh-TW" : L, { weekday: "short", month: "numeric", day: "numeric",
       hour: "numeric", minute: "2-digit", timeZone }).format(new Date(expires * 1000));
   }
-  function validText(expires, now, lang, timeZone) {
+  // known = false: we don't know when the file was uploaded, so the time is only the latest possible one.
+  function validText(expires, now, lang, timeZone, known) {
     if (timeLeft(expires, now).state === "expired") return T("cloudprint.expired", null, lang);
+    if (known === false) return T("cloudprint.validMax", { when: whenText(expires, lang, timeZone) }, lang);
     return T("cloudprint.valid", { when: whenText(expires, lang, timeZone), left: leftText(expires, now, lang) }, lang);
   }
   function costText(cost, color, lang) {
@@ -162,7 +167,7 @@
   }
   function metaText(x, lang) {
     const n = Number(x.pages) || 0, copies = Number(x.copies) || 1;
-    return [n === 1 ? T("cloudprint.page1", null, lang) : n ? T("cloudprint.pages", { n }, lang) : "",
+    return [x.parts > 1 && x.part ? T("cloudprint.part", { n: x.part, total: x.parts }, lang) : "", n === 1 ? T("cloudprint.page1", null, lang) : n ? T("cloudprint.pages", { n }, lang) : "",
       copies > 1 ? T("cloudprint.copies", { n: copies }, lang) : "", costText(x.cost, x.color, lang)].filter(Boolean).join(" · ");
   }
   function sizeText(n) {
@@ -186,8 +191,8 @@
     return `cloudprint.err.${{ 404: "not_found", 413: "too_large", 429: "busy" }[status] || "other"}`;
   }
 
-  // What an action does to the cards in the chat. open: [{key, kind, jobId, docId, created, left, codeId}], oldest first;
-  // left = codes a guide still waits for (one per part). Returns null (not ours) or
+  // What an action does to the cards in the chat. open: [{key, kind, jobId, docId, created, left, codeId, codeIds}], oldest
+  // first; left = codes a guide still waits for (one per part), codeIds = those it has. Returns null (not ours) or
   // {kind: card to show or null, from: key of the card that turns into it or null, drop: [keys of finished cards],
   //  counts: guide that stays open for its next code, focus: guide to bring into view, gone: deleted code id}.
   const QUESTIONS = ["consent", "choose", "delete", "ask", "preparing"];
@@ -209,7 +214,7 @@
         const shown = newest((c) => c.kind === "code" && c.codeId === p.id);
         if (shown) return out("code", shown);
         // the guide this code belongs to: same job, or (no job id in the data) same document and entered after it was made
-        const guide = newest((c) => c.kind === "guide" && (p.job_id ? c.jobId === p.job_id
+        const guide = newest((c) => c.kind === "guide" && !(c.codeIds || []).includes(p.id) && (p.job_id ? c.jobId === p.job_id
           : !!p.doc_id && c.docId === p.doc_id && p.added >= Math.floor(c.created || 0)));
         return guide && guide.left > 1 ? Object.assign(out("code"), { counts: guide.key }) : out("code", guide);
       }
@@ -316,7 +321,7 @@
   const byKey = (key) => live().find((c) => c.key === key) || null;
   function openCards() {
     return live().map((c) => ({ key: c.key, kind: c.kind, jobId: c.job && c.job.id, docId: c.job && c.job.doc_id,
-      created: c.job && c.job.created, left: c.job ? c.job.files.length - c.codes.length : 0, codeId: c.code && c.code.id }));
+      created: c.job && c.job.created, left: c.job ? c.job.files.length - c.codes.length : 0, codeId: c.code && c.code.id, codeIds: c.codes }));
   }
   function create() {
     const c = { key: ++page.seq, el: el("div", { class: "vvcp", role: "group", "aria-live": "off" }), kind: "", codes: [] };
@@ -406,8 +411,8 @@
       el("span", { class: "vvcp-grps", "aria-hidden": "true" }, codeGroups(code).map((g) => el("span", { class: "vvcp-grp", text: g }))),
       el("span", { class: "sr-only vvcp-say", text: [...String(code)].join(" ") }));
   }
-  const expiry = (p, cls) => el("span", { class: cls, "data-exp": String(p.expires), "data-state": timeLeft(p.expires, nowS()).state,
-    text: validText(p.expires, nowS()) });
+  const expiry = (p, cls) => el("span", { class: cls, "data-exp": String(p.expires), "data-known": String(p.expires_known !== false),
+    "data-state": timeLeft(p.expires, nowS()).state, text: validText(p.expires, nowS(), undefined, undefined, p.expires_known) });
   function codeForm(c, label, onSave, extra) {
     const id = `vvcpCode${c.key}`;
     const input = el("input", { type: "text", id, class: "vvcp-input", "data-f": "code", maxlength: "24", autocomplete: "off",
@@ -510,6 +515,7 @@
   // A code typed into a guide or an "enter the code" card. In place; a guide with more parts stays for the next code.
   function entered(code, c) {
     if (!code || !code.id) throw Object.assign(new Error("no code"), { key: "cloudprint.err.other" });
+    if (c.codes.includes(code.id)) throw Object.assign(new Error("same code"), { key: "cloudprint.err.same" });
     page.reminders.put(code);
     if (c.job && c.job.files.length - c.codes.length > 1) {
       const n = create();
@@ -739,7 +745,7 @@
     for (const c of live()) {
       for (const e of c.el.querySelectorAll("[data-exp]")) {
         const x = Number(e.dataset.exp);
-        e.textContent = validText(x, nowS()); e.dataset.state = timeLeft(x, nowS()).state;
+        e.textContent = validText(x, nowS(), undefined, undefined, e.dataset.known !== "false"); e.dataset.state = timeLeft(x, nowS()).state;
       }
     }
   }
