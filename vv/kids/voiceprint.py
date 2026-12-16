@@ -2,9 +2,9 @@
 
 It may only switch INTO Kids mode, never out of it: a recording of the child's voice must not unlock anything.
 Privacy: audio is used in memory and dropped; only the vector from enroll() is stored (by vv.kids.store, after
-the parent's consent, deletable). Nothing is logged here.
+the parent's consent, deletable). No audio, names or scores are logged.
 
-CPU work: from async code use ``await asyncio.to_thread(prints.match, pcm, vectors)``.
+CPU work, about 40 ms for 3 s of speech: from async code use ``await asyncio.to_thread(prints.match, pcm, vectors)``.
 Model: scripts/download_models.py voiceprint. How the limits were measured: docs/handoff/kids-mode-voice.md.
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ class VoicePrints:
                 try:
                     import sherpa_onnx
                     self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-                        model=str(self.path), num_threads=2, provider="cpu"))
+                        model=str(self.path), num_threads=1, provider="cpu"))   # 2 are not faster
                 except Exception as e:  # an optional feature must never break a turn
                     log.warning("voiceprint model not usable, switched off: %s", type(e).__name__)
                     self._broken = True
