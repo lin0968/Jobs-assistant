@@ -99,7 +99,7 @@ def test_add_random_and_how(svc):
     assert r2.op == "add" and r2.event["items"][0]["word"] == "sun" and "太陽" in r2.say
     r = turn(svc, "draw something")
     assert r.op == "show" and r.event["items"][0]["word"] in svc.vocab.picks()
-    animals = next(g["words"] for g in svc.vocab.groups() if g["id"] == "animals")
+    animals = {w for w in svc.library.words() if svc.vocab.group(w) == "animals"}
     assert turn(svc, "畫一隻動物", lang="zh").event["items"][0]["word"] in animals
     assert "fish" in turn(svc, "how do you draw a fish").say
 
@@ -244,3 +244,12 @@ def test_memory_is_bounded(svc, monkeypatch):
 def test_vocabulary_phrases_fit_the_lines():
     v = Vocab(available=Library().words())
     assert v.phrase("cat", "zh") == "一隻貓" and v.phrase("scissors", "en").endswith("scissors")
+
+
+def test_knows_has_no_side_effects():
+    from vv.draw import DrawService
+    s = DrawService()
+    s.run(s.match("draw a dinosaur", key="k"), key="k")
+    offer = s._mem["k"].offer
+    assert offer and s.knows("yes", key="k") and not s.knows("what time is it", key="k") and not s.knows("yes", key="new")
+    assert s._mem["k"].offer == offer and "new" not in s._mem

@@ -157,6 +157,13 @@ class DrawService:
                 mem.offer = ()                     # answered, or the talk went on to something else
             return cmd
 
+    def knows(self, text: str, key: str = "", pad: dict | None = None) -> bool:
+        """Would match() find a command? Changes nothing (to choose between two recognition results)."""
+        with self._lock:
+            mem = self._mem.get(key)
+            offer = mem.offer if mem and mem.until > self.clock() else ()
+            return parse(text, self.vocab, Pad.of(pad), offer) is not None
+
     def forget(self, key: str) -> None:
         """Drop an open offer (the child tapped a card, or Kids mode changed)."""
         with self._lock:
