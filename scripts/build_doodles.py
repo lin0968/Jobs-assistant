@@ -537,7 +537,7 @@ def main() -> None:
     p.add_argument("--classifier", action="store_true", help="train the small CPU network first")
     p.set_defaults(fn=cmd_rank)
     p = sub.add_parser("classify", help="only the network (rank uses its result from then on)")
-    p.add_argument("--train", type=int, default=1100, help="drawings per category for training")
+    p.add_argument("--train", type=int, default=800, help="drawings per category for training")
     p.add_argument("--epochs", type=int, default=3)
     p.add_argument("--seconds", type=float, default=150, help="time limit for the training")
     p.add_argument("--threads", type=int, default=5)
