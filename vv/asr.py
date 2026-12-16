@@ -149,7 +149,7 @@ class SpeechRecognizer:
         # Always convert: even with English selected, Mandarin speech may come out as (Simplified) Chinese.
         # (OpenCC leaves Latin and Devanagari text untouched.)
         text = to_taiwan("".join(s.text for s in segments).strip())
-        score = sum(s.avg_logprob for s in segments) / len(segments) if segments else -9.0
+        score = sum(getattr(s, "avg_logprob", 0.0) for s in segments) / len(segments) if segments else -9.0
         return Transcript(text, lang, len(audio) / SAMPLE_RATE, time.perf_counter() - t0, sure, score)
 
     def _transcribe_taigi(self, audio: np.ndarray, t0: float) -> Transcript:

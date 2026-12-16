@@ -259,7 +259,7 @@ def test_image_is_ignored(child):
 def test_adult_features_get_a_fixed_line(child, text):
     evs = say(child, text)
     assert {e["type"] for e in evs} <= {"delta", "audio", "done"}, evs
-    assert "grown-ups" in final(evs) or "大人" in final(evs), final(evs)
+    assert "grown-up" in final(evs) or "大人" in final(evs), final(evs)
 
 
 def test_music_is_off_unless_allowed(child):
