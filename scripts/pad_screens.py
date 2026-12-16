@@ -98,24 +98,33 @@ HARNESS_JS = r"""
   H.px = {
     size: () => [cv("ink").width, cv("ink").height],
     count(n) { const d = data(n).data; let k = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 127) k++; return k; },
+    box(n) { const { data: d, width: w, height: h } = data(n); let x0 = w, x1 = 0, y0 = h, y1 = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 127) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0 / w, y0 / h, x1 / w, y1 / h]; },
     hash(n) { const d = new Uint32Array(data(n).data.buffer); let h = 2166136261; for (let i = 0; i < d.length; i++) h = Math.imul(h ^ d[i], 16777619); return h >>> 0; },
     at(n, fx, fy) { const d = data(n), x = Math.floor(fx * d.width), y = Math.floor(fy * d.height); return [...d.data.slice((y * d.width + x) * 4, (y * d.width + x) * 4 + 4)]; },
     // the picture as 64 x 64 grey-colour cells: comparable between sizes
     small() { const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(all(), 0, 0, 64, 64); return [...x.getImageData(0, 0, 64, 64).data]; },
     png: () => all().toDataURL("image/png"),
-    // the biggest closed area of the doodle: a point in it (share of the paper) and its share of the paper
+    // the biggest closed area of the doodle, found without the pad's own fill: lines made 3 cells thicker (4 page units a cell),
+    // flood from the edge, the biggest rest; the point deepest inside it and its share of the paper
     inside(minShare) {
-      const W = 500, H2 = Math.round(W * cv("ink").height / cv("ink").width), c = document.createElement("canvas"); c.width = W; c.height = H2;
-      const x = c.getContext("2d"); x.drawImage(cv("ink"), 0, 0, W, H2); const a = x.getImageData(0, 0, W, H2).data, lines = new Uint8Array(W * H2);
-      for (let i = 0; i < lines.length; i++) lines[i] = a[i * 4 + 3] > 60 ? 1 : 0;
+      const k = 250 / Math.min(cv("ink").width, cv("ink").height), W = Math.round(cv("ink").width * k), H2 = Math.round(cv("ink").height * k);
+      const c = document.createElement("canvas"); c.width = W; c.height = H2;
+      const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(cv("ink"), 0, 0, W, H2);
+      const a = x.getImageData(0, 0, W, H2).data, n = W * H2, d = new Int16Array(n).fill(-1), id = new Int16Array(n);
+      const near = (i) => [i % W ? i - 1 : -1, i % W < W - 1 ? i + 1 : -1, i - W, i + W].filter((j) => j >= 0 && j < n);
+      let q = []; for (let i = 0; i < n; i++) if (a[i * 4 + 3] > 40) { d[i] = 0; q.push(i); }
+      for (let h = 0; h < q.length; h++) for (const j of near(q[h])) if (d[j] < 0) { d[j] = d[q[h]] + 1; q.push(j); }
       let best = null;
-      for (let j = 1; j < 16; j++) for (let i = 1; i < 16; i++) {
-        const px = Math.round(i * W / 16), py = Math.round(j * H2 / 16), near = [0, 1, 2, 3, 4, 5, 6].some((d) => lines[py * W + px + d] || lines[py * W + px - d] || lines[(py + d) * W + px] || lines[(py - d) * W + px]);
-        if (near) continue;
-        const r = VVPadCore.fill({ w: W, h: H2, lines, x: px, y: py, maxGap: 12, lineHalf: 2 });
-        if (r && !r.background && (!best || r.area > best.area)) best = { fx: px / W, fy: py / H2, area: r.area };
+      for (let s = 0, next = 1; s < n; s++) if (d[s] > 3 && !id[s]) {
+        let area = 0, deep = s, edge = false; q = [s]; id[s] = next;
+        for (let h = 0; h < q.length; h++) { const i = q[h]; area++; if (d[i] > d[deep]) deep = i;
+          if (i % W === 0 || i % W === W - 1 || i < W || i >= n - W) edge = true;
+          for (const j of near(i)) if (d[j] > 3 && !id[j]) { id[j] = next; q.push(j); } }
+        let ring = q; for (let t = 0; t < 3; t++) { const more = []; for (const i of ring) for (const j of near(i)) if (d[j] > 0 && !id[j]) { id[j] = next; more.push(j); } area += more.length; ring = more; }
+        next++;
+        if (!edge && (!best || area > best.area)) best = { fx: (deep % W + 0.5) / W, fy: (Math.floor(deep / W) + 0.5) / H2, area };
       }
-      if (best) best.share = best.area / (W * H2);
+      if (best) best.share = best.area / n;
       return best && best.share >= (minShare || 0) ? best : null;
     },
     // share of the paper where layer n has exactly this colour
@@ -450,7 +459,9 @@ def check_fill(d: Dev):
     d.notes.append(f"fill after {1000 * (time.perf_counter() - t0):.0f} ms (tap 40 ms included)")
     share = d.px(f"share('paint', '{color}')")
     ok(d.px(f"at('paint', {spot['fx']}, {spot['fy']})")[3] == 255, "the tapped place has no colour")
-    ok(spot["share"] * 0.8 < share < spot["share"] * 1.6, f"coloured {share:.3f} of the paper, the area has {spot['share']:.3f}")
+    ok(spot["share"] * 0.85 < share < 0.6, f"coloured {share:.3f} of the paper, the area has at least {spot['share']:.3f}")
+    a, b = d.px("box('paint')"), d.px("box('ink')")
+    ok(a[0] >= b[0] - 0.003 and a[1] >= b[1] - 0.003 and a[2] <= b[2] + 0.003 and a[3] <= b[3] + 0.003, f"the colour goes over the edge of the doodle: {a} {b}")
     ok(all(d.px(f"at('paint', {x}, {y})")[3] == 0 for x in (0.01, 0.99) for y in (0.01, 0.99)), "the fill leaked to the corners")
     ok(d.px("hash('ink')") == ink, "the fill touched the doodle")
     ok(d.js("() => VVPad.context().dirty"), "not dirty after a fill")
@@ -489,11 +500,11 @@ def check_strokes(d: Dev):
     step("pen")
     ok(d.px("count('lines')") > 0, "no pen line")
     d.tool("fill")
-    d.press('.pad-color[data-color="#43a047"]')
+    d.press('.pad-color[data-color="#4caf50"]')
     d.f.tap(*d.paper(0.14, 0.14))
     d.wait(150)
     step("fill in the pen line")
-    green = d.px("share('paint', '#43a047')")
+    green = d.px("share('paint', '#4caf50')")
     ok(0.015 < green < 0.05, f"the pen line is no wall: {green:.3f}")
     d.tool("eraser")
     d.f.line([d.paper(0.1, 0.1), d.paper(0.5, 0.45), d.paper(0.8, 0.5)])
@@ -552,13 +563,11 @@ def check_fingers(d: Dev):
     d.show("cat", wait=False)
     d.wait(350)
     part = d.px("count('ink')")
-    spot = d.js("() => null") or None
     d.f.tap(*d.paper(0.5, 0.55))
     d.wait(120)
     ok(not d.drawing() and d.px("hash('ink')") == full and part < d.px("count('ink')"), "a touch does not complete the drawing")
     ok(d.px("count('paint')") > 0, "the touch that completed the drawing did not count")
     ok(d.js("() => [window.scrollX, window.scrollY, visualViewport.scale].join()") == "0,0,1", "the page moved or zoomed")
-    return spot
 
 
 def diff(a, b):
