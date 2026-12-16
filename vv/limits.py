@@ -26,7 +26,7 @@ PUBLIC_POSTS = {"/api/login"}
 
 
 DRAWING_MAX_BYTES = 5 * 1024 * KB    # POST /api/draw/saved: a PNG (base64) and the strokes
-VOICEPRINT_MAX_BYTES = 6 * 1024 * KB  # POST /api/kids/profiles/voice: three short recordings
+VOICEPRINT_MAX_BYTES = (6 * 1024 + 256) * KB  # POST /api/kids/profiles/voice: three short recordings (VOICE_MAX_BYTES)
 
 
 def docs_max_body_bytes() -> int:

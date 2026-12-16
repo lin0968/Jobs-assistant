@@ -45,9 +45,9 @@ from .commands.docs import DocsExecutor, parse_docs  # docs-commands
 from .office import OfficeService, parse_office
 from .office.storage import FolderStorage
 from .draw import DrawService, SavedDrawings, make_draw_router  # drawing pad
-from .kids import KidsStore, active as kids_active, allowed_request, make_kids_router, parse_kids_mode  # Kids mode
-from .kids.routes import DEVICE_COOKIE
-from .kids.turn import KidsSay, kids_turn
+from .kids import COOKIE as KIDS_COOKIE, KidsGuard, KidsStore, active as kids_active, make_kids_router, parse_kids_mode, public as kids_public
+from .kids.turn import KidsSay, kids_turn  # Kids mode
+from .kids.voiceprint import VoicePrints
 from .office_actions.choose import may_choose
 from .office_actions.session import OfficeVoice, Say, open_document  # office-voice
 from .music import MusicService, classify_music, clean_query, detect_music_intent, make_music_service, spoken_control, spoken_line
@@ -108,6 +108,7 @@ class State:
     office_voice = OfficeVoice()  # office-voice: edit the open document by voice (VV_OFFICE=1, off with VV_OFFICE_VOICE=0)
     draw = DrawService(saved=SavedDrawings(lambda: data_dir_for(S.users.path)))  # drawing pad (vv/draw)
     kids = KidsStore(lambda: data_dir_for(S.users.path))  # Kids mode: child profiles, parent PIN (vv/kids)
+    voiceprints = VoicePrints(CONFIG.models_dir)  # optional: a child's voice switches INTO Kids mode, never out of it
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
     wake_conns = 0
     wake_users: dict[str, int] = {}
@@ -183,12 +184,15 @@ def _same_origin(request: Request) -> bool:
     return False
 
 
+# Kids mode: every HTTP and WebSocket request of a locked session outside the allow-list of vv/kids/guard.py is refused
+# (deny by default, also routes added later). Added before headers(), so the refusal gets the security headers too.
+app.add_middleware(KidsGuard, child=lambda conn: _kids_child(conn))
+
+
 @app.middleware("http")
 async def headers(request: Request, call_next):
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _same_origin(request):  # docs-ui: PATCH/DELETE too
         resp: Response = JSONResponse({"error": "Cross-site request refused."}, status_code=403)
-    elif (off := kids_gate(request)) is not None:
-        resp = off  # Kids mode: only the allow-list of vv/kids/guard.py is reachable
     elif (refused := body_gate(request, lambda r: current_session(r) is not None)) is not None:
         resp = refused  # input bounds before auth/body parsing (vv/limits.py)
     else:
@@ -222,23 +226,18 @@ async def headers(request: Request, call_next):
 
 # ---------------------------------------------------------------- sessions
 
-KIDS_OFF = {"error": "This is off in Kids mode. 兒童模式中無法使用。", "kids": True}
-
-
-def kids_gate(request: Request) -> Response | None:
-    """Refusal for a request that Kids mode does not allow (deny by default), None otherwise."""
-    s = current_session(request)
-    if s is None or s.kids is None or allowed_request(request.method, request.scope["path"], kids_active(s, S.kids)):
-        return None
-    return JSONResponse(KIDS_OFF, status_code=403)
-
-
 def current_session(request: Request) -> Session | None:
     s = S.sessions.get(request.cookies.get(COOKIE))
     if s is not None and s.user not in S.users.names():  # user removed from the users file
         S.sessions.delete(s.token)
         return None
     return s
+
+
+def _kids_child(conn) -> dict | None:
+    """The child of a request in Kids mode (with the permissions of this moment), None in normal mode."""
+    s = current_session(conn)
+    return kids_active(s, S.kids) if s is not None else None
 
 
 def require_session(request: Request) -> Session:
@@ -330,7 +329,7 @@ def _kids_leave(sess: Session) -> None:
 
 # Kids mode: parent PIN, child profiles, enter / leave (vv/kids/routes.py)
 app.include_router(make_kids_router(require_session, lambda: S.kids, verify_password=lambda u, p: S.users.verify(u, p),
-                                    on_enter=_kids_enter, on_leave=_kids_leave))
+                                    on_enter=_kids_enter, on_leave=_kids_leave, voice=lambda: S.voiceprints))
 
 
 # office-voice: POST /api/office/result, the page's answer to an office_actions event.
@@ -396,7 +395,7 @@ async def login(request: Request):
     if old:
         S.sessions.delete(old)
     s = S.sessions.create(username)
-    s.kids = await asyncio.to_thread(S.kids.device_profile, username, request.cookies.get(DEVICE_COOKIE))  # a locked tablet stays locked
+    s.kids = await asyncio.to_thread(S.kids.device_profile, username, request.cookies.get(KIDS_COOKIE))  # a locked tablet stays locked
     log.info("login ok user=%s (ip=%s)", username, ip)
     resp = JSONResponse({"ok": True, "user": username})
     _set_cookie(resp, s.token)
@@ -421,7 +420,7 @@ async def index(request: Request):
     s = current_session(request)
     if s is None:
         return RedirectResponse("/login", status_code=303)
-    child = kids_active(s, S.kids) if s.kids is not None else None
+    child = kids_active(s, S.kids)
     return HTMLResponse(kids_page(child)) if child is not None else FileResponse(STATIC / "index.html")
 
 
@@ -430,7 +429,7 @@ KIDS_STRIP = re.compile(r'^.*(?:docs|documents|cloud_camera|cloud_drive|smart_bu
 
 
 def kids_page(child: dict) -> str:
-    data = json.dumps({k: child.get(k) for k in ("id", "name", "avatar", "lang", "music", "save")}, ensure_ascii=False)
+    data = json.dumps(kids_public(child), ensure_ascii=False)
     page = KIDS_STRIP.sub("", (STATIC / "index.html").read_text(encoding="utf-8"))
     return page.replace("<body>", f'<body class="kids" data-child="{html.escape(data, quote=True)}">', 1)
 
@@ -577,7 +576,7 @@ async def turn(request: Request,
     if lang == "nan" and not S.assistant.asr.taigi_available:
         return _err("台語 recognition is not enabled on this server.")
     pad = _pad_context(pad_field)
-    child = kids_active(sess, S.kids) if sess.kids is not None else None   # Kids mode: live permissions of this child
+    child = kids_active(sess, S.kids)   # Kids mode: live permissions of this child
     if child is not None:
         image, office_field, printer = None, "", ""      # no camera, no documents, no printer in Kids mode
         if not lang and child.get("lang") in ("zh", "en"):
@@ -627,12 +626,14 @@ async def turn(request: Request,
     async def events():
         t0 = time.perf_counter()
         user_text, reply, intent, mem, asr_s, cmd, office, voice = text, "", None, None, None, None, None, None
-        draw = kids_cmd = None
+        draw = kids_cmd = voice_child = None
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
+                who = asyncio.create_task(asyncio.to_thread(_voice_child, sess.user, pcm))   # optional voiceprint, next to the ASR
                 tr = await a.transcribe(pcm, lang or None)
                 user_text, asr_s = tr.text, tr.seconds_asr
+                voice_child = await who
                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
                 if not tr.text:
                     yield _line({"type": "error", "message": "No speech was recognised. Please try again."})
@@ -642,7 +643,8 @@ async def turn(request: Request,
                 # typed text: Chinese characters -> Chinese, Devanagari -> Hindi, otherwise English
                 reply_lang = "zh" if has_chinese(text) else ("hi" if re.search(r"[\u0900-\u097f]", text) else "en")
             music_lang = "zh" if reply_lang in ("zh", "nan") else "en"   # 台語 in Mandarin; es/hi fixed lines in English
-            kids_cmd = await asyncio.to_thread(_kids_command, sess.user, user_text, music_lang)   # "start kids mode for Emma"
+            kids_cmd = (await asyncio.to_thread(_kids_command, sess.user, user_text, music_lang)   # "start kids mode for Emma"
+                        or _kids_enter_event(voice_child, music_lang))
             mem = (await asyncio.to_thread(memory_command_reply, data_dir, sess.user, user_text)
                    if kids_cmd is None else None)
             # office: the exact phrases "open Writer / Calc / Impress" (VV_OFFICE=1 only) come before the document commands
@@ -843,9 +845,27 @@ def _kids_command(user: str, text: str, lang: str) -> tuple[dict, str] | None:
     if not picked:
         names = [k["name"] for k in kids]
         return none, f"要幫誰開？{'、'.join(names)}？" if zh else f"For whom? {', '.join(names)}?"
-    name = picked[0]["name"]
-    return ({"type": "kids", "op": "enter", "profile": picked[0]["id"]},
-            f"好，幫{name}開啟兒童模式。" if zh else f"OK, Kids mode for {name}.")
+    return _kids_enter_event(picked[0], lang)
+
+
+def _kids_enter_event(child: dict | None, lang: str) -> tuple[dict, str] | None:
+    if child is None:
+        return None
+    return ({"type": "kids", "op": "enter", "profile": child["id"]},
+            f"好，幫{child['name']}開啟兒童模式。" if lang == "zh" else f"OK, Kids mode for {child['name']}.")
+
+
+def _voice_child(user: str, pcm) -> dict | None:
+    """The child whose stored voiceprint matches this recording (only when a parent has set one up), else None."""
+    try:
+        voices = S.kids.voices(user)
+        if not voices or not S.kids.pin_set(user):
+            return None
+        hit = S.voiceprints.match(pcm, voices)
+        return S.kids.profile(user, hit[0]) if hit else None
+    except Exception:  # noqa: BLE001 - optional: never in the way of a turn
+        log.exception("voiceprint failed")
+        return None
 
 
 # ---------------------------------------------------------------- wake word (UI v4)
