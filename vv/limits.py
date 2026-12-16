@@ -8,6 +8,7 @@ body_gate(request, has_session) runs in the HTTP middleware for every request:
 """
 from __future__ import annotations
 
+import re
 from typing import Callable
 
 from fastapi import Request
@@ -23,12 +24,19 @@ DEFAULT_MAX_BYTES = 256 * KB        # JSON endpoints (account, report, music sea
 TURN_MAX_BYTES = 10 * 1024 * KB + MAX_IMAGE_BYTES + MULTIPART_SLACK
 
 PUBLIC_POSTS = {"/api/login"}
+CLOUDPRINT_QR_PATH = re.compile(r"^/api/cloudprint/codes/[^/]+/qr$")
 
 
 def docs_max_body_bytes() -> int:
     """POST /api/docs (docs-library): one upload of VV_DOCS_MAX_MB (default 25) + multipart overhead."""
     from .docs.store import max_bytes
     return max_bytes() + MULTIPART_SLACK
+
+
+def cloudprint_qr_max_body_bytes() -> int:
+    """POST /api/cloudprint/codes/{id}/qr (cloudprint): one picture of the QR code + multipart overhead."""
+    from .cloudprint.service import MAX_QR_BYTES
+    return MAX_QR_BYTES + MULTIPART_SLACK
 
 
 def max_body_bytes(path: str) -> int:
@@ -38,6 +46,8 @@ def max_body_bytes(path: str) -> int:
         return TURN_MAX_BYTES
     if path == "/api/docs":                     # docs-library upload
         return docs_max_body_bytes()
+    if CLOUDPRINT_QR_PATH.match(path):          # cloudprint: QR picture
+        return cloudprint_qr_max_body_bytes()
     return DEFAULT_MAX_BYTES
 
 

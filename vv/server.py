@@ -41,6 +41,8 @@ from .llm import Turn
 from .commands import Executor as CommandExecutor, parse as parse_command
 from .commands.lists import ListStore
 from .commands.docs import DocsExecutor, parse_docs  # docs-commands
+from .cloudprint import CloudPrint  # cloudprint (7-ELEVEN)
+from .cloudprint.routes import make_cloudprint_router
 from .office import OfficeService, parse_office
 from .office.storage import FolderStorage
 from .office_actions.choose import may_choose
@@ -72,6 +74,7 @@ PRIVATE_STATIC |= {"commands.js"}  # assistant commands: timer/stopwatch badge a
 PRIVATE_STATIC |= {"history_tabs.js", "history_tabs.css"}  # data-history
 PRIVATE_STATIC |= {"docs.js", "docs.css"}  # docs-ui: library page, print confirmation
 PRIVATE_STATIC |= {"office.js", "office.css"}  # office-collabora
+PRIVATE_STATIC |= {"cloudprint.js", "cloudprint.css"}  # cloudprint
 # Section modules (static/sections/): one file per section; integrations are added here later.
 SECTION_STATIC = {"cloud_camera.js", "cloud_drive.js", "documents.js", "smart_butler.js"}
 # Vendored voice-activity detection (static/vendor/, see LICENSES.md): session required, explicit MIME types
@@ -98,6 +101,7 @@ class State:
     commands = CommandExecutor(lists=ListStore(data_dir_for(CONFIG.users_file)))  # vv/commands: timers, clock, calc, weather, lists
     commands_on = os.environ.get("VV_COMMANDS", "1") == "1"  # VV_COMMANDS=0: no command matching at all
     docs: DocsExecutor | None = None  # docs-commands: built on first use (_docs_executor)
+    cloudprint = CloudPrint(lambda: data_dir_for(S.users.path), lambda: _docs_store())  # cloudprint: current users file
     office = OfficeService(lambda: FolderStorage(data_dir_for(S.users.path) / "office"), CONFIG.port)  # VV_OFFICE=1
     office_voice = OfficeVoice()  # office-voice: edit the open document by voice (VV_OFFICE=1, off with VV_OFFICE_VOICE=0)
     wake = WakeSpotter()  # wake-word spotter (UI v4); loaded on the first /api/wake connection
@@ -260,6 +264,8 @@ app.include_router(make_docs_router(require_session, lambda: data_dir_for(S.user
                                     on_job=_clear_docs_pending))
 # docs-qa: POST /api/docs/{id}/summary and /ask (vv/docqa/routes.py).
 app.include_router(make_docqa_router(require_session, _docs_store, _docs_llm, qa=DOCQA))
+# cloudprint: guided printing at 7-ELEVEN, /api/cloudprint/* (vv/cloudprint/routes.py, docs/IBON.md).
+app.include_router(make_cloudprint_router(require_session, lambda: S.cloudprint))
 
 
 # ops: /healthz and /internal/smoke (vv/health.py) and /robots.txt, no session.

@@ -1,0 +1,55 @@
+{
+  "provider": "ibon",
+  "name": "7-ELEVEN ibon",
+  "checked": "2026-12-16",
+  "upload_url": "https://print.ibon.com.tw/ibonprinter",
+  "lookup_url": "https://print.ibon.com.tw/pickupSearch",
+  "limits": {
+    "max_files": 8,
+    "max_total_mb": 15,
+    "types": ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "ini", "jpg", "jpeg", "bmp", "gif", "png"]
+  },
+  "validity_hours": 72,
+  "ready_after_minutes": 5,
+  "code": {"min": 6, "max": 10, "usual_digits": 10},
+  "prices": {"currency": "TWD", "A4": {"bw": 3, "color": 10}, "A3": {"bw": 4, "color": 20}},
+  "upload_steps": {
+    "zh": [
+      "開啟 7-ELEVEN 的上傳頁，選擇剛才下載的 PDF。",
+      "看一下「開放ibon下載權限」：預設是開啟的，檔案到期前，知道取件編號的人都能在機台下載檔案；不需要就關掉。",
+      "勾選「我已詳閱 檔案上傳及下載申請同意書」，再按「確認上傳」。",
+      "記下畫面上的取件編號並告訴我。7-ELEVEN 不會另外通知。"
+    ],
+    "en": [
+      "Open 7-ELEVEN's upload page and choose the PDF you just downloaded.",
+      "Check the switch 「開放ibon下載權限」 (allow download at ibon). It is on by default: until the file expires, anyone who has the code can download it at a machine. Turn it off if you don't need that.",
+      "Tick 「我已詳閱 檔案上傳及下載申請同意書」 (the consent form), then press 「確認上傳」 (confirm upload).",
+      "Note the pickup code on the page and tell it to me. 7-ELEVEN sends no other notice."
+    ]
+  },
+  "machine_steps": {
+    "zh": [
+      "上傳後約 5 分鐘，到任一家 7-ELEVEN 的 ibon 機台。",
+      "按首頁左上角的「代碼輸入/掃描」，或按「列印掃描」再按「ibon文件下載列印」。",
+      "輸入取件編號，或掃描 QR Code。",
+      "選擇紙張、黑白或彩色、單面或雙面、份數，然後列印。",
+      "到櫃台付款。"
+    ],
+    "en": [
+      "About 5 minutes after the upload, go to the ibon machine in any 7-ELEVEN.",
+      "Tap 「代碼輸入/掃描」 (enter or scan a code) at the top left of the home screen, or 「列印掃描」 and then 「ibon文件下載列印」.",
+      "Enter the pickup code or scan the QR code.",
+      "Choose paper, black-and-white or colour, one or two sides and the number of copies, then print.",
+      "Pay at the counter."
+    ]
+  },
+  "other_ways": {
+    "zh": ["在手機上把檔案分享到 OPEN POINT APP。", "在手機上把檔案傳給 ibon 的 LINE 官方帳號。"],
+    "en": ["On a phone, share the file to the OPEN POINT app.", "On a phone, send the file to ibon's LINE account."]
+  },
+  "sources": [
+    "https://print.ibon.com.tw/ibonprinter",
+    "https://print.ibon.com.tw/pickupSearch",
+    "https://print.ibon.com.tw/spec"
+  ]
+}
