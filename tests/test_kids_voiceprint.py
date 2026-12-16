@@ -131,6 +131,20 @@ def test_without_the_model_everything_stays_quiet(tmp_path):
     assert vp.available is False
 
 
+def test_a_model_that_cannot_be_loaded_switches_the_feature_off(tmp_path, monkeypatch):
+    vp = V.VoicePrints(tmp_path)
+    vp.path.parent.mkdir()
+    with open(vp.path, "wb") as f:
+        f.truncate(V.MODEL_SIZE)
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", None)          # import fails
+    assert vp.available is True
+    assert vp.match(tone(300), {"emma": [1.0] * 192}) is None and vp.available is False
+    vp._broken = False
+    with pytest.raises(V.EnrollError) as e:
+        vp.enroll([tone(300)] * 3)
+    assert e.value.code == "unavailable"
+
+
 def test_download_entry_matches_the_module_and_is_optional(tmp_path):
     import download_models as dm
     assert dm.voiceprint_path() == V.VoicePrints(CONFIG.models_dir).path

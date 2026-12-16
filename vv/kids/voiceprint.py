@@ -4,26 +4,31 @@ It may only switch INTO Kids mode, never out of it: a recording of the child's v
 Privacy: audio is used in memory and dropped; only the vector from enroll() is stored (by vv.kids.store, after
 the parent's consent, deletable). Nothing is logged here.
 
-CPU work (tens of ms per call): from async code use ``await asyncio.to_thread(prints.match, pcm, vectors)``.
+CPU work: from async code use ``await asyncio.to_thread(prints.match, pcm, vectors)``.
 Model: scripts/download_models.py voiceprint. How the limits were measured: docs/handoff/kids-mode-voice.md.
 """
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import numpy as np
 
+log = logging.getLogger("vision-voice.kids")
+
 SAMPLE_RATE = 16000
 MODEL = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 MODEL_SIZE = 28281165            # the limits below are only valid for exactly this model
 MIN_SPEECH_S = 1.2               # less speech than this says too little about a voice
-MAX_SPEECH_S = 8.0               # more does not help, only costs time
+MAX_SPEECH_S = 6.0               # more hardly helps and costs time
 CLIPS = 3                        # clips per enrolment
-THRESHOLD = 0.60                 # cosine; strict, because an adult locked in Kids mode by mistake is the worst case
+# Cosine limits, measured with 79 children (6-10 years) and 128 adults. Strict on purpose: an adult locked in Kids mode
+# by mistake is the worst case, a child who is not recognised just stays in the normal mode.
+THRESHOLD = 0.62
 MARGIN = 0.08                    # lead over the second-best child
-AGREE = 0.50                     # every pair of enrolment clips
+AGREE = 0.40                     # every pair of enrolment clips
 
 _FRAME = SAMPLE_RATE // 50       # 20 ms
 _AROUND = 5                      # frames kept around speech (100 ms)
@@ -76,22 +81,28 @@ class VoicePrints:
         self.path = Path(models_dir) / "voiceprint" / MODEL
         self.threshold, self.margin = threshold, margin
         self._extractor = None
+        self._broken = False
         self._lock = threading.Lock()
 
     @property
     def available(self) -> bool:
         """The model file is there (a cheap file check, nothing is loaded)."""
         try:
-            return self._extractor is not None or self.path.stat().st_size == MODEL_SIZE
+            return self._extractor is not None or not self._broken and self.path.stat().st_size == MODEL_SIZE
         except OSError:
             return False
 
     def _compute(self, speech: np.ndarray):
         with self._lock:
             if self._extractor is None:
-                import sherpa_onnx
-                self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-                    model=str(self.path), num_threads=2, provider="cpu"))
+                try:
+                    import sherpa_onnx
+                    self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                        model=str(self.path), num_threads=2, provider="cpu"))
+                except Exception as e:  # an optional feature must never break a turn
+                    log.warning("voiceprint model not usable, switched off: %s", type(e).__name__)
+                    self._broken = True
+                    return None
             s = self._extractor.create_stream()
             s.accept_waveform(SAMPLE_RATE, speech)
             s.input_finished()
@@ -114,7 +125,7 @@ class VoicePrints:
         for i, c in enumerate(clips):
             v = self.embed(c)
             if v is None:
-                raise EnrollError("short", i)
+                raise EnrollError("short", i) if self.available else EnrollError("unavailable")
             vs.append(v)
         m = np.stack(vs)
         if (m @ m.T).min() < AGREE:
