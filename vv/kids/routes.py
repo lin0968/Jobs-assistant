@@ -19,6 +19,7 @@ import inspect
 import logging
 import math
 import threading
+from functools import lru_cache
 from typing import Any, Callable
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
@@ -37,47 +38,51 @@ PUBLIC_FIELDS = ("id", "name", "avatar", "lang", "music", "save")
 MAX_CLIPS = 3
 MAX_CLIP_BYTES = 2 * 1024 * 1024
 MAX_CLIP_S = 10.0
+WRONG_PASSWORD = "The account password is wrong. 帳號密碼錯誤。"
 VOICE_MAX_BYTES = MAX_CLIPS * MAX_CLIP_BYTES + 256 * 1024   # for vv/limits.py: the whole multipart body
 
 
 class PinLimiter:
-    """Wrong PINs and passwords per user, whatever the session or device: 5 free tries, then a growing wait. A try is
-    counted before it is checked, so parallel requests cannot get more tries; a right answer clears the count."""
+    """Wrong tries per user, whatever the session or device: 5 free ones, then a growing wait. The PIN and the account
+    password are counted apart, so a child who plays with the PIN pad cannot keep a parent out who knows the password.
+    A try is counted before it is checked: parallel requests do not get more tries. A right answer clears the count."""
 
     FREE = 5
-    WAITS = (30, 60, 120, 300, 900)
+    WAITS = {"pin": (30, 60, 120, 300), "password": (30, 60, 120, 300, 900)}   # seconds; the last one repeats
     FORGET_S = 24 * 3600
 
     def __init__(self):
-        self._d: dict[str, tuple[int, float]] = {}   # key -> (tries, time of the last one)
+        self._d: dict[tuple[str, str], tuple[int, float]] = {}   # (kind, user) -> (tries, time of the last one)
         self._lock = threading.Lock()
 
-    def take(self, key: str) -> int:
-        """0 = go ahead (and counted as a wrong try until clear()), else seconds to wait."""
-        t = auth.now()
+    def _wait(self, kind: str, n: int, last: float, t: float) -> int:
+        if n < self.FREE:
+            return 0
+        waits = self.WAITS[kind]
+        return max(0, math.ceil(waits[min(n - self.FREE, len(waits) - 1)] - (t - last)))
+
+    def take(self, kind: str, user: str) -> int:
+        """0 = go ahead (counted as a wrong try until clear()), else the seconds to wait."""
+        t, key = auth.now(), (kind, user.lower())
         with self._lock:
             n, last = self._d.get(key, (0, t))
             if t - last > self.FORGET_S:
                 n = 0
-            if n >= self.FREE:
-                wait = self.WAITS[min(n - self.FREE, len(self.WAITS) - 1)] - (t - last)
-                if wait > 0:
-                    return math.ceil(wait)
-            self._d[key] = (n + 1, t)
-            return 0
+            wait = self._wait(kind, n, last, t)
+            if wait == 0:
+                self._d[key] = (n + 1, t)
+            return wait
 
-    def retry_s(self, key: str) -> int:
+    def retry_s(self, kind: str, user: str) -> int:
         """Seconds until the next try (0 = now)."""
         t = auth.now()
         with self._lock:
-            n, last = self._d.get(key, (0, t))
-        if n < self.FREE or t - last > self.FORGET_S:
-            return 0
-        return max(0, math.ceil(self.WAITS[min(n - self.FREE, len(self.WAITS) - 1)] - (t - last)))
+            n, last = self._d.get((kind, user.lower()), (0, t))
+        return self._wait(kind, n, last, t)
 
-    def clear(self, key: str) -> None:
+    def clear(self, kind: str, user: str) -> None:
         with self._lock:
-            self._d.pop(key, None)
+            self._d.pop((kind, user.lower()), None)
 
 
 def public(child: dict) -> dict:
@@ -97,13 +102,14 @@ def _err(msg: str, status: int = 400, **extra: Any) -> JSONResponse:
     return JSONResponse({"error": msg, **extra}, status_code=status)
 
 
-def _wait_text(s: int) -> str:
-    if s < 60:
-        return f"Too many wrong tries. Please wait {s} seconds. 錯太多次了，請等 {s} 秒再試。"
-    m = math.ceil(s / 60)
-    return f"Too many wrong tries. Please wait {m} min. 錯太多次了，請等 {m} 分鐘再試。"
+def _wait_text(kind: str, s: int) -> str:
+    en, zh = (f"{s} seconds", f"{s} 秒") if s <= 60 else (f"{math.ceil(s / 60)} minutes", f"{math.ceil(s / 60)} 分鐘")
+    if kind == "pin":
+        return f"Too many wrong tries. Please wait {en}, or use your account password. 錯太多次了，請等 {zh}再試，或改用帳號密碼。"
+    return f"Too many wrong tries. Please wait {en}. 錯太多次了，請等 {zh}再試。"
 
 
+@lru_cache(maxsize=1)
 def _default_voice():
     from ..config import CONFIG
     from .voiceprint import VoicePrints
@@ -126,42 +132,39 @@ def make_kids_router(get_session: Callable[[Request], Any], store: KidsStore | C
     login limiter (a PinLimiter by default). voice() -> VoicePrints."""
     router = APIRouter()
     lim = limiter or PinLimiter()
-    prints: list[Any] = []
 
     def kids() -> KidsStore:
         return store if isinstance(store, KidsStore) else store()
 
     def voiceprints():
         """VoicePrints, or None when it is not installed."""
-        if not prints:
-            try:
-                prints.append(voice())
-            except Exception:  # noqa: BLE001 - optional feature
-                log.info("kids: voiceprint not available")
-                prints.append(None)
-        vp = prints[0]
-        return vp if vp is not None and vp.available else None
+        try:
+            vp = voice()
+            return vp if vp is not None and vp.available else None
+        except Exception:  # noqa: BLE001 - optional feature
+            log.info("kids: voiceprint not available")
+            return None
 
     def parent(request: Request):
         """(session, None) in normal mode, (None, refusal) in Kids mode; 401 without a session."""
         s = get_session(request)
         return (s, None) if getattr(s, "kids", None) is None else (None, refusal())
 
-    async def checked(user: str, check: Callable[[], bool], wrong: str) -> JSONResponse | None:
-        """None when `check` (bcrypt, in a thread) is true; counts the try first."""
-        key = user.lower()
-        wait = lim.take(key)
-        if wait > 0:
-            log.info("kids: too many wrong tries")
-            return _err(_wait_text(wait), 429, retry_s=wait)
-        if await asyncio.to_thread(check):
-            lim.clear(key)
-            return None
-        log.info("kids: wrong pin or password")
-        wait = lim.retry_s(key)
-        if wait > 0:
-            return _err(f"{wrong} {_wait_text(wait)}", 429, retry_s=wait)
-        return _err(wrong, 403)
+    async def checked(user: str, kind: str, check: Callable[[], bool], wrong: str) -> JSONResponse | None:
+        """None when `check` (bcrypt, in a thread) is true. kind: "pin" | "password", each with its own count."""
+        wait = lim.take(kind, user)
+        if wait == 0:
+            if await asyncio.to_thread(check):
+                lim.clear("pin", user)
+                if kind == "password":   # a PIN never clears the password's count: who only knows the PIN could guess on
+                    lim.clear("password", user)
+                return None
+            log.info("kids: wrong %s", kind)
+            wait = lim.retry_s(kind, user)
+            if wait == 0:
+                return _err(wrong, 403)
+        log.info("kids: too many wrong tries (%s)", kind)
+        return _err(_wait_text(kind, wait), 429, retry_s=wait)
 
     @router.get("/api/kids")
     async def kids_state(request: Request):
@@ -184,8 +187,7 @@ def make_kids_router(get_session: Callable[[Request], Any], store: KidsStore | C
             return _err(BAD_REQUEST)
         if problem := pin_problem(clean_pin(pin)):
             return _err(problem)
-        bad = await checked(s.user, lambda: verify_password(s.user, password),
-                            "The account password is wrong. 帳號密碼錯誤。")
+        bad = await checked(s.user, "password", lambda: verify_password(s.user, password), WRONG_PASSWORD)
         if bad:
             return bad
         await asyncio.to_thread(kids().set_pin, s.user, pin)
@@ -293,10 +295,9 @@ def make_kids_router(get_session: Callable[[Request], Any], store: KidsStore | C
             body = await _json_body(request)
             pin, password = body.get("pin"), body.get("password")
             if isinstance(password, str):
-                bad = await checked(s.user, lambda: verify_password(s.user, password),
-                                    "The account password is wrong. 帳號密碼錯誤。")
+                bad = await checked(s.user, "password", lambda: verify_password(s.user, password), WRONG_PASSWORD)
             elif isinstance(pin, str):
-                bad = await checked(s.user, lambda: kids().check_pin(s.user, pin), "Wrong PIN. 密碼不對。")
+                bad = await checked(s.user, "pin", lambda: kids().check_pin(s.user, pin), "Wrong PIN. 密碼不對。")
             else:
                 return _err(BAD_REQUEST)
             if bad:

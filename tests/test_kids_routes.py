@@ -3,6 +3,7 @@ import asyncio
 import io
 import json
 import logging
+import socket
 import threading
 import time
 
@@ -42,7 +43,7 @@ class App:
     def __init__(self, data_dir):
         self.store = KidsStore(lambda: data_dir)
         self.sessions = auth.SessionStore(1800, 12 * 3600)
-        self.voice, self.calls = FakeVoice(), []
+        self.voice, self.calls, self.reached = FakeVoice(), [], []
         self.limiter = PinLimiter()
         app = self.app = FastAPI()
         app.add_middleware(KidsGuard, child=self.child)
@@ -69,6 +70,7 @@ class App:
         @app.post("/api/draw/saved")
         async def feature(request: Request):
             self.session(request)
+            self.reached.append(request.url.path)
             return {"ok": True}
 
         for path in ("/api/wake", "/office/cool/{rest:path}"):
@@ -341,23 +343,60 @@ def test_a_wrong_password_next_to_a_right_pin_does_not_open(app):
     assert c.post("/api/kids/leave", json={"password": "x", "pin": PIN}).status_code == 403
 
 
-def test_wrong_pins_make_the_wait_grow(app, clock):
+def test_wrong_pins_make_the_wait_grow_to_five_minutes(app, clock):
     c = app.client()
     enter(c, setup(c))
     codes = [c.post("/api/kids/leave", json={"pin": f"{i}{i}72"}).status_code for i in range(5)]
     assert codes == [403] * 4 + [429]
-    for wait in (30, 60, 120, 300, 900, 900):
+    for wait in (30, 60, 120, 300, 300, 300):
         r = c.post("/api/kids/leave", json={"pin": PIN})              # even the right one waits
-        assert r.status_code == 429 and r.json()["retry_s"] == wait and r.json()["error"]
+        assert r.status_code == 429 and r.json()["retry_s"] == wait
+        assert "or use your account password." in r.json()["error"] and "或改用帳號密碼。" in r.json()["error"]
         clock[0] += wait - 1
-        assert c.post("/api/kids/leave", json={"password": PASSWORD["alice"]}).json()["retry_s"] == 1
+        assert c.post("/api/kids/leave", json={"pin": PIN}).json()["retry_s"] == 1
         clock[0] += 1
         r = c.post("/api/kids/leave", json={"pin": "9172"})
-        assert r.status_code == 429 and r.json()["retry_s"] > 0
-    clock[0] += 900
+        assert r.status_code == 429 and 0 < r.json()["retry_s"] <= 300
+    clock[0] += 300
     assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 200
     enter(c, app.store.profiles("alice")[0]["id"])
     assert c.post("/api/kids/leave", json={"pin": "9172"}).status_code == 403     # the count starts again
+
+
+def test_wrong_passwords_have_their_own_count(app, clock):
+    c = app.client()
+    enter(c, setup(c))
+    codes = [c.post("/api/kids/leave", json={"password": f"guess {i}"}).status_code for i in range(5)]
+    assert codes == [403] * 4 + [429]
+    for wait in (30, 60, 120, 300, 900, 900):
+        r = c.post("/api/kids/leave", json={"password": PASSWORD["alice"]})
+        assert r.status_code == 429 and r.json()["retry_s"] == wait and "account password" not in r.json()["error"]
+        clock[0] += wait
+        assert c.post("/api/kids/leave", json={"password": "guess"}).status_code == 429
+    assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 200        # the PIN still works
+
+
+def test_a_child_on_the_pin_pad_cannot_keep_the_parent_out(app):
+    c = app.client()
+    pid = setup(c)
+    enter(c, pid)
+    for i in range(40):
+        c.post("/api/kids/leave", json={"pin": f"{4000 + 7 * i}"})
+    assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 429
+    assert c.post("/api/kids/leave", json={"password": PASSWORD["alice"]}).status_code == 200
+    enter(c, pid)
+    assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 200        # the password cleared both counts
+
+
+def test_the_pin_does_not_clear_the_password_count(app):
+    """Otherwise somebody who knows only the PIN could leave and enter again and guess the password without a limit."""
+    c = app.client()
+    pid = setup(c)
+    for _ in range(4):
+        assert c.post("/api/kids/pin", json={"password": "guess", "pin": "97531"}).status_code == 403
+    enter(c, pid)
+    assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 200
+    assert c.post("/api/kids/pin", json={"password": "guess", "pin": "97531"}).status_code == 429
 
 
 def test_the_limit_is_per_user_not_per_session_or_device(app):
@@ -365,11 +404,13 @@ def test_the_limit_is_per_user_not_per_session_or_device(app):
     pid = setup(c)
     enter(c, pid), enter(d, pid)
     for i in range(5):
-        (c, d)[i % 2].post("/api/kids/leave", json={"pin": "9172"} if i % 2 else {"password": "wrong"})
+        (c, d)[i % 2].post("/api/kids/leave", json={"pin": "9172"})
+        (c, d)[i % 2].post("/api/kids/leave", json={"password": "wrong"})
     login(c)                                                           # a new session does not help
     for x in (c, d):
         assert x.post("/api/kids/leave", json={"pin": PIN}).status_code == 429
-    phone = app.client()                                               # the password of the PIN dialog shares it
+        assert x.post("/api/kids/leave", json={"password": PASSWORD["alice"]}).status_code == 429
+    phone = app.client()                                               # the password of the PIN dialog is the same count
     assert phone.post("/api/kids/pin", json={"password": PASSWORD["alice"], "pin": "97531"}).status_code == 429
     b = app.client("bob")
     assert b.post("/api/kids/pin", json={"password": PASSWORD["bob"], "pin": "97531"}).status_code == 200
@@ -393,11 +434,13 @@ def test_parallel_guesses_do_not_get_more_tries(app):
 
 def test_limiter_forgets_after_a_day(clock):
     lim = PinLimiter()
-    assert [lim.take("a") for _ in range(6)] == [0] * 5 + [30] and lim.take("b") == 0
+    for kind in ("pin", "password"):
+        assert [lim.take(kind, "Alice") for _ in range(6)] == [0] * 5 + [30] and lim.take(kind, "bob") == 0
+    assert lim.take("pin", "alice") == 30
     clock[0] += 24 * 3600 + 1
-    assert [lim.take("a") for _ in range(6)] == [0] * 5 + [30]
-    lim.clear("a")
-    assert lim.take("a") == 0 and lim.retry_s("a") == 0
+    assert [lim.take("pin", "alice") for _ in range(6)] == [0] * 5 + [30]
+    lim.clear("pin", "alice")
+    assert lim.take("pin", "alice") == 0 and lim.retry_s("pin", "alice") == 0 and lim.retry_s("password", "nobody") == 0
 
 
 def test_bcrypt_runs_outside_the_event_loop(app, monkeypatch):
@@ -467,7 +510,7 @@ def test_nothing_private_in_the_log(app, caplog):
         c.post("/api/kids/leave", json=body)
     c.post("/api/kids/profiles/delete", json={"id": pid})
     text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("vision-voice"))
-    assert "kids: enter" in text and "kids: leave" in text and "kids: wrong pin" in text
+    assert "kids: enter" in text and "kids: leave" in text and "kids: wrong pin" in text and "kids: wrong password" in text
     for secret in ("Emmanuelle", PIN, "9172", "secret-guess", PASSWORD["alice"], token, pid, "alice"):
         assert secret not in text
 
@@ -486,3 +529,91 @@ def test_async_callbacks(tmp_path, monkeypatch):
     d = TestClient(app, base_url="https://testserver", cookies=c.cookies)
     assert d.post("/api/kids/enter", json={"profile": pid}).status_code == 200 and done == [pid]
     assert json.loads(d.get("/api/kids").text)["active"]["id"] == pid
+
+
+# ---------------------------------------------------------------- raw requests to a real HTTP server
+# httpx tidies up URLs and headers before it sends them, an attacker does not: these go over a socket byte by byte.
+
+class Raw:
+    def __init__(self, app):
+        import uvicorn
+        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error", lifespan="off"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        end = time.time() + 10
+        while not self.server.started and time.time() < end:
+            time.sleep(0.01)
+        self.port = self.server.servers[0].sockets[0].getsockname()[1]
+
+    def __call__(self, line, *headers, body=b""):
+        """(status, response text) of one request; `line` is the request line without the version."""
+        head = [f"{line} HTTP/1.1", "Host: testserver", "Connection: close", *headers]
+        if body or line.startswith("POST"):
+            head.append(f"Content-Length: {len(body)}")
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            s.sendall("\r\n".join(head).encode("utf-8") + b"\r\n\r\n" + body)
+            data = b""
+            while chunk := s.recv(65536):
+                data += chunk
+        return int(data.split(b" ", 2)[1]), data.decode("utf-8", "replace")
+
+    def close(self):
+        self.server.should_exit = True
+        self.thread.join(10)
+
+
+@pytest.fixture
+def raw(app):
+    r = Raw(app.app)
+    yield r
+    r.close()
+
+
+WS = ("Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==")
+
+
+def test_attacks_over_the_wire(app, raw):
+    c = app.client()
+    pid = setup(c)
+    free, me = app.client(), f"Cookie: {SESSION}={c.cookies[SESSION]}"
+    other = f"Cookie: {SESSION}={free.cookies[SESSION]}"
+    assert raw("GET /api/docs", me)[0] == 200 and raw("GET /api/%64ocs", me)[0] == 200      # the probes work in normal mode
+    enter(c, pid)
+    assert raw("GET /api/docs", other)[0] == 200                  # the parent's other device
+    app.reached.clear()
+
+    for method in ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "TRACE", "PROPFIND", "get", "gEt"):
+        for path in ("/api/docs", "/api/logout", "/api/kids/enter", "/api/kids/pin"):
+            assert raw(f"{method} {path}", me)[0] in (400, 403), (method, path)
+    for path in ("/api/docs.", "/api/docs/", "/api/docs;", "/api/docs;a=b", "/api;a/docs", "/api/docs?x=/api/turn", "/api/docs#/api/kids",
+                 "/api/%64ocs", "/api/%2564ocs", "/%61%70%69/docs", "/api%2Fdocs", "/api%2fdocs", "/api/docs%00", "/api/docs%0a", "/api/docs%20",
+                 "//api/docs", "/api//docs", "///api/docs", "/./api/docs", "/api/./docs", "/static/../api/docs", "/static/%2e%2e/api/docs",
+                 "/static/..%2f..%2fapi/docs", "/api/kids/../docs", "/api/kids/%2e%2e/docs", "/API/docs", "/api/DOCS", "/Api/Docs", "\\api\\docs",
+                 "/api\\docs", "http://testserver/api/docs", "http://testserver//api/docs", "/api/docsé", "*"):
+        status, text = raw(f"GET {path}", me)
+        assert status in (400, 403), (path, status)
+        assert status == 400 or '"kids":true' in text, path
+    for path in ("/api/kids/", "//api/kids", "/api/kids.", "/api/kids;x", "/API/KIDS", "/api/./kids", "/api/%2e/kids"):
+        assert raw(f"GET {path}", me)[0] == 403, path             # also of an allowed path only the exact form
+    assert raw("GET /api/%6bids", me)[0] == 200                   # one decoding, as the router does it
+
+    for name in ("X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override", "X-Original-Method"):
+        assert raw("GET /api/docs", me, f"{name}: POST")[0] == 403
+        assert raw("POST /api/docs?_method=GET", me, f"{name}: GET")[0] == 403
+        assert raw("GET /api/kids", me, f"{name}: DELETE")[0] == 200
+    for name in ("X-Original-URL", "X-Rewrite-URL", "X-Forwarded-Path", "X-Forwarded-Prefix", "X-Script-Name"):
+        assert '"active"' in raw("GET /api/kids", me, f"{name}: /api/docs")[1]
+        assert raw("GET /api/docs", me, f"{name}: /api/kids")[0] == 403
+
+    good, bad = c.cookies[SESSION], "x" * 43
+    for cookies in ((f"{SESSION}={good}; {SESSION}={good}",), (f"{SESSION}={good}; {SESSION}={bad}",), (f"{SESSION}={bad}; {SESSION}={good}",),
+                    (f"{SESSION}={good}; {SESSION}=",), (f'{SESSION}="{good}"',), (f"{SESSION}={good}", f"{SESSION}={bad}"),
+                    (f"{SESSION}={bad}", f"{SESSION}={good}"), (f"{SESSION}={good}", f"{SESSION}={good}"), (f" {SESSION} = {good} ",)):
+        for line in ("GET /api/docs", "POST /api/logout"):
+            assert raw(line, *(f"Cookie: {x}" for x in cookies))[0] in (401, 403), (line, cookies)
+
+    for path in ("/api/unknown", "/office/cool/x", "/api/wake/", "//api/wake", "/api/%77ake/", "/API/wake", "/api/docs", "/"):
+        assert raw(f"GET {path}", me, *WS)[0] == 403, path        # the handshake is refused, the socket never opens
+    assert app.reached == []                                      # none of all this came as far as a route
+    with c.websocket_connect("wss://testserver/api/wake") as ws:
+        assert ws.receive_text() == "alice"
