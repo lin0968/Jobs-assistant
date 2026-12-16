@@ -208,7 +208,13 @@ def test_never_two_documents_with_one_name(lib):
     lib.ds.add("amy", "季報.docx", samples.docx("somebody's"))
     m = lib.save("amy", lib.st.create("amy", "x.odt", b"mine").id, "季報")
     assert m.title == "季報 (2)" and sorted(d.title for d in lib.ds.list("amy")) == ["季報", "季報 (2)"]
-    assert lib.save("amy", lib.st.create("amy", "y.odt", b"mine too").id, "季報").title == "季報 (3)"
+    f = lib.st.create("amy", "y.odt", b"mine too")
+    n = lib.save("amy", f.id, "季報")
+    assert n.title == "季報 (3)"
+    lib.st.write("amy", f.id, b"changed")
+    assert lib.save("amy", f.id, "季報").id == lib.save("amy", f.id, "季報 (3)").id == n.id       # asked for again: the same document
+    lib.ds.rename("amy", n.id, "合約")
+    assert lib.save("amy", f.id, "季報").id != n.id                                              # renamed since: 季報 is another one
 
 
 def test_open_copy_of_an_upload(lib):
@@ -401,6 +407,26 @@ def test_every_stored_change_reaches_the_library(web, monkeypatch):
     assert web.ds.text("alice", m.id) == "three" and len(web.ds.list("alice")) == 1
 
 
+def test_stopping_the_app_still_updates_the_library(lib):
+    """Collabora stores the open documents when it stops, seconds before the app ends."""
+    f = lib.st.create("amy", "a.odt", b"one")
+    m = lib.save("amy", f.id, "季報")
+
+    async def go():
+        svc = service_mod.OfficeService(lambda: lib.st, 7881, 1, enabled=True, library=lib)
+        lib.st.write("amy", f.id, b"last words")
+        svc._follow("amy", f.id)
+        await svc.close()
+        assert not svc._sync and not svc._tasks
+    asyncio.run(go())
+    assert lib.ds.text("amy", m.id) == "last words"
+
+
+def test_open_copy_with_an_odd_title(lib):
+    a = lib.ds.add("amy", "x.docx", samples.docx("x"), title='???/..')
+    assert lib.open_copy("amy", a.id).name == "document.docx"
+
+
 # ---------------------------------------------------------------- voice
 WRITER_EXTRA = {"results": [{"op": "save", "ok": True}]}
 
@@ -460,7 +486,7 @@ def test_say_the_name_at_once(talk, card, web):
 @pytest.mark.parametrize("ask,answer,title", [
     ("儲存到文件庫", "季報。", "季報"), ("儲存到文件庫", "就叫季報吧", "季報"), ("save to my documents", "Quarterly report?", "Quarterly report"),
     ("save to my documents", "call it summer plan", "summer plan"), ("save to my documents", "yes", "Document 1"),
-    ("save to my documents", "save it as plan B", "plan B"), ("儲存到文件庫", "列印清單", "列印清單"),
+    ("save to my documents", "save it as plan B", "plan B"), ("儲存到文件庫", "列印清單", "列印清單"), ("儲存到文件庫", "存成季報，", "季報"),
 ])
 def test_asks_for_a_name(talk, card, web, ask, answer, title):
     ev, said = talk(ask, card)
@@ -468,6 +494,14 @@ def test_asks_for_a_name(talk, card, web, ask, answer, title):
     ev, said = talk(answer, card)
     assert kinds(ev) == ["office_actions", "office_saved"] and [m.title for m in web.ds.list("alice")] == [title] and title in said
     assert kinds(talk("季報", card)[0]) != ["office_actions", "office_saved"]            # the question is over
+
+
+def test_asked_twice_asks_again(talk, card, web):
+    for _ in range(2):
+        ev, said = talk("儲存到文件庫", card)
+        assert ev == [] and said == "這份文件要叫什麼名字？"
+    talk("季報", card)
+    assert [m.title for m in web.ds.list("alice")] == ["季報"]
 
 
 @pytest.mark.parametrize("answer", ["取消", "不用了", "cancel", "Never mind.", "現在幾點？", "open Writer"])

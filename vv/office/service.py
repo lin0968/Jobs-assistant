@@ -345,6 +345,12 @@ class OfficeService:
     _session_ok: Callable[[WebSocket], bool] | None = None   # set by the server: closes the editor after logout
 
     async def close(self) -> None:
+        # Collabora stops first and stores the open documents: their library copies must not wait for the next start
+        for key, timer in list(self._sync.items()):
+            timer.cancel()
+            await asyncio.to_thread(self.library.refresh, *key)
+        self._sync.clear()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
         if self._client is not None:
             await self._client.aclose()
             self._client = None

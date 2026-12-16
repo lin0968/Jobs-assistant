@@ -6,7 +6,8 @@ and kept up to date there; a library document is opened again in the editor.
     lib.open_copy(user, doc_id)            # -> OfficeFile for an editor card
     async for x in save_open_document(...) # the same for an open card: the editor saves first
     LibraryVoice                           # "save it as quarterly report", "open the contract in Writer"
-Links (storage.links): office file id -> {"doc_id", "sha256": the library copy, "source": the office file it was made from}.
+Links (storage.links): office file id -> {"doc_id", "sha256": the library copy, "source": sha256 of the office file it was
+made from, "title", "asked": the name that was asked for}.
 Logs hold ids and codes only, never names or content.
 """
 from __future__ import annotations
@@ -137,7 +138,10 @@ class OfficeLibrary:
                 raise DocError("not_found", "The document is no longer there.")
             link, doc = self._link(user, file_id)
             title = clean_title(title or "")
-            if doc is not None and title and normalize(title) != normalize(doc.title):
+            same = {normalize(doc.title)} if doc is not None else set()
+            if doc is not None and doc.title == link.get("title"):
+                same.add(normalize(str(link.get("asked", ""))))       # asked for 季報 and got 季報 (2): still this document
+            if title and normalize(title) not in same:
                 doc = None
             try:
                 data = st.read(user, file_id)
@@ -154,18 +158,20 @@ class OfficeLibrary:
             if doc is not None:
                 m = docs.replace(user, doc.id, doc.name, data)
             else:
-                title = self._free_title(user, title or self.suggest(user, file_id))
+                asked = title or self.suggest(user, file_id)
+                title = self._free_title(user, asked)
                 name = re.sub(r"[/\\]+", " ", title)
                 m = docs.add(user, f"{name}.{ext}", data, title=title, dedup=False)
-            self._set_link(user, file_id, m, source)
+                link = {"asked": asked}
+            self._set_link(user, file_id, m, source, str(link.get("asked", "")))
             log.info("office: library copy file=%s doc=%s", file_id, m.id)
             return m
 
-    def _set_link(self, user: str, file_id: str, m: DocMeta, source: str) -> None:
+    def _set_link(self, user: str, file_id: str, m: DocMeta, source: str, asked: str = "") -> None:
         with self.storage().edit_links(user) as links:
             for k in [k for k, v in links.items() if v.get("doc_id") == m.id or self.storage().stat(user, k) is None]:
                 del links[k]          # one office file per library document; nothing for deleted files
-            links[file_id] = {"doc_id": m.id, "sha256": m.sha256, "source": source, "title": m.title}
+            links[file_id] = {"doc_id": m.id, "sha256": m.sha256, "source": source, "title": m.title, "asked": asked or m.title}
 
     def refresh(self, user: str, file_id: str) -> None:
         """After any stored change (also an autosave): the library copy of a linked document follows."""
@@ -191,7 +197,8 @@ class OfficeLibrary:
             if p is None:
                 raise DocError("not_found", "Document not found.")
             data = p.read_bytes()
-            f = st.create(user, f"{m.title[:70]}.{m.type}", data)
+            stem = re.sub(r'[\x00-\x1f/\\:*?"<>|]+', " ", m.title).strip(" .")[:70]
+            f = st.create(user, f"{stem or 'document'}.{m.type}", data)
             self._set_link(user, f.id, m, hashlib.sha256(data).hexdigest())
             return f
 
@@ -277,6 +284,9 @@ class LibraryVoice:
         now = self.clock()
         self._asked = {k: q for k, q in self._asked.items() if q.until > now}
         q = self._asked.pop(token, None)
+        cmd = parse_library(text)
+        if cmd is not None and (cmd.op == "save" or cmd.sure):      # 「存成季報」 is also an answer to the name question
+            return cmd
         if q is not None:
             r = parse_docs(text, pending=True)
             op = r.op if r is not None else ""
@@ -293,9 +303,8 @@ class LibraryVoice:
                     return LibraryCommand("save", title="", doc=q.doc, named=True)       # "yes": the suggested name
                 if (name := spoken_name(text)) is not None:
                     return LibraryCommand("save", title=name, doc=q.doc, named=True)
-        cmd = parse_library(text)
-        if cmd is not None and cmd.op == "open" and not cmd.app and not cmd.sure and not self._find(user, cmd)[1]:
-            return None               # "edit the title": no such document, so it is not about the library
+        if cmd is not None and not self._find(user, cmd)[1]:
+            return None               # "edit the garden": no such document, so it is not about the library
         return cmd
 
     def _find(self, user: str, cmd: LibraryCommand) -> tuple[str, list]:

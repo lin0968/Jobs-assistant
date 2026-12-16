@@ -647,8 +647,9 @@ async function send({ audio, audioName, text, image, rest = null }) {
           holdLog = false; scrollLog();
         } else if (ev.type === "office") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
-          office.open(ev, botLi.querySelector(".body"));
-          holdLog = false; scrollLog();
+          docTurn = showOffice(ev, botLi);   // office-library
+        } else if (ev.type === "office_saved") {
+          office.saved(ev);   // office-library: the library copy after a spoken save or close
         } else if (ev.type === "office_actions") {
           docTurn = holdLog = true; office.reveal(ev.file_id, els.log);
           office.run(ev);   // not awaited: the server goes on after the page has reported the result
@@ -830,6 +831,30 @@ const cmdPage = self.VVCommands ? VVCommands.mount(document.body, () => I.getLan
 
 // Office card (office.js): the embedded document editor.
 const office = VVOffice.create({ t: (k) => I.t(k) });
+// office-library: the card goes below the message `li`. A document that is already open keeps its card: the chat stays
+// there (true).
+function showOffice(ev, li) {
+  const other = !li.contains(office.open(ev, li.querySelector(".body")));
+  holdLog = other;
+  if (other) office.reveal(ev.file_id, els.log); else scrollLog();
+  return other;
+}
+// office-library: opens a document of the library in an editor card in the chat (the library page's "Edit" button).
+window.VVEditDoc = async (d) => {
+  VVSections.go("home");
+  try {
+    const r = checkAuth(await fetch("/api/office/open", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ doc_id: d.id, lang: I.getLang() === "zh" ? "zh" : "en" }) }));
+    const ev = await r.json().catch(() => ({}));
+    holdLog = false;
+    if (!r.ok) { sys(I.t(VVOffice.openErrorKey(ev)), true); return false; }
+    showOffice(ev, addMsg("bot", ev.say || "")); office.reveal(ev.file_id, els.log);   // from its head on
+    return !ev.error;
+  } catch (e) {
+    if (e.message !== "session ended") { holdLog = false; sys(I.t("sys.connection"), true); }
+    return false;
+  }
+};
 
 // ---------------------------------------------------------------- music (YouTube card and embedded player, music.js)
 // While a song plays the machine is in "music": voice detection is paused so the music cannot trigger it. Pausing

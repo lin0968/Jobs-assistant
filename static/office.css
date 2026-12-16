@@ -14,7 +14,16 @@
 .oc-btn:hover { border-color: var(--accent); }
 .oc-btn:disabled { opacity: .6; cursor: default; }
 .oc-msg { margin: 0; font-size: .88rem; color: var(--muted); }
-.office-card.is-error .oc-msg { color: var(--rec); }
+.office-card.is-error .oc-msg, .oc-msg.is-error { color: var(--rec); }
+.oc-doc { font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+/* the name of a new document, between the head and the editor */
+.oc-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .4rem .5rem; margin: 0; padding: .5rem .6rem;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.oc-field { flex: 1 1 14rem; min-width: 0; display: flex; flex-direction: column; gap: .2rem; font-size: .78rem; color: var(--muted); }
+.oc-input { font: inherit; font-size: 1rem; box-sizing: border-box; width: 100%; min-width: 0; padding: .4rem .6rem;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.oc-row { display: flex; flex-wrap: wrap; gap: .4rem; min-width: 0; }
+.oc-ok { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .vv-office-frame { display: block; width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 
 /* Full screen without the Fullscreen API (iPhones lack it). No ancestor may have a transform, filter or contain. */
@@ -23,7 +32,11 @@
 .office-card.is-full .oc-head { gap: .2rem .45rem; padding: 0 .5rem; }
 .office-card.is-full .oc-app { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-card.is-full .oc-name { flex: 1 1 0; }
-.office-card.is-full .oc-actions { flex-wrap: nowrap; }
+.office-card.is-full .oc-actions { flex-wrap: nowrap; max-width: calc(100% - 5.5rem); }   /* room for the name */
+.office-card.is-full .oc-form { margin: 0 .5rem; }
+.office-card.is-full .oc-msg { padding: 0 .5rem; }
 .office-card.is-full .vv-office-frame { flex: 1 1 0; min-height: 0; height: auto; border: 0; border-radius: 0; }
 body.vv-office-lock { overflow: hidden; }
-@media (max-width: 760px) { .oc-btn { min-height: 44px; } }
+@media (max-width: 760px) { .oc-btn, .oc-input { min-height: 44px; } }
+@media (max-width: 480px) { .office-card.is-full .oc-actions .oc-btn { font-size: .75rem; line-height: 1.2; padding: .2rem .5rem; border-radius: 14px;
+    overflow-wrap: normal; } }

@@ -6,6 +6,8 @@
 //  - The iframe is never re-parented (that would reload the editor): full screen is only a class on the card.
 //  - Voice editing: run() carries out an "office_actions" event of the server. Only actions from the table ACTIONS below
 //    reach the editor, as the argument of one installed script (vv_office.py); save and close are done by this page.
+//  - Library: "Save to my documents" and Close first store the editor's text on our server (rec.save), only then the server
+//    copies that file to the user's documents. A new document asks for its name in the card.
 "use strict";
 (function (root, factory) {
   const api = factory(root);
@@ -18,6 +20,7 @@
   const SCRIPT = { file: "vv_office.py", fn: "run" };
   const SCRIPT_COMMAND = `vnd.sun.star.script:${SCRIPT.file}$${SCRIPT.fn}`;
   const PHONE_QUERY = "(max-width: 480px)";
+  const MAX_NAME = 120;
   const LOCK = "vv-office-lock";
 
   const STRINGS = {
@@ -42,6 +45,24 @@
     "office.voice.failed": { en: "That change didn't work.", zh: "這次修改沒有成功。" },
     "office.voice.save": { en: "Not saved. Please try again.", zh: "未儲存，請再試一次。" },
     "office.unavailable": { en: "The office editor isn't available right now.", zh: "目前無法使用文件編輯器。" },
+    "office.lib.save": { en: "Save to my documents", zh: "儲存到文件庫" },
+    "office.lib.saving": { en: "Saving to your documents…", zh: "正在存到文件庫…" },
+    "office.lib.saved": { en: "Saved in your documents:", zh: "已存到文件庫：" },
+    "office.lib.empty": { en: "Closed. The document was empty.", zh: "已關閉，文件是空的。" },
+    "office.lib.name": { en: "Name in your documents", zh: "在文件庫裡的名稱" },
+    "office.lib.nameEmpty": { en: "Please type a name.", zh: "請輸入名稱。" },
+    "office.lib.ok": { en: "Save", zh: "儲存" },
+    "office.lib.cancel": { en: "Cancel", zh: "取消" },
+    "office.lib.noCopy": { en: "Close without a copy", zh: "不存到文件庫，直接關閉" },
+    "office.lib.closedNoCopy": { en: "Closed. This document is not in your documents.", zh: "已關閉。這份文件沒有存到文件庫。" },
+    "office.lib.name_needed": { en: "Saved, but not in your documents yet: it needs a name.", zh: "已儲存，但還沒有存到文件庫：需要一個名稱。" },
+    "office.lib.quota": { en: "Saved, but not in your documents: your library is full. Delete some documents and try again.", zh: "已儲存，但沒有存到文件庫：文件庫已滿，請先刪除一些文件再試。" },
+    "office.lib.too_large": { en: "Saved, but not in your documents: the file is too large.", zh: "已儲存，但沒有存到文件庫：檔案太大。" },
+    "office.lib.not_found": { en: "Not in your documents: the server can't find this document any more.", zh: "沒有存到文件庫：伺服器上找不到這份文件了。" },
+    "office.lib.failed": { en: "Saved, but not in your documents: the copy didn't work. Please try again.", zh: "已儲存，但沒有存到文件庫：複製沒有成功，請再試一次。" },
+    "office.open.not_found": { en: "That document isn't in your documents any more.", zh: "文件庫裡找不到這份文件了。" },
+    "office.open.bad_type": { en: "Only Word, Excel and PowerPoint documents can be edited.", zh: "只能編輯 Word、Excel 和 PowerPoint 文件。" },
+    "office.open.failed": { en: "The document couldn't be opened. Please try again.", zh: "文件打不開，請再試一次。" },
   };
   if (root && root.VVI18n && typeof root.VVI18n.add === "function") root.VVI18n.add(STRINGS);
 
@@ -102,6 +123,25 @@
     if (now.stored > before.stored) return true;
     return now.failed > before.failed ? false : null;
   }
+
+  // ---- library copy
+  function cleanName(s) {
+    if (typeof s !== "string") return "";
+    const t = s.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "").replace(/ +/g, " ").trim();
+    return [...t].slice(0, MAX_NAME).join("").trim();
+  }
+
+  // The answer of POST /api/office/<id>/library: { title, id } = in the library, { ask, blank } = needs a name (blank =
+  // nothing was ever typed), { error } = a key of STRINGS.
+  function libraryAnswer(status, body) {
+    const b = body && typeof body === "object" ? body : {}, d = b.doc;
+    if (status === 200 && d && typeof d === "object" && typeof d.id === "string" && d.id) {
+      return { title: typeof d.title === "string" ? d.title.trim() : "", id: d.id };
+    }
+    if (status === 409 && b.code === "name_needed") return { ask: cleanName(b.suggest), blank: b.blank === true };
+    return { error: `office.lib.${["quota", "too_large", "not_found"].includes(b.code) ? b.code : "failed"}` };
+  }
+  const openErrorKey = (body) => `office.open.${body && ["not_found", "bad_type"].includes(body.code) ? body.code : "failed"}`;
 
   // ---- voice editing: the actions this page accepts (op -> apps, fields). A field is [check, required].
   const isText = (lo, hi) => (v) => {
@@ -247,7 +287,8 @@
     const t = (key) => (typeof opts.t === "function" ? opts.t(key) : `${STRINGS[key].en} ${STRINGS[key].zh}`);
     let seq = 0;
     let full = null;   // { card, btn } of the card in full screen
-    let cards = [];    // open editors: { app, fileId, card, frame, loaded, used, clicked, tail, cancel, hint, save, close }
+    let cards = [];    // open editors: { app, fileId, card, frame, loaded, used, clicked, tail, cancel, hint, form, save, close, show, saved }
+    let ended = [];    // the same for closed cards that are still in the chat
     const isOpen = (c) => cards.includes(c) && c.card.isConnected;
     const post = (c, text) => { if (c.frame.contentWindow) c.frame.contentWindow.postMessage(text, root.location.origin); };
     const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -281,18 +322,27 @@
       doc.body.classList.add(LOCK);
     }
     // Call after the chat was cleared: forget the cards that are gone.
-    function cleanup() { forget((c) => !c.card.isConnected); if (!full || !full.card.isConnected) exitFull(); }
+    function cleanup() {
+      forget((c) => !c.card.isConnected); ended = ended.filter((c) => c.card.isConnected);
+      if (!full || !full.card.isConnected) exitFull();
+    }
 
     doc.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || !full) return;
-      e.preventDefault(); e.stopPropagation(); exitFull();
+      if (e.key !== "Escape" || e.isComposing) return;
+      const named = [...cards, ...ended].find((c) => c.form && c.form.el.contains(e.target));
+      if (!named && !full) return;
+      e.preventDefault(); e.stopPropagation();
+      if (named) named.form.cancel(); else exitFull();      // in the name field Escape only ends the question
     }, true);
 
     // The editor reports its loading status; answering makes it accept our messages (save, close, voice editing).
     root.addEventListener("message", (e) => {
-      if (e.origin !== root.location.origin || typeof e.data !== "string" || !e.data.includes("App_LoadingStatus")) return;
+      if (e.origin !== root.location.origin || typeof e.data !== "string") return;
+      const changed = e.data.includes("Doc_ModifiedStatus") && /"Modified"\s*:\s*true/.test(e.data);
+      if (!changed && !e.data.includes("App_LoadingStatus")) return;
       const c = cards.find((x) => x.frame.contentWindow === e.source);
       if (!c) return;
+      if (changed) { c.changed(); return; }
       post(c, message("Host_PostmessageReady"));
       let status = "";
       try { status = JSON.parse(e.data).Values.Status; } catch { /* other text */ }
@@ -329,12 +379,26 @@
       try { form.submit(); } finally { form.remove(); }
     }
 
-    // Builds the card and inserts it after `anchor` (which must be in the page: the form needs a live iframe).
+    async function toLibrary(fileId, title) {
+      try {
+        const r = await root.fetch(`/api/office/${encodeURIComponent(fileId)}/library`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+        let body = null;
+        try { body = await r.json(); } catch { /* not JSON */ }
+        return libraryAnswer(r.status, body);
+      } catch (err) { console.error("VVOffice library", err); return { error: "office.lib.failed" }; }
+    }
+    function isPhone() { try { return root.matchMedia(PHONE_QUERY).matches; } catch { return false; /* old browser */ } }
+
+    // Builds the card and inserts it after `anchor` (which must be in the page: the form needs a live iframe). A document
+    // that is open already keeps its card: that one is shown and returned.
     function open(ev, anchor) {
       const m = cardModel(ev, root.location.origin);
+      const same = !m.error && ev.file_id ? find(ev.file_id) : null;
+      if (same) { same.show(); return same.card; }
       const card = el("div", "office-card");
-      const head = el("div", "oc-head"), name = el("div", "oc-name");
-      name.append(label(el("span", "oc-app"), m.appKey), el("span", "oc-title", m.title));
+      const head = el("div", "oc-head"), name = el("div", "oc-name"), titleEl = el("span", "oc-title", m.title);
+      name.append(label(el("span", "oc-app"), m.appKey), titleEl);
       head.appendChild(name); card.appendChild(head);
       if (m.error) {
         card.classList.add("is-error");
@@ -342,6 +406,7 @@
         anchor.after(card);
         return card;
       }
+      if (ev.file_id) card.setAttribute("data-file-id", ev.file_id);
       const frame = el("iframe", "vv-office-frame");
       frame.name = `vv-office-${Date.now().toString(36)}-${++seq}`;
       frame.title = m.title || t(m.appKey);
@@ -350,15 +415,38 @@
         if (full && full.card === card) exitFull(); else enterFull(card, fullBtn);
       });
       const status = el("p", "oc-msg"); status.setAttribute("role", "status");
-      const hint = el("div", "oc-voice");
+      const hint = el("div", "oc-voice"), actions = el("div", "oc-actions");
       label(hint, "office.voice"); hint.hidden = ev.voice === false;
-      const rec = { app: ev.app, fileId: ev.file_id, card, frame, hint, loaded: false, used: 0, clicked: false, tail: Promise.resolve(), cancel: null };
-      const finish = (key) => {
+      const rec = { app: ev.app, fileId: ev.file_id, card, frame, hint, loaded: false, used: 0, clicked: false, tail: Promise.resolve(), cancel: null, form: null };
+      let closed = false, busy = false;        // closed: the editor is gone, the card stays; busy: a click is being carried out
+      let notSaved = false, noCopy = false;    // the last try failed: the next click closes without saving / without a copy
+      let upToDate = false;                    // the line "Saved in your documents" is shown and still true
+
+      // One line of text in the card: a translated text and, if given, the name of the document.
+      const say = (key, docTitle = "", isError = false) => {
+        const parts = [label(el("span"), key)];
+        if (docTitle) parts.push(" ", el("span", "oc-doc", docTitle));
+        status.textContent = ""; status.append(...parts); status.classList.toggle("is-error", isError);
+        upToDate = false;
+        if (closed) card.appendChild(status); else frame.before(status);
+      };
+      rec.changed = () => { if (upToDate) { upToDate = false; status.remove(); } };
+      const working = (on, closing = false) => {
+        busy = on;
+        if (on) { notSaved = noCopy = false; status.remove(); }
+        for (const b of [libBtn, closeBtn, ...(rec.form ? rec.form.buttons : [])]) b.disabled = on;
+        if (rec.form) rec.form.input.readOnly = on;
+        label(closeBtn, on && closing ? "office.saving" : notSaved ? "office.closeAnyway" : noCopy ? "office.lib.noCopy" : "office.close");
+      };
+      const dropForm = () => { if (rec.form) { rec.form.el.remove(); rec.form = null; } };
+      const finish = (key, docTitle) => {
         try { post(rec, message("Action_Close")); } catch { /* not loaded */ }
         if (full && full.card === card) exitFull();
         forget((c) => c === rec);
-        frame.remove(); fullBtn.remove(); closeBtn.remove(); hint.remove();
-        card.classList.add("is-closed"); label(status, key); card.appendChild(status);
+        closed = true; ended.push(rec);
+        working(false); dropForm();
+        frame.remove(); fullBtn.remove(); libBtn.remove(); closeBtn.remove(); hint.remove();
+        card.classList.add("is-closed"); say(key, docTitle);
       };
       // Save and wait until our server stored the file: null = stored, else "failed" / "timeout".
       rec.save = (ms) => new Promise((resolve) => {
@@ -370,7 +458,10 @@
         const onAnswer = (e) => {
           if (e.origin !== root.location.origin || e.source !== frame.contentWindow) return;
           const answer = saveResult(e.data);
-          if (answer !== null) { root.removeEventListener("message", onAnswer); check(answer).catch(() => done("failed")); }
+          if (answer !== null) {
+            rec.unmodified = answer === "unmodified";
+            root.removeEventListener("message", onAnswer); check(answer).catch(() => done("failed"));
+          }
         };
         const counters = async () => {
           const r = await root.fetch(`/api/office/saves/${encodeURIComponent(ev.file_id)}`, { cache: "no-store" });
@@ -390,34 +481,115 @@
           for (const s of saveMessages()) post(rec, s);
         }).catch((err) => { console.error("VVOffice save", err); done("failed"); });
       });
-      let notSaved = false;   // the last save failed: the next click closes without saving
-      const closing = () => { closeBtn.disabled = true; label(closeBtn, "office.saving"); status.remove(); };
-      // The Close button and the voice command: closes only when the file is stored.
-      rec.close = async (ms) => {
-        closing();
+      // The voice command "close" (its library copy is made by the server afterwards) and "Close without a copy": closes
+      // only when the file is stored.
+      rec.close = async (ms, key = "office.closed") => {
+        working(true, true);
         const error = await rec.save(ms);
         if (!isOpen(rec)) return error;          // the chat was cleared meanwhile
-        if (!error) { finish("office.closed"); return null; }
-        notSaved = true; closeBtn.disabled = false; label(closeBtn, "office.closeAnyway");
-        label(status, "office.notSaved"); frame.before(status);   // the editor stays open with the text in it
+        if (!error) { finish(key); return null; }
+        notSaved = true; working(false);
+        say("office.notSaved", "", true);        // the editor stays open with the text in it
         return error;
       };
+
+      // ---- library copy. A job of a click waits its turn behind the voice commands, but never for the person.
+      const inQueue = (job) => (rec.loaded ? enqueue(rec, job) : job());   // not loaded: a waiting voice command holds the queue
+      const store = () => (closed ? null : rec.save(SAVE_TIMEOUT_MS));     // closed by voice meanwhile: the file is stored
+      const offer = () => { if (closed) { actions.appendChild(libBtn); libBtn.disabled = false; } };
+      const settle = (r, closing) => {
+        if (!card.isConnected) { busy = false; return; }                   // the chat was cleared meanwhile
+        if (closed) closing = false;
+        if (r.unsaved) {
+          notSaved = closing; working(false);
+          say(closing ? "office.notSaved" : "office.voice.save", "", true);
+        } else if (r.id) {
+          if (r.title) { titleEl.textContent = r.title; frame.title = r.title; }
+          dropForm(); notSaved = noCopy = false;
+          if (closing) { finish("office.lib.saved", r.title); return; }
+          working(false); say("office.lib.saved", r.title); upToDate = true;
+          if (closed) libBtn.remove();
+        } else if (r.error) {
+          noCopy = closing; notSaved = false; working(false);
+          say(r.error, "", r.error !== "office.lib.name_needed"); offer();
+        } else if (closing && r.blank) finish("office.lib.empty");
+        else { working(false); status.remove(); askName(r.ask, closing); }
+      };
+      // "Save to my documents" (closing = false), the Close button (true) and the name form (docTitle).
+      const copy = async (docTitle, closing) => {
+        if (busy) return;
+        working(true, closing);
+        if (!closing) say("office.lib.saving");
+        if (!closing) {
+          const error = closed ? null : await inQueue(store);
+          settle(error ? { unsaved: true } : await toLibrary(rec.fileId, docTitle), false);
+          return;
+        }
+        await inQueue(async () => {
+          let r = null;
+          for (let i = 0; i < 4; i++) {
+            if (await store()) { r = { unsaved: true }; break; }
+            if (r && (closed || rec.unmodified)) break;      // nothing was typed while the copy was made
+            r = await toLibrary(rec.fileId, docTitle);
+            if (!r.id) break;
+          }
+          settle(r, true);
+        });
+      };
+      const closeWithoutCopy = () => {
+        if (busy) return;
+        working(true, true);
+        inQueue(async () => { if (!closed) await rec.close(SAVE_TIMEOUT_MS, "office.lib.closedNoCopy"); offer(); });
+      };
+      // The document is not in the library yet: its name is asked for in the card; the editor stays usable meanwhile.
+      function askName(suggest, closing) {
+        const typed = rec.form ? rec.form.input.value : "";
+        dropForm();
+        const f = el("form", "oc-form"), field = el("label", "oc-field"), input = el("input", "oc-input"), row = el("div", "oc-row");
+        input.type = "text"; input.autocomplete = "off"; input.maxLength = MAX_NAME; input.value = typed || suggest;
+        const cancel = () => { if (!busy) { dropForm(); status.remove(); offer(); } };
+        const ok = button("oc-ok", "office.lib.ok", () => {}), no = button("oc-cancel", "office.lib.cancel", cancel);
+        ok.type = "submit";
+        const buttons = closing ? [ok, no, button("oc-nocopy", "office.lib.noCopy", closeWithoutCopy)] : [ok, no];
+        f.addEventListener("submit", (e) => {
+          e.preventDefault();
+          if (busy) return;
+          const n = cleanName(input.value);
+          if (n) copy(n, closing); else { say("office.lib.nameEmpty", "", true); input.focus(); }
+        });
+        field.append(label(el("span"), "office.lib.name"), input);
+        row.append(...buttons); f.append(field, row);
+        rec.form = { el: f, input, buttons, cancel };
+        if (closed) card.appendChild(f); else frame.before(f);
+        input.focus(); if (!typed) input.select();
+      }
+      rec.saved = (r) => { if (!busy) settle(r, false); else if (r.title) titleEl.textContent = r.title; };
+      const libBtn = button("oc-lib", "office.lib.save", () => copy(null, false));
       const closeBtn = button("oc-close", "office.close", () => {
-        if (notSaved) { finish("office.closedUnsaved"); return; }
-        closing();
-        if (rec.loaded) enqueue(rec, () => rec.close(SAVE_TIMEOUT_MS)); else rec.close(SAVE_TIMEOUT_MS);
+        if (busy) return;
+        if (notSaved) finish("office.closedUnsaved"); else if (noCopy) closeWithoutCopy(); else copy(null, true);
       });
-      const actions = el("div", "oc-actions");
-      actions.append(fullBtn, closeBtn); head.append(actions, hint);
+      rec.show = () => {
+        touch(rec);
+        if (isPhone() && !(full && full.card === card)) enterFull(card, fullBtn);
+        card.scrollIntoView({ block: "nearest" });
+      };
+      actions.append(fullBtn, libBtn, closeBtn); head.append(actions, hint);
       card.appendChild(frame);
       anchor.after(card);
       card.addEventListener("pointerenter", () => touch(rec));
       cards.push(rec); touch(rec);
-      let phone = false;
-      try { phone = root.matchMedia(PHONE_QUERY).matches; } catch { /* old browser */ }
-      if (phone) enterFull(card, fullBtn);
+      if (isPhone()) enterFull(card, fullBtn);
       submit(m, frame.name);
       return card;
+    }
+
+    // The server's event "office_saved": what became of the library copy after a spoken save or close.
+    function saved(ev) {
+      const e = ev || {}, id = e.file_id;
+      const c = id ? find(id) || ended.filter((x) => x.fileId === id && x.card.isConnected).pop() : null;
+      if (c) c.saved(e.doc ? libraryAnswer(200, e) : e.code === "name_needed" ? { error: "office.lib.name_needed" } : libraryAnswer(0, e));
+      return !!c;
     }
 
     // ---- voice editing
@@ -574,8 +746,8 @@
     function refreshTexts() {
       for (const e of doc.querySelectorAll(".office-card [data-okey]")) e.textContent = t(e.getAttribute("data-okey"));
     }
-    return { open, exitFull, cleanup, refreshTexts, context, run, inView, reveal };
+    return { open, saved, exitFull, cleanup, refreshTexts, context, run, inView, reveal };
   }
 
-  return { STRINGS, safeAction, appKey, cardModel, saveMessages, saveResult, savedState, checkActions, splitActions, scriptMessage, scriptAnswer, create };
+  return { STRINGS, safeAction, appKey, cardModel, saveMessages, saveResult, savedState, cleanName, libraryAnswer, openErrorKey, checkActions, splitActions, scriptMessage, scriptAnswer, create };
 });
