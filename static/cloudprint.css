@@ -1,0 +1,106 @@
+/* Vision Voice, printing at 7-ELEVEN (cloudprint.js): cards in the chat. Uses the variables of style.css (light and dark). */
+.vvcp { --cp-warn-bg: #fff4d6; --cp-warn-fg: #6b4700; --cp-warn-line: #e6c36a; --cp-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  white-space: normal; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; margin-top: .4rem; color: var(--text);
+  display: flex; flex-direction: column; gap: .6rem; font-size: .95rem; }
+@media (prefers-color-scheme: dark) { .vvcp { --cp-warn-bg: #3a2f12; --cp-warn-fg: #ffdf9a; --cp-warn-line: #6d5a24; } }
+.msg:has(> .vvcp) { width: 100%; max-width: 100%; }
+.msg[data-vvcp] > .vvcp { margin-top: 0; }
+.vvcp p, .vvcp h3, .vvcp ol, .vvcp ul { margin: 0; }
+.vvcp button, .vvcp-btn, .vvcp-input { min-height: 44px; font: inherit; }
+.vvcp button, .vvcp-btn { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; padding: .4rem .9rem; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; cursor: pointer; }
+.vvcp button:hover, .vvcp-btn:hover { border-color: var(--accent); }
+.vvcp button.primary, .vvcp[data-now="1"] .vvcp-go1, .vvcp[data-now="2"] .vvcp-go2, .vvcp[data-now="3"] .vvcp-save {
+  background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.vvcp .vvcp-link, .vvcp a.vvcp-link { display: inline-flex; align-items: center; min-height: 44px; padding: .2rem 0; border: 0; background: transparent;
+  color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-size: .9rem; text-align: left; justify-content: flex-start; }
+.vvcp .vvcp-danger { color: var(--rec); }
+.vvcp button.vvcp-danger:not(.vvcp-link) { border-color: var(--rec); }
+.vvcp .vvcp-wide { width: 100%; border-style: dashed; }
+
+.vvcp-head { display: flex; align-items: center; gap: .6rem; }
+.vvcp-logo { font-size: 1.5rem; line-height: 1; flex: none; }
+.vvcp-heads { min-width: 0; }
+.vvcp-kicker { font-size: .82rem; color: var(--muted); }
+.vvcp-title { font-weight: 650; font-size: 1.05rem; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.vvcp-meta, .vvcp-note, .vvcp-small { font-size: .85rem; color: var(--muted); }
+.vvcp-strong { font-weight: 600; }
+.vvcp-warn { padding: .55rem .7rem; border-radius: 10px; font-size: .9rem; background: var(--cp-warn-bg); color: var(--cp-warn-fg); border: 1px solid var(--cp-warn-line); }
+.vvcp-err { color: var(--rec); font-size: .9rem; }
+.vvcp-status { color: var(--ok); font-size: .9rem; }
+.vvcp-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.vvcp-end { justify-content: flex-end; }
+.vvcp-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; border-top: 1px solid var(--line); padding-top: .2rem; }
+.vvcp-list { padding-left: 1.25rem; display: flex; flex-direction: column; gap: .3rem; }
+
+/* guide: three numbered steps; the number and the button of the current one are filled */
+.vvcp-steps { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 1rem; }
+.vvcp-step { display: grid; grid-template-columns: 1.8rem minmax(0, 1fr); gap: .6rem; }
+.vvcp-num { width: 1.8rem; height: 1.8rem; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; font-size: .95rem;
+  border: 2px solid var(--accent); color: var(--accent); }
+.vvcp[data-now="1"] .vvcp-step[data-n="1"] .vvcp-num, .vvcp[data-now="2"] .vvcp-step[data-n="2"] .vvcp-num,
+.vvcp[data-now="3"] .vvcp-step[data-n="3"] .vvcp-num { background: var(--accent); color: var(--accent-text); }
+.vvcp-body { min-width: 0; display: flex; flex-direction: column; gap: .5rem; }
+.vvcp-body h3 { font-size: 1rem; font-weight: 650; line-height: 1.8rem; }
+.vvcp-file { display: flex; flex-direction: column; gap: .4rem; }
+.vvcp-file + .vvcp-file { border-top: 1px solid var(--line); padding-top: .5rem; }
+.vvcp-fname { display: flex; flex-direction: column; font-size: .92rem; }
+.vvcp-form { display: flex; flex-direction: column; gap: .3rem; align-items: stretch; }
+.vvcp-form label { font-size: .88rem; font-weight: 600; }
+.vvcp-line { display: flex; gap: .5rem; }
+.vvcp-input { flex: 1 1 0; min-width: 0; width: 100%; padding: .4rem .7rem; border-radius: 10px; border: 1.5px solid var(--muted); background: var(--bg); color: var(--text);
+  font-size: 1.1rem; letter-spacing: .04em; text-transform: uppercase; scroll-margin: 5rem; }
+.vvcp-input::placeholder { text-transform: none; letter-spacing: 0; font-size: .95rem; color: var(--muted); opacity: 1; }
+
+/* code */
+.vvcp-big { text-align: center; padding: .7rem .3rem; border-radius: 12px; background: var(--cp-soft); }
+.vvcp-code { font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: .03em; white-space: nowrap; }
+.vvcp-big .vvcp-code { font-size: clamp(1.75rem, 8.6vw, 2.2rem); line-height: 1.2; }
+.vvcp-grp + .vvcp-grp { margin-left: .38em; }
+.vvcp-say { user-select: none; }
+.vvcp-valid { font-size: .92rem; }
+.vvcp [data-state="last"], .vvcp [data-state="expired"] { color: var(--rec); font-weight: 600; }
+.vvcp-how > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: .4rem; font-weight: 600; font-size: .92rem; list-style: none; }
+.vvcp-how > summary::-webkit-details-marker { display: none; }
+.vvcp-how > summary::before { content: "▸"; transition: transform .15s; }
+.vvcp-how[open] > summary::before { transform: rotate(90deg); }
+.vvcp-how[open] { padding-bottom: .4rem; }
+.vvcp-how .vvcp-note { margin-top: .4rem; }
+.vvcp-qr { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .9rem; }
+.vvcp .vvcp-qr-btn { padding: .35rem; background: #fff; border-radius: 12px; }
+.vvcp-qr-btn img { display: block; width: 104px; height: 104px; object-fit: contain; }
+.vvcp-drop, .vvcp-ask { border: 1px dashed var(--line); border-radius: 12px; padding: .7rem; display: flex; flex-direction: column; gap: .5rem; }
+.vvcp-ask { border-style: solid; }
+.vvcp-delete .vvcp-ask { border: 0; padding: 0; }
+.vvcp-qr-large { position: fixed; inset: 0; z-index: 1100; background: #fff; color: #111; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 1.2rem; padding: calc(1rem + var(--safe-t, 0px)) 1rem calc(1rem + var(--safe-b, 0px)); }
+.vvcp-qr-large img { width: min(92vw, 62vh); height: min(92vw, 62vh); object-fit: contain; }
+.vvcp-qr-large .vvcp-code { font-size: 1.8rem; }
+.vvcp-qr-large button { min-height: 44px; min-width: 8rem; justify-content: center; background: #fff; color: #111; border-color: #888; }
+.vvcp-clip { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; }
+
+/* list, choose, preparing */
+.vvcp-choose { list-style: none; padding: 0; display: flex; flex-direction: column; gap: .45rem; }
+.vvcp .vvcp-item { width: 100%; justify-content: flex-start; text-align: left; gap: .7rem; padding: .55rem .7rem; border-radius: 12px; }
+.vvcp-itext { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vvcp-iname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vvcp-citem .vvcp-code { font-size: 1.25rem; }
+.vvcp-chev { font-size: 1.4rem; color: var(--muted); }
+.vvcp-wait { display: flex; align-items: center; gap: .6rem; }
+.vvcp-spin { width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; flex: none; }
+@media (prefers-reduced-motion: reduce) { .vvcp-spin { animation-duration: 4s; } }
+
+.vvcp-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(4.5rem + var(--safe-b, 0px)); z-index: 70; display: flex; align-items: center;
+  gap: .6rem; width: max-content; max-width: min(30rem, 94vw); background: var(--text); color: var(--bg); padding: .5rem .5rem .5rem 1rem; border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .25); font-size: .95rem; }
+.vvcp-toast-x { min-width: 44px; min-height: 44px; justify-content: center; border: 0; background: transparent; color: inherit; flex: none; }
+
+/* "Show transcript" off: the cards still show, the messages stay hidden */
+body.no-transcript .chat-panel details:has(.vvcp) { display: flex; }
+body.no-transcript .chat-panel details:has(.vvcp) .log > li:not(:has(.vvcp)) { display: none; }
+
+@media (max-width: 760px) {
+  .log:has(.vvcp) { max-height: 74dvh; }   /* three steps need more room than the usual 40 % of a phone */
+  .msg:has(> .vvcp) { padding: .6rem; }
+  .vvcp-btn, .vvcp button { touch-action: manipulation; }
+}

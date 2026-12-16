@@ -654,6 +654,10 @@ async function send({ audio, audioName, text, image, rest = null }) {
           office.run(ev);   // not awaited: the server goes on after the page has reported the result
         } else if (ev.type === "command") {
           if (ev.action && ev.action.type === "docs") { if (window.VVDocs) VVDocs.apply(ev.action); }   // docs-ui
+          else if (ev.action && ev.action.type === "cloudprint") {   // cloudprint: the card comes after this message
+            if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
+            if (window.VVCloudPrint && VVCloudPrint.apply(ev.action, botLi.querySelector(".body"))) docTurn = holdLog = true;   // the card stays in sight
+          }
           else if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
         } else if (ev.type === "music_control") {
           st.pendingControl = ev.action;   // carried out after the spoken "Next song." has finished
@@ -678,6 +682,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
   } finally {
     if (botLi) botLi.classList.remove("pending");
     if (st.abort === ctrl) {
+      if (window.VVCloudPrint) VVCloudPrint.settle();   // cloudprint: no "preparing" card stays after the turn
       holdLog = docTurn;   // later notices don't push the card away either; the next turn decides again
       st.abort = null;
       if (ok) afterPlayback();
@@ -906,6 +911,8 @@ if (window.VVDocs) {
     VVDocs.uploadFiles([...e.dataTransfer.files]);
   });
 }
+// ---------------------------------------------------------------- cloudprint: printing at 7-ELEVEN (cloudprint.js)
+if (window.VVCloudPrint) VVCloudPrint.init({ go: (r) => VVSections.go(r), say: (text) => { els.textInput.value = text; els.textForm.requestSubmit(); } });
 // ---------------------------------------------------------------- sections (launcher and section pages, sections.js)
 // Leaving Home switches the microphone off (the assistant lives on Home); coming back restores listening.
 VVSections.init({

@@ -2,9 +2,18 @@
 // List, search, sort (recent, name), upload (drag-and-drop and 📎, with progress and clear errors), preview
 // (pdf.js overlay from docs.js), rename, delete, delete all, download, print (always through the confirmation
 // card in docs.js), summary and questions (C5). Talks to /api/docs (C1). Registers one section with VVSections.
+// "7-ELEVEN" starts the guided print card in the chat (cloudprint.js); "Edit" opens an office document in the chat
+// (window.VVEditDoc of office.js, only when the server has the editor). On phones the other actions are behind "⋯".
 "use strict";
 (function () {
   let S = null;   // state of the mounted page
+  const EDITABLE = ["docx", "xlsx", "pptx"];
+  if (window.VVI18n) window.VVI18n.add({
+    "library.seven": { en: "7-ELEVEN", zh: "7-ELEVEN" },
+    "library.sevenTitle": { en: "Print at 7-ELEVEN", zh: "到 7-ELEVEN 列印" },
+    "library.edit": { en: "Edit", zh: "編輯" },
+    "library.more": { en: "More actions", zh: "更多操作" },
+  });
 
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -38,7 +47,7 @@
   function mount(root, ctx) {
     D().init({ go: ctx.go });
     const q0 = D().takeQuery();
-    S = { root, ctx, q: q0 || "", sort: "recent", docs: [], timer: null };
+    S = { root, ctx, q: q0 || "", sort: "recent", docs: [], timer: null, office: false };
 
     const search = el("input", { type: "search", id: "vvdSearch", class: "vvd-search", placeholder: one("docs.search"),
       "aria-label": one("docs.search"), value: S.q });
@@ -78,7 +87,10 @@
     root.addEventListener("dragenter", S.onDragEnter); root.addEventListener("dragover", S.onDragOver);
     root.addEventListener("dragleave", S.onDragLeave); root.addEventListener("drop", S.onDrop);
     load();
+    const mine = S;
+    api("/api/health").then((r) => r.json()).then((h) => { if (S === mine && h.office === true) { S.office = true; if (S.docs.length) render(); } }).catch(() => {});
   }
+  const canEdit = (d) => S.office && typeof window.VVEditDoc === "function" && EDITABLE.includes(d.type);
   function hasFiles(e) { return !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")); }
   // VVDocs tells us about uploads made elsewhere (📎 in the chat) and "show my documents" with a query.
   function reload(q) {
@@ -133,8 +145,9 @@
 
   function row(d) {
     const out = el("div", { class: "vvd-out", hidden: true, "aria-live": "polite" });
-    const act = (key, icon, fn, cls) => el("button", { type: "button", class: `vvd-act ${cls || ""}`, "data-act": key,
-      title: one(`docs.${key}`), onclick: fn }, el("span", { "aria-hidden": "true", text: icon }), el("span", { class: "vvd-act-l", text: one(`docs.${key}`) }));
+    const act = (key, icon, fn, cls, label, title) => el("button", { type: "button", class: `vvd-act ${cls || ""}`, "data-act": key,
+      title: title || label || one(`docs.${key}`), "aria-label": title || null, onclick: fn }, el("span", { "aria-hidden": "true", text: icon }),
+    el("span", { class: "vvd-act-l", text: label || one(`docs.${key}`) }));
     const askBox = el("form", { class: "vvd-ask", hidden: true },
       el("input", { type: "text", maxlength: "500", placeholder: one("docs.askPlaceholder"), "aria-label": one("docs.ask") }),
       el("button", { type: "submit", class: "primary", text: one("docs.ask") }));
@@ -151,20 +164,24 @@
           el("span", { class: "vvd-meta", text: meta }))),
       el("div", { class: "vvd-acts" },
         act("print", "🖨", () => D().startPrint(d), "vvd-print"),
-        act("summary", "📝", () => qa(out, `/api/docs/${d.id}/summary`, {}, "summary")),
-        act("ask", "💬", () => { askBox.hidden = !askBox.hidden; if (!askBox.hidden) askBox.querySelector("input").focus(); }),
+        window.VVCloudPrint ? act("seven", "🏪", () => window.VVCloudPrint.start(d), "", one("library.seven"), one("library.sevenTitle")) : null,
+        canEdit(d) ? act("edit", "🖊️", () => { S.ctx.go("home"); window.VVEditDoc(d); }, "", one("library.edit")) : null,
+        el("button", { type: "button", class: "vvd-act vvd-more", "aria-expanded": "false", "aria-label": one("library.more"), title: one("library.more"),
+          text: "⋯", onclick: (e) => e.currentTarget.setAttribute("aria-expanded", String(e.currentTarget.parentElement.classList.toggle("open"))) }),
+        act("summary", "📝", () => qa(out, `/api/docs/${d.id}/summary`, {}, "summary"), "vvd-2nd"),
+        act("ask", "💬", () => { askBox.hidden = !askBox.hidden; if (!askBox.hidden) askBox.querySelector("input").focus(); }, "vvd-2nd"),
         act("rename", "✏️", async () => {
           const t = prompt(one("docs.renamePrompt"), d.title || "");
           if (!t || !t.trim() || t.trim() === d.title) return;
           await api(`/api/docs/${d.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: t.trim() }) });
           load();
-        }),
-        act("download", "⬇", () => { const a = el("a", { href: `/api/docs/${d.id}/original`, download: d.name || "" }); document.body.append(a); a.click(); a.remove(); }),
+        }, "vvd-2nd"),
+        act("download", "⬇", () => { const a = el("a", { href: `/api/docs/${d.id}/original`, download: d.name || "" }); document.body.append(a); a.click(); a.remove(); }, "vvd-2nd"),
         act("delete", "🗑", async () => {
           if (!confirm(one("docs.deleteConfirm", { title: d.title || d.name }))) return;
           await api(`/api/docs/${d.id}`, { method: "DELETE" });
           load();
-        }, "vvd-danger")),
+        }, "vvd-danger vvd-2nd")),
       askBox, out);
   }
 
