@@ -119,6 +119,8 @@
   let cur = null;          // current route name once rendered
   let mounted = null;      // def whose mount() is active
 
+  const kidsMode = () => !!(win && win.document && win.document.body && win.document.body.classList.contains("kids"));
+
   function i18n() {
     if (opts && opts.t && typeof opts.t === "object") return opts.t;
     return win && win.VVI18n && typeof win.VVI18n.t === "function" ? win.VVI18n : null;
@@ -288,7 +290,7 @@
 
   function render(moveFocus) {
     if (!opts) return;
-    const route = parseRoute(win.location.hash, registry);
+    const route = kidsMode() ? "home" : parseRoute(win.location.hash, registry);   // Kids mode has no sections
     const prev = cur;
     const { homeEl, rootEl, sectionsBtn } = opts;
     unmountCurrent();

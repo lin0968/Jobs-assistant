@@ -142,6 +142,7 @@ class Session:
     created: float
     last_seen: float
     history: list = field(default_factory=list)
+    kids: str | None = None  # Kids mode: id of the active child profile (vv/kids), None = normal mode
 
 
 class SessionStore:

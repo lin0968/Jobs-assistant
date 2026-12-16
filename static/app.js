@@ -41,6 +41,11 @@ function setIconBtn(btn, icon, label) {   // top-bar icon button: the label is t
 }
 
 let settings = C.loadSettings(window.localStorage);
+// Kids mode (kids.js): the server has put the child's profile on <body>. Hands-free, spoken replies and no camera, whatever the
+// parent has set for themselves; these values are never saved.
+const KID = window.VVKids ? VVKids.active() : null;
+if (KID) settings = { ...settings, speak: true, camera: false, inputMode: "handsfree", transcript: true, autoPauseMin: 0,
+  language: ["zh", "en"].includes(KID.lang) ? KID.lang : "auto", uiLang: ["zh", "en"].includes(KID.lang) ? KID.lang : settings.uiLang };
 const st = {
   ready: false, browserImage: true, taigi: true,
   micStream: null, vad: null, vadFailed: false, vadLoading: null,
@@ -340,7 +345,9 @@ function addMsg(kind, text = "", opts = {}) {
   scrollLog();
   return li;
 }
-const sys = (t, err = false) => addMsg("sys", t, { err });
+const sys = (t, err = false) => { caption(t, "sys"); return addMsg("sys", t, { err }); };
+// The drawing pad covers the conversation: it shows the last line said in its own caption.
+function caption(text, who) { if (window.VVPad && VVPad.isOpen()) VVPad.caption(text, who); }
 function setBody(li, text) { li.querySelector(".body").textContent = text; scrollLog(); }
 // The conversation follows the newest message, except while a spoken command works on a document card: the card stays
 // in sight. Known only after the server's answer, so a turn that starts with the card in sight waits (see send()).
@@ -393,6 +400,9 @@ function afterPlayback() {
     if (pm && pm.card.isConnected) { st.musicTry = pm; music.play(pm.result, pm.card); }   // after "Playing …" is said
     const pc = st.pendingControl; st.pendingControl = null;
     if (pc) musicControl(pc);
+    const kid = st.kidsEnter; st.kidsEnter = null;
+    if (kid && window.VVKids) VVKids.enter(kid);
+    if (st.kidsSetup) { st.kidsSetup = false; openSettings("kids"); }
     finishTurn();
   }, left * 1000 + 300);
 }
@@ -406,7 +416,7 @@ async function downscaleToJpeg(source, w, h) {
   return new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));   // re-encoding strips EXIF (e.g. GPS)
 }
 async function currentImage() {
-  if (!st.browserImage) return null;
+  if (!st.browserImage || KID) return null;
   if (st.photoBlob) return st.photoBlob;
   const v = els.video;
   if (st.camStream && v.videoWidth) return downscaleToJpeg(v, v.videoWidth, v.videoHeight);
@@ -609,6 +619,9 @@ async function send({ audio, audioName, text, image, rest = null }) {
   if (window.vvPrint && window.VVDocs) { const p = await VVDocs.printerName(); if (p) fd.append("printer", p); }   // docs-ui
   const openDoc = office.context();   // the document that "make it bold" means
   if (openDoc) fd.append("office", JSON.stringify(openDoc));
+  const onPad = window.VVPad ? VVPad.context() : null;   // what is on the drawing pad: "another one", "red", "undo"
+  if (onPad) fd.append("pad", JSON.stringify(onPad));
+  if (text) caption(text, "user");
   holdLog = !!openDoc && office.inView(els.log);
   let docTurn = false;
   if (text && settings.language !== "auto") setHeard("");
@@ -636,7 +649,7 @@ async function send({ audio, audioName, text, image, rest = null }) {
         if (!line.trim()) continue;
         const ev = JSON.parse(line);
         if (ev.type === "transcript") {
-          setBody(userLi, ev.text || I.t("chat.nothingHeard"));
+          setBody(userLi, ev.text || I.t("chat.nothingHeard")); caption(ev.text, "user");
           setHeard(ev.language);
         } else if (ev.type === "music") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
@@ -655,11 +668,17 @@ async function send({ audio, audioName, text, image, rest = null }) {
         } else if (ev.type === "command") {
           if (ev.action && ev.action.type === "docs") { if (window.VVDocs) VVDocs.apply(ev.action); }   // docs-ui
           else if (cmdPage && ev.action) cmdPage.apply(ev.action);   // timers/stopwatch; the spoken line follows as usual
+        } else if (ev.type === "draw") {
+          if (window.VVPad) VVPad.apply(ev);   // not awaited: the spoken line plays while the picture is drawn
+        } else if (ev.type === "kids") {
+          if (ev.op === "pin") VVKids.askPin();
+          else if (ev.op === "enter") st.kidsEnter = ev.profile;   // after the spoken line (afterPlayback)
+          else if (ev.op === "setup") st.kidsSetup = true;
         } else if (ev.type === "music_control") {
           st.pendingControl = ev.action;   // carried out after the spoken "Next song." has finished
         } else if (ev.type === "delta") {
           if (!botLi) { botLi = addMsg("bot", ""); botLi.classList.add("pending"); }
-          replyText += ev.text; holdLog = docTurn; setBody(botLi, replyText);
+          replyText += ev.text; holdLog = docTurn; setBody(botLi, replyText); caption(replyText, "bot");
         } else if (ev.type === "audio") {
           if (ctrl.signal.aborted) continue;
           buffers.push(await enqueueAudio(ev.wav, ctrl.signal));
@@ -810,6 +829,11 @@ els.resetSettings.addEventListener("click", () => {
   settings = C.resetSettings(window.localStorage); fillForm(); applySettings(prev);
 });
 els.settingsBtn.addEventListener("click", () => { fillForm(); els.dlg.showModal(); if (st.camStream) fillCameraList(); });
+function openSettings(tab) {
+  if (KID || els.dlg.open) return;
+  els.settingsBtn.click();
+  const b = $(`vvTab-${tab}`); if (b) b.click();
+}
 
 // Interface language changed (settings dialog): re-render every label that JavaScript writes. Static text with
 // data-i18n attributes is already updated by I.setLang. Messages already in the conversation stay as they are.
@@ -823,7 +847,7 @@ function onLangChange() {
   for (const o of els.cameraSelect.options) if (o.dataset.n) o.text = I.one("cam.numbered", undefined, { n: o.dataset.n });
 }
 I.onChange(onLangChange);
-I.onChange(() => { music.refreshTexts(); office.refreshTexts(); VVSections.refresh(); });
+I.onChange(() => { music.refreshTexts(); office.refreshTexts(); VVSections.refresh(); if (window.VVPad) VVPad.refreshTexts(); });
 
 // Assistant commands (commands.js): timer/stopwatch badge and alert in the page; nothing fires without an open page.
 const cmdPage = self.VVCommands ? VVCommands.mount(document.body, () => I.getLang()) : null;
@@ -922,6 +946,15 @@ VVSections.init({
     syncWake(machine.state);
   },
 });
+
+// ---------------------------------------------------------------- drawing pad (pad.js) and Kids mode (kids.js)
+// The pad lies over Home and takes the orb and the status line with it, so listening and speaking go on as usual.
+if (window.VVPad) {
+  VVPad.init({ t: (k, l, v) => I.t(k, l, v), one: (k, l, v) => I.one(k, l, v), getLang: () => I.getLang(), kids: !!KID,
+    canSave: () => !KID || !!KID.save, voiceEls: [els.orb, document.querySelector(".status-line")],
+    onOpen: () => {}, onClose: () => {}, onSession401: () => toLogin("expired") });
+}
+if (KID) { VVKids.init({ onLeave: () => location.replace("/") }); if (window.VVPad) VVPad.open({ picker: true }); }
 
 // ---------------------------------------------------------------- start
 // ---------------------------------------------------------------- start by itself (UI v4)
