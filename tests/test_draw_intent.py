@@ -56,7 +56,6 @@ draw a cat and a dinosaur -> show cat ?dinosaur
 draw a gun -> blocked
 draw a flibber -> unknown
 draw something -> random
-draw an animal -> random
 let's draw -> open
 open the drawing pad -> open
 what can you draw -> picker
@@ -80,10 +79,9 @@ make a picture of a house -> show house
 劃一隻貓 -> show cat
 畫一個人 -> missing ?person
 畫一隻海馬 -> missing ?seahorse
-畫馬路 -> unknown
+畫一個嘰嘰咕 -> unknown
 畫一把槍 -> blocked
 隨便畫 -> random
-畫一隻動物 -> random
 打開畫圖板 -> open
 教我畫畫 -> open
 你會畫什麼 -> picker

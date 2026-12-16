@@ -99,7 +99,7 @@ def test_add_random_and_how(svc):
     assert r2.op == "add" and r2.event["items"][0]["word"] == "sun" and "太陽" in r2.say
     r = turn(svc, "draw something")
     assert r.op == "show" and r.event["items"][0]["word"] in svc.vocab.picks()
-    animals = next(g["words"] for g in svc.vocab.groups() if g["id"] == "animals")
+    animals = {w for w in svc.library.words() if svc.vocab.group(w) == "animals"}
     assert turn(svc, "畫一隻動物", lang="zh").event["items"][0]["word"] in animals
     assert "fish" in turn(svc, "how do you draw a fish").say
 
