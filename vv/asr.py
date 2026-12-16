@@ -21,7 +21,8 @@ from .config import CONFIG, Config
 from .textnorm import to_taiwan
 
 SAMPLE_RATE = 16000
-ZH_PROMPT = "以下是繁體中文的對話，使用台灣用語。"
+# The words at the end are otherwise written by sound (取件碼 -> 曲鍵碼, ibon -> 艾班).
+ZH_PROMPT = "以下是繁體中文的對話，使用台灣用語。7-ELEVEN、ibon、取件編號、取件碼。"
 LANGUAGES = ("zh", "en", "nan", "es", "hi")
 # Languages Whisper large-v3-turbo transcribes directly (as a manual choice or picked by auto-detection).
 WHISPER_LANGUAGES = ("zh", "en", "es", "hi")
