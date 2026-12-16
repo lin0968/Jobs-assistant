@@ -9,6 +9,7 @@ Every file we write is read back and compared with the source (_same_pages). If 
 from __future__ import annotations
 
 import io
+import logging
 import re
 import struct
 import unicodedata
@@ -22,6 +23,8 @@ from pypdf.generic import ArrayObject, NameObject, NumberObject, StreamObject
 
 from ..docs.printjobs import normalize_pages
 from .errors import CloudPrintError
+
+logging.getLogger("pypdf").setLevel(logging.CRITICAL)     # its warnings may quote the document
 
 LEVELS = ((200, 80), (150, 70))     # dots per inch at page size, JPEG quality
 MAX_PIXELS = 60_000_000             # larger images stay as they are
@@ -102,20 +105,29 @@ def _open(data: bytes) -> PdfReader:
 
 # ---------------------------------------------------------------- taking pages out, checking the result
 
-def _look(page) -> tuple:
-    """What a page shows apart from image quality: size, rotation, drawing commands, names of images and fonts."""
-    content, res = page.get_contents(), page.get("/Resources")
-    res = res.get_object() if res is not None else {}
-    names = [sorted((res.get(k) or {}).get_object()) if res.get(k) is not None else [] for k in ("/XObject", "/Font")]
-    return ([float(x) for x in page.mediabox], [float(x) for x in page.cropbox], page.rotation,
-            content.get_data() if content is not None else b"", names, len(page.get("/Annots") or ()))
+def _look(page) -> tuple[list[float], tuple]:
+    """What a page shows apart from image quality: size, rotation, drawing commands, names of images and fonts,
+    stamps and form fields (links do not print, and those to pages left out are dropped)."""
+    def sub(d, key):
+        v = d.get(key) if d is not None else None
+        return v.get_object() if v is not None else None
+    content, res = page.get_contents(), sub(page, "/Resources")
+    annots = [a.get_object().get("/Subtype") for a in sub(page, "/Annots") or ()]
+    return [float(x) for x in (*page.mediabox, *page.cropbox)], (
+        page.rotation, content.get_data() if content is not None else b"",
+        [sorted(sub(res, k) or ()) for k in ("/XObject", "/Font")], sorted(str(a) for a in annots if a != "/Link"))
 
 
 def _same_pages(src: PdfReader, idx: list[int], data: bytes) -> bool:
     try:
         out = PdfReader(io.BytesIO(data))
-        return (not out.is_encrypted and len(out.pages) == len(idx)
-                and all(_look(src.pages[i]) == _look(p) for i, p in zip(idx, out.pages)))
+        if out.is_encrypted or len(out.pages) != len(idx):
+            return False
+        for i, p in zip(idx, out.pages):
+            (box, rest), (box2, rest2) = _look(src.pages[i]), _look(p)
+            if rest != rest2 or any(abs(a - b) > 0.01 for a, b in zip(box, box2)):     # pypdf rounds coordinates
+                return False
+        return True
     except Exception:  # noqa: BLE001
         return False
 
@@ -163,7 +175,7 @@ def _split(src: PdfReader, limit: int) -> list[tuple[bytes, int]]:
 # ---------------------------------------------------------------- compression
 
 def _compress(src: PdfReader, data: bytes, limit: int) -> bytes | None:
-    """The smallest faithful version found (the first one under the limit), or None if nothing was gained."""
+    """The smallest faithful version found (the first one under the limit), or None if little was gained."""
     best = None
     for dpi, quality in LEVELS:
         try:
@@ -177,8 +189,8 @@ def _compress(src: PdfReader, data: bytes, limit: int) -> bytes | None:
         if len(out) < len(best or data) and _same_pages(src, list(range(len(src.pages))), out):
             best = out
             if len(out) <= limit:
-                break
-    return best
+                return out
+    return best if best is not None and len(best) < 0.95 * len(data) else None
 
 
 def _shrink_images(w: PdfWriter, side: int, quality: int) -> None:

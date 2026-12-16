@@ -1,7 +1,7 @@
 """CloudPrint: prepared print files and 7-ELEVEN pickup codes per user (contract C1; docs/IBON.md).
 
 Layout (one directory per user, mode 0700, files 0600):
-    data/cloudprint/<user>/index.json         {"version": 1, "consent": epoch|null, "jobs": {id: …}, "codes": {id: …}}
+    data/cloudprint/<user>/index.json         {"version": 1, "consent": epoch|null, "jobs": {…}, "codes": {…}}
     data/cloudprint/<user>/<job id>-<n>.pdf   prepared files, deleted 72 h after they were prepared, or with the document
     data/cloudprint/<user>/<code id>.png      the QR image the user added, deleted with the code
 Every access runs under the user's file lock and cleans up first; files the index does not know are removed.
@@ -59,7 +59,7 @@ class CloudPrint:
 
     # ------------------------------------------------------------ storage
     def _dir(self, user: str) -> Path:
-        if not _USER_RE.match(user or "") or ".." in user:
+        if not _USER_RE.fullmatch(user or "") or ".." in user:
             raise ValueError("bad user name")
         return Path(self._data_dir()) / "cloudprint" / user
 
@@ -120,7 +120,7 @@ class CloudPrint:
             return
         self._swept = (root, now)
         for d in sorted(root.iterdir()) if root.is_dir() else ():
-            if d.is_dir() and _USER_RE.match(d.name):
+            if d.is_dir() and _USER_RE.fullmatch(d.name) and ".." not in d.name:
                 with self._index(d.name):
                     pass
 

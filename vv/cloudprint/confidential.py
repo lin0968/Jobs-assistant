@@ -15,7 +15,7 @@ _CJK = r"[一-鿿]"
 # each word as written, or spaced out on its own as on letterheads (「機 密」, but not 「有機 密度」)
 _ZH_RE = re.compile("|".join(f"{w}{after}|(?<!{_CJK}){' '.join(w)}(?! ?{_CJK})" for w, after in _ZH.items()))
 _EN_RE = re.compile(
-    r"\b(?:confidential|classified document|secret(?!\s+(?:to|of|behind|is|santa|sauce|garden|ingredient|recipe|menu)\b)"
+    r"\b(?:confidential|classified document|secret(?!\s+(?:to|of|behind|santa|sauce|garden|ingredient|recipe|menu)\b)"
     r"|passwords?|salary|salaries|payroll|pay\s?slips?|passports?|medical\s+(?:records?|history|reports?)"
     r"|social\s+security\s+(?:number|no)|national\s+id|identity\s+card)\b", re.I)
 
