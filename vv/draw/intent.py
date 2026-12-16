@@ -21,12 +21,13 @@ from ..textnorm import to_taiwan
 MAX_CHARS = 160
 MAX_ITEMS = 3
 
-# name -> (value, English, Chinese); the values are near the pad's palette, the page picks the closest one
+# name -> (value, English, Chinese): the palette of static/pad.js, plus white
 COLORS = {
     "red": ("#e53935", "red", "紅色"), "orange": ("#fb8c00", "orange", "橘色"), "yellow": ("#fdd835", "yellow", "黃色"),
-    "green": ("#43a047", "green", "綠色"), "lightblue": ("#4fc3f7", "light blue", "淺藍色"), "blue": ("#1e88e5", "blue", "藍色"),
-    "purple": ("#8e24aa", "purple", "紫色"), "pink": ("#f06292", "pink", "粉紅色"), "brown": ("#795548", "brown", "咖啡色"),
-    "black": ("#212121", "black", "黑色"), "grey": ("#9e9e9e", "grey", "灰色"), "white": ("#ffffff", "white", "白色"),
+    "green": ("#4caf50", "green", "綠色"), "lightblue": ("#4fc3f7", "light blue", "淺藍色"), "blue": ("#1e70e5", "blue", "藍色"),
+    "purple": ("#8e44cc", "purple", "紫色"), "pink": ("#f48fb1", "pink", "粉紅色"), "peach": ("#ffcba4", "peach", "膚色"),
+    "brown": ("#8d5a3b", "brown", "咖啡色"), "grey": ("#a3acb9", "grey", "灰色"), "black": ("#3b3f4a", "black", "黑色"),
+    "white": ("#ffffff", "white", "白色"),
 }
 
 
@@ -82,6 +83,11 @@ def _rx(p: str) -> re.Pattern:
 
 
 # ------------------------------------------------------------------------------------------------------------ shared
+# Without "draw" these are calls, needs or small talk ("Mommy!", 「我要尿尿」, "you", "good night"), not things to draw.
+_NOT_BARE = set("mom dad grandma grandpa family brother sister friend teacher myself pee poop fart booger number alphabet line dot money birthday "
+                "christmas halloween easter wind body room store toilet water".split()) | {"little brother", "little sister", "night sky", "new year", "mother's day", "moon festival"}
+
+
 class _Grammar:
     lang = ""
     SHORT: list[tuple[str, re.Pattern, dict]] = []    # pad open, whole sentence
@@ -170,6 +176,10 @@ class _Grammar:
             return DrawCommand("missing", missing=nn.missing)
         return None
 
+    def named(self, nn: Nouns) -> bool:
+        """A bare noun phrase that asks for a drawing."""
+        return nn.any and not nn.rest and not {nn.missing, *nn.words} & _NOT_BARE
+
     def on_pad(self, words) -> bool:
         return bool(words) and all(w in self.pad.words for w in words)
 
@@ -179,7 +189,8 @@ _EN_COLOR = {"red": "red", "orange": "orange", "yellow": "yellow", "gold": "yell
              "light green": "green", "dark green": "green", "blue": "blue", "dark blue": "blue", "light blue": "lightblue",
              "sky blue": "lightblue", "baby blue": "lightblue", "turquoise": "lightblue", "purple": "purple", "violet": "purple",
              "pink": "pink", "hot pink": "pink", "light pink": "pink", "brown": "brown", "black": "black", "grey": "grey",
-             "gray": "grey", "silver": "grey", "white": "white", "dark red": "red"}
+             "gray": "grey", "silver": "grey", "white": "white", "dark red": "red", "skin color": "peach", "skin": "peach", "beige": "peach",
+             "peach color": "peach", "cream": "peach", "lilac": "purple", "navy": "blue", "navy blue": "blue"}
 _EN_COLOR_RX = _rx(r"\b(?:" + "|".join(sorted(_EN_COLOR, key=len, reverse=True)) + r")\b")
 _EN_NUM = {"two": 2, "2": 2, "three": 3, "3": 3, "four": 3, "4": 3, "five": 3, "5": 3, "some": 1, "couple": 2, "many": 3}
 _EN_DET = set("a an the my your his her its our some this that these those one another other two three four five 1 2 3 4 5 lots of "
@@ -229,13 +240,13 @@ class _En(_Grammar):
                       r"(?:page|paper|pad|screen|board|canvas|drawing|picture|painting|thing))(?: off| away| out)?|clear(?: it| that| this)?|clean(?: it)?|wipe (?:it|this)(?: off| away| up)?|delete it|throw (?:it|this) away"
                       r"|start (?:(?:all )?over|again|fresh|anew|from the (?:beginning|start))(?: again)?|(?:i want to |let's )start over"
                       r"|(?:(?:i want|i need|give me|get me|can i have|let's have|get|take|make|start|open|on) )?(?:to )?(?:a |the |an |another )?(?:new|clean|blank|empty|fresh|white|another|next) (?:page|paper|sheet|canvas|piece of paper|sheet of paper)|turn the page|next page|(?:(?:start|begin|make|do|i want|let's (?:start|make|do)) )?(?:a )?(?:new|fresh) (?:drawing|picture|painting))"), {}),
-        ("save", _rx(rf"(?:i want to |let's |let me |we should )?(?:save|keep|store)(?: (?:it|this|that|{_EN_PIC}|(?:my|the|this) (?:\w+ )?(?:drawing|picture|painting|page|cat|dog|one)))?(?: for (?:later|me|mommy|mummy|mum|mom|daddy|dad))?|don't lose it"), {}),
-        ("done", _rx(r"(?:(?:i'm|we're|it's|all) )?(?:all )?(?:done|finished|ready)(?: now)?(?: (?:coloring|painting)(?: it)?)?|i(?:'ve| have)? finished(?: it)?"), {}),
-        ("close", _rx(r"(?:close|shut|exit|quit|leave|end|hide)(?: (?:it|this|that|(?:the |this )?(?:drawing |painting )?(?:pad|board|page|window|app|drawing|picture)))?|(?:stop|quit|finish|end) (?:drawing|painting|coloring)"
+        ("save", _rx(rf"(?:i want to |let's |let me |we should )?(?:save|keep|store(?= ))(?: (?:it|this|that|{_EN_PIC}|(?:my|the|this) (?:\w+ )?(?:drawing|picture|painting|page|cat|dog|one)))?(?: for (?:later|me|mommy|mummy|mum|mom|daddy|dad))?|don't lose it"), {}),
+        ("done", _rx(r"(?:(?:i'm|we're|it's|all) )?(?:all )?(?:done|finished)(?: now)?(?: (?:coloring|painting)(?: it)?)?|i(?:'ve| have)? finished(?: it)?"), {}),
+        ("close", _rx(r"(?:close|shut|hide)(?: (?:it|this|that))?|(?:close|shut|exit|quit|leave|end|hide)(?: (?:the |this )?(?:drawing |painting )?(?:pad|board|page|window|app|drawing|picture))?|(?:stop|quit|finish|end) (?:drawing|painting|coloring)"
                       r"|(?:i'm |we're |all )?(?:done|finished) (?:with )?(?:drawing|painting|the (?:drawing|pad|drawing pad|picture)|this)|no more (?:drawing|painting)|(?:i |we )?(?:don't|do not) want to (?:draw|paint|color)(?: any ?more| now)?"
                       r"|(?:go|take me|i want to go|let's go|back) (?:back )?(?:home|to the (?:home|main|start|first)(?: page| screen| menu)?)"), {}),
         ("picker", _rx(r"(?:i (?:don't|do not) know(?: what(?: (?:to|i want to|i should|i can) draw)?)?|(?:let me|i want to|can i) (?:choose|pick|select)(?: (?:one|something|a (?:picture|drawing)|it))?(?: myself)?"
-                       r"|(?:show me |open |see )?(?:the |some |all the )?(?:picker|menu|list|choices|options|pictures|animals|words|things)|what (?:else )?(?:is|do you have|have you got|else)(?: there)?|what else"
+                       r"|(?:show me |open |see )?(?:the )?(?:picker|menu|choices)|(?:show me|see|let me see) (?:the |some |all (?:the )?|more )?(?:list|choices|options|pictures|animals|words|things)|what (?:else )?(?:is|do you have|have you got|else)(?: there)?|what else"
                        r"|what (?:can|should|could|shall|will|do) (?:i|we) (?:choose|pick|do)(?: now| next)?)"), {}),
         ("another", _rx(r"(?:(?:give|show|draw|do|make|get|try|see|have|i want|i want to see|i need|let's see|let's have|let's do|let's try|can i have|can i see|can i get|can we have|may i have|how about|what about"
                         r"|have you got|do you have|is there) (?:me |us |to see )?)?(?:(?:a|an|one|the|yet|some) )?(?:nother|other|another|different|next|new)(?: (?:one|ones|picture|drawing|version|kind))?(?: (?:again|of (?:it|them|those|that)))?"
@@ -279,7 +290,7 @@ class _En(_Grammar):
         ("do", _rx(r"(?:give(?: me| us)?|i want|i need|can i have|can we have|could i have|may i have) (?:(?:a|an|another|some|one more|nice|big|little|cute|new|beautiful) )*(?:picture|pic)s? (?:of|with) (?P<o>.*)")),
     ]
     NOT_BUT = _rx(r"(?:(?:no|it's|that's|i said|i want|i don't want|i didn't say|i didn't want)[ ,]+)*(?:not )?(?:a |an |the )?[\w' ]+?[ ,]+(?:(?:but|i want|i said|it's|draw|make|i meant)[ ,]+)*(?P<o>(?:a |an |the )?[\w' ]+)")
-    GREETING = _rx(r"(?:.* )?(?:pee|poop|poo|potty|bathroom)$|(?:happy|merry) \w+|(?:good|nice) (?:morning|night|evening|day|afternoon)|trick or treat|once upon")
+    GREETING = _rx(r"home$|rock[ ,]+paper|(?:hello|hi|hey) (?:again|you|there)|(?:.* )?(?:pee|poop|poo|potty|bathroom)$|(?:happy|merry) \w+|(?:good|nice) (?:morning|night|evening|day|afternoon)|trick or treat|once upon")
     EXCLAIM = _rx(r"(?:^|[ ,])(?:look|listen|guess what|you know what)\b")
     SLIP = _rx(r"(?:can you )?(drawer|drawers|drew|drawn|draws|drawing|throw|dro|drow|jaw|droid|joe|roll|raw|dry) (?:me |us )?(?P<o>(?:(?:a|an|the|my|two|three|some) )?.*)")
     RANDOM = _rx(rf"(?:something|some ?thing|anything|whatever|(?:a|some|an?other|any|one)(?: \w+)? (?:{_EN_PIC}|surprise|thing|things|stuff|{_EN_PIC} for me))(?: .{{0,30}})?|{_EN_PIC}|surprise me|stuff|things|what (?:you|ever you) (?:want|like)|you choose|you pick")
@@ -296,7 +307,7 @@ class _En(_Grammar):
     _TOOLS = {"era": "eraser", "rub": "eraser", "bru": "brush", "pen": "pen", "cra": "pen", "mar": "pen", "fel": "pen", "fil": "fill", "buc": "fill", "col": "fill", "pou": "fill"}
     SIZE = _rx(r"(?:(?:can you |i want |i need |give me |use |with )?(?:(?:make|draw|have) )?(?:(?:it|this|that|them|(?:the|my) (?:brush|pen|pencil|line|lines|crayon|eraser|size|stroke)) )?(?:is )?(?:a |an |the |to be )?(?:(?:little|bit|lot|much|even|way|far|tiny) )*)"
                r"(?P<s>bigger|thicker|fatter|larger|wider|big|thick|fat|large|wide|smaller|thinner|tinier|finer|skinnier|small|thin|tiny|fine|skinny)(?P<n> (?:brush|pen|pencil|one|line|lines|crayon|size|tool|eraser|rubber|marker|stroke|tip))?"
-               r"|(?:(?:it|this|that|the \w+)(?:'s| is) )?(?:way |much |a bit )?too (?P<z>big|thick|fat|wide|small|thin|tiny|large|fine)")
+               r"|(?:(?:it|this|that|the (?:brush|pen|pencil|line|crayon|marker|eraser|size|tip))(?:'s| is) )?(?:way |much |a bit )?too (?P<z>big|thick|fat|wide|small|thin|tiny|large|fine)")
     PAINT_OK = set("i we you can could may want need to have get give me us use using with in make do color coloring fill it this that them him her the a an some all over take pick "
                    "choose change switch turn try put on into now then and , one paint pen pencil crayon brush marker please of bit little light dark bright nice really just "
                    "ears eyes nose tail hair head legs feet paws body mouth tummy belly wings "
@@ -403,7 +414,8 @@ class _En(_Grammar):
         """("a sun", True) for "a sun next to the cat", "a sun too" while a cat is on the pad."""
         for m in self.TAIL_ADD.finditer(o) if self.pad.open else ():
             there = [h for h in self.hits(m.group(0)) if h.kind == "word" and self.v.group(h.key) != "body"]
-            if self.nouns(o[:m.start()]).any and all(h.key in self.pad.words for h in there):
+            vague = re.search(r"(?:the|my|this) (?!(?:drawing|picture|page|paper|pad|scene|sky|corner|background|top|side|middle|left|right)\b)", m.group(0)) is not None
+            if self.nouns(o[:m.start()]).any and all(h.key in self.pad.words for h in there) and (there or not vague):
                 return o[:m.start()], True
         return o, False
 
@@ -414,18 +426,18 @@ class _En(_Grammar):
             for rx in (self.ADD, self.GIVE):
                 if m := rx.fullmatch(c):
                     nn = self.nouns(self.tail((m.group("o") or m.groupdict().get("o2") or "").strip(" ,"))[0], strict=True)
-                    if nn.any and not nn.rest:
+                    if self.named(nn):
                         return self.draw(nn, "add")
         o, add = self.tail(re.sub(r"[ ,]+(?:and )?not (?:a|an|the|that) .*$", "", self.BARE.fullmatch(c).group("o").strip(" ,")))
         if m := self.OF.fullmatch(o):
             o = m.group("o")
         nn = self.nouns(o, strict=True)
-        if nn.any and not nn.rest:
+        if self.named(nn):
             add = add and nn.lead in ("a", "an", "some", "two", "three", "another") or nn.lead == "more"
             return self.draw(nn, "add" if add and self.pad.open else "show")
         if re.match(r"(?:.*\b)?(?:not|don't|didn't)\b", seen + c) and (m := self.NOT_BUT.fullmatch(c)):      # "not a cat, a dog"
             nn = self.nouns(m.group("o"), strict=True)
-            if nn.any and not nn.rest and not self.on_pad(nn.words):
+            if self.named(nn) and not self.on_pad(nn.words):
                 return self.draw(nn)
         ws = o.replace(",", " ").split()                       # "cat dog bird"
         if 2 <= len(ws) <= 4 and all(len(hs := self.hits(w)) == 1 and hs[0].kind == "word" for w in ws):
@@ -486,10 +498,10 @@ class _En(_Grammar):
 _ZH_COLOR = {"紅": "red", "大紅": "red", "深紅": "red", "橘": "orange", "橙": "orange", "橘紅": "orange", "黃": "yellow", "金": "yellow", "金黃": "yellow",
              "綠": "green", "草綠": "green", "深綠": "green", "淺綠": "green", "淡綠": "green", "藍": "blue", "深藍": "blue", "淺藍": "lightblue", "淡藍": "lightblue",
              "天藍": "lightblue", "水藍": "lightblue", "天空藍": "lightblue", "紫": "purple", "淺紫": "purple", "粉紅": "pink", "粉": "pink", "桃紅": "pink", "咖啡": "brown", "棕": "brown",
-             "褐": "brown", "黑": "black", "灰": "grey", "銀": "grey", "白": "white"}
+             "褐": "brown", "黑": "black", "灰": "grey", "銀": "grey", "白": "white", "皮膚": "peach", "膚": "peach", "米": "peach"}
 _ZH_CNAME = "|".join(sorted(_ZH_COLOR, key=len, reverse=True))
 _ZH_COLOR_RX = _rx(rf"(?P<c>{_ZH_CNAME})(?:色|顏色)")                       # a colour by name
-_ZH_COLOR_ANY = _rx(rf"(?P<c>{_ZH_CNAME})(?:(?P=c))?(?:色|顏色)?")           # also 「紅的」「紅紅的」
+_ZH_COLOR_ANY = _rx(rf"(?P<c>(?!皮膚|膚|米|咖啡|金|銀)(?:{_ZH_CNAME}))(?:(?P=c))?(?:色|顏色)?")           # also 「紅的」「紅紅的」
 _ZH_MW = "隻只個条條尾頭匹朵棵顆粒輛台部架艘間棟座把枝支根片張幅本件頂雙對杯碗盤塊份串扇盞位名群堆排道輪種些列節圈滴株束瓶罐盒包袋副套幢坨架輪"
 _ZH_NUM = {"二": 2, "兩": 2, "2": 2, "三": 3, "3": 3, "四": 3, "五": 3, "六": 3, "好多": 3, "很多": 3, "許多": 3, "一堆": 3, "一群": 3, "幾": 3, "4": 3, "5": 3}
 _ZH_ADJ = ("可愛|漂亮|美麗|巨大|超級|超大|超|迷你|快樂|開心|生氣|難過|兇猛|兇|恐怖|小小|大大|胖胖|圓圓|長長|高高|胖嘟嘟|毛茸茸|非常|很|好|最|真|特別|簡單|好笑|好玩|不一樣|其他|別"
@@ -512,7 +524,7 @@ class _Zh(_Grammar):
     LEAD = _rx(
         r"(?:，|嗨|哈囉|你好(?=，)|喂|欸|誒|ㄟ|嘿+|嗯+|呃+|啊+|喔+|哦+|噢+|耶+|哇+|呵+|哈+|那麼|那個(?!是)|那就|那|然後|接著|接下來|現在|等一下|等等|拜託(?:你|您)?|請問|請|麻煩(?:你|您)?|老師|媽媽|媽咪|馬麻|爸爸|爸比|把拔|電腦|機器人"
         r"|對了|對啊|對(?=，)|好(?:的|啊|呀|喔|哇|耶|吧|棒喔?|可愛喔?|漂亮喔?)?(?=，)|好(?:啊|的|喔)?(?=畫|換|我要|再|來)|謝謝(?:你|您)?|不對(?:啦|啊|喔)?|不是(?:啦|喔)?(?=，)|不要(?:啦|喔)?(?=，)|不要啦|不要了?(?=全部|都|擦|清|換|我要|給我)|(?:我)?(?:畫|弄|說)錯了(?=我要|換|畫)|不行(?=，)|不好(?=，)|不(?=，)|ok|yes|no|最後|快點?|趕快|就|先|來(?!一?[回到])|嗯哼|可是|因為"
-        r"|(?:你|您)(?:們)?(?:還|也|再)?(?:可不可以|可以|可否|能不能|能|會不會|會|要不要|願意|應該)?(?:再|來|就|先)?|可不可以|可以|可否|能不能|能|會不會|要不要|幫(?:我們?|忙|他|她|妹妹|弟弟)?|替我|為我|給我們?|教(?:我們?|一下)?(?:怎麼|如何)?|怎麼樣?|如何|要怎麼|該怎麼|告訴我(?:怎麼)?|示範(?:一下)?|跟我說(?:怎麼)?"
+        r"|(?:你|您)(?:們)?(?=還|也|再|可|能|會|要|願|應|來|就|先|幫|畫|給|快|直接|教|換|話|化|花|看不|知|用)(?:還|也|再)?(?:可不可以|可以|可否|能不能|能|會不會|會|要不要|願意|應該)?(?:再|來|就|先)?|可不可以|可以|可否|能不能|能|會不會|要不要|幫(?:我們?|忙|他|她|妹妹|弟弟)?|替我|為我|給我們?|教(?:我們?|一下)?(?:怎麼|如何)?|怎麼樣?|如何|要怎麼|該怎麼|告訴我(?:怎麼)?|示範(?:一下)?|跟我說(?:怎麼)?"
         r"|(?:我們?|大家)(?:大家|兩個)?(?:還|也|真的|好|很|就是|現在|今天|只|先|再|比較|突然|又|都)*(?:想要|想|要|可以|能不能|可不可以|能|來|一起|需要)(?:再|先|來|學|看|你|您|學著|試試看|試著|試試)*(?:幫我|教我)?|讓我們?|我們|一起|想要|想學|想|要|開始|繼續|陪我們?(?:一起)?|[跟和]我們?(?:一起)?(?=畫)|我?跟你說(?:喔|哦)?|我說|再(?=幫|請|來畫|給)|也(?=要|想|幫)|還(?=要|想)|學)")
     COMMENT = _rx(r"(?:(?:好|很|真|超|太)(?:棒|可愛|漂亮|厲害|好笑|好玩|讚|酷|美|像)(?:了|喔|耶|啊)?|我(?:好|很|超)?喜歡(?:這個|這隻|它|牠)?|哈+|謝謝你?)+")
     SHORT = [
@@ -523,7 +535,7 @@ class _Zh(_Grammar):
         ("clear", _rx(r"(?:把)?(?:它|這個|這張|全部|都|通通|統統|全都?|整個|整張|所有|畫面|畫板|上面|這些|東西|的|圖|紙|畫)*(?:擦|清|刪|洗|消|弄|拿|丟)(?:掉|光光?|除|空|乾淨|理|走)+(?:全部|所有|整張|整個|畫面|畫板|全|的|東西|顏色|都|這張|圖|紙|畫)*(?<!^擦掉)"
                       r"|(?:擦|清)(?:全部|光光|空)|清空|清除|(?:全部|都|通通|統統)不要(?:了)?|重新?(?:開始|來過?|畫過?)|重來|從頭(?:開始|再?來|畫)"
                       r"|(?:換|給我|我要|開|要|再?來|拿|翻)?(?:到)?(?:(?:一|新的?一|另外?一|下一|另一)(?:張|頁))?(?:新的|乾淨的?|空白的?|白色?的?|全新的?|別的)*(?:一張)?(?:紙|頁|畫紙|圖畫紙|畫布|白紙|空白頁|新的?一[頁張])|翻頁|下一[頁張]|新的一[頁張]|換新的"), {}),
-        ("save", _rx(rf"(?:我?(?:想|要|想要)?(?:把)?)?(?:{_ZH_THIS}|我的|{_ZH_PIC})*(?:存|儲存|保存|收藏|留|記|保留)(?:起來|檔|下來|著|好|一下|下|住)?(?:{_ZH_THIS}|我的|{_ZH_PIC}|的)*|存檔|儲存"), {}),
+        ("save", _rx(rf"(?:我?(?:想|要|想要)?(?:把)?)?(?:{_ZH_THIS}|我的|{_ZH_PIC})*(?:存|儲存|保存|收藏|留|保留)(?:起來|檔|下來|著|好|一下|下|住)?(?:{_ZH_THIS}|我的|{_ZH_PIC}|的)*|存檔|儲存"), {}),
         ("done", _rx(rf"我?(?:們)?(?:已經)?(?:全部|都)?(?:畫|塗|弄|做|著色|上色)(?:好|完)(?:了|囉|嘍|啦)*|完成(?:了|囉)?|我?好了|我用好了"), {}),
         ("close", _rx(r"(?:把)?(?:畫板|畫圖板|畫布|圖畫板|畫畫|畫圖|這個|它|視窗)?(?:關掉|關閉|關起來|關上|收起來)(?:畫板|畫圖板|畫布|圖畫板|畫畫|畫圖|這個|它|視窗)?|關(?:畫板|畫圖板)|(?:我(?:們)?)?(?:不想?要?|不)(?:再)?畫(?:畫|圖)?了|(?:我)?不(?:想|要)(?:再)?(?:畫畫|畫圖)(?:了)?"
                       r"|離開(?:畫板|這裡|畫圖板)?|結束(?:畫畫|畫圖)?|退出|停止(?:畫畫|畫圖)|回(?:到)?(?:首頁|主頁|主畫面|主選單)|我?要?出去"), {}),
@@ -663,12 +675,12 @@ class _Zh(_Grammar):
             return None
         if self.pad.open and (m := self.NEXT_TO.fullmatch(c)) and self.on_pad(self.nouns(m.group("n"), strict=True).words):
             nn = self.nouns(m.group("o"), strict=True)
-            if nn.any and not nn.rest:
+            if self.named(nn):
                 return self.draw(nn, "add")
         if self.pad.open and (m := self.ADD.fullmatch(seen[-1:] + c if seen[-1:] in "再還也" and seen else c)):
             o = next(x for x in m.groups() if x)
             nn = self.nouns(o, strict=True)
-            if nn.any and not nn.rest:
+            if self.named(nn):
                 same = self.on_pad(nn.words) and not re.search(r"加|放|多|補|添", c)
                 return DrawCommand("another") if same else self.draw(nn, "add")
         if m := re.fullmatch(r"(?:這個?|這隻|牠|它)?(?:不是|不像|一點都不像)(?P<o>.+)", c):
@@ -676,7 +688,7 @@ class _Zh(_Grammar):
             if nn.words and not nn.rest and self.on_pad(nn.words):             # 「這不是貓」
                 return DrawCommand("another")
         nn = self.nouns(re.sub(r"(?<=.)好了$", "", self.BARE.fullmatch(c).group("o")), strict=True)
-        return self.draw(nn) if nn.any and not nn.rest else None
+        return self.draw(nn) if self.named(nn) else None
 
     def paint(self, c: str) -> DrawCommand | None:
         if m := self._SIZE.fullmatch(c):
@@ -714,6 +726,7 @@ class _Zh(_Grammar):
 
 
 # ------------------------------------------------------------------------------------------------------------- entry
+_SMALL_TALK = _rx(r"(?:(?:hello|hi|hey|you|and you|thank you|thanks) again|你好(?:嗎|啊|呀|世界|可愛|棒)|(?:早安|晚安|午安|再見))$")
 _ZH_VARIANTS = str.maketrans("臺裏着妳您祇麽嚒", "台裡著你你只麼麼")
 
 
@@ -742,7 +755,7 @@ def parse(text: str, vocab, pad: Pad | None = None, offer: tuple[str, ...] = ())
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_CHARS:
         return None
     t, zh = _clean(text)
-    if not t:
+    if not t or _SMALL_TALK.match(t):
         return None
     pad = pad or Pad()
     g = (_Zh if zh else _En)(vocab, pad, tuple(offer))

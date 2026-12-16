@@ -244,3 +244,12 @@ def test_memory_is_bounded(svc, monkeypatch):
 def test_vocabulary_phrases_fit_the_lines():
     v = Vocab(available=Library().words())
     assert v.phrase("cat", "zh") == "一隻貓" and v.phrase("scissors", "en").endswith("scissors")
+
+
+def test_knows_has_no_side_effects():
+    from vv.draw import DrawService
+    s = DrawService()
+    s.run(s.match("draw a dinosaur", key="k"), key="k")
+    offer = s._mem["k"].offer
+    assert offer and s.knows("yes", key="k") and not s.knows("what time is it", key="k") and not s.knows("yes", key="new")
+    assert s._mem["k"].offer == offer and "new" not in s._mem
