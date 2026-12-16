@@ -28,13 +28,32 @@ LINES = {
 }
 
 # Things a child may ask for that no rule of the normal commands catches; the small model would claim to do them.
+_A, _Z = r"(?<![a-z])", r"(?![a-z])"
 _FEATURE = re.compile(
-    r"\b(?:e-?mails?|inbox|google|internet|web ?site|web ?page|browser|youtube|netflix|tiktok|facebook|instagram|wi-?fi)\b"
-    r"|\b(?:open|show|change|go to|read)\b.{0,20}\b(?:settings?|history|conversations?|files?|folders?|documents?|calendar|messages?|photos?)\b"
-    r"|\b(?:turn on|switch on|open|start)\b.{0,12}\bcamera\b|\b(?:take|snap)\b.{0,12}\b(?:photo|picture|selfie)\b"
-    r"|\b(?:send|write)\b.{0,16}\b(?:messages?|texts?|letter to)\b|\b(?:print|printer)\b|\blog ?(?:out|off)\b"
-    r"|電子郵件|郵件|信箱|網路|上網|網站|網頁|瀏覽器|臉書|抖音|列印|印表機|印出來|相簿|對話紀錄|歷史紀錄|登出"
-    r"|(?:打開|開啟|看|改|進入|讀|念).{0,4}(?:設定|文件|檔案|資料夾|行事曆|訊息|簡訊)|(?:打開|開啟|開).{0,2}(?:相機|鏡頭)|幫我(?:拍照|拍張)|傳(?:訊息|簡訊)", re.I)
+    _A + r"(?:e-?mails?|inbox|google|internet|web ?sites?|web ?pages?|browser|youtube|netflix|tiktok|facebook|instagram|wi-?fi|writer|calc|impress)" + _Z
+    + "|" + _A + r"(?:open|show|change|go to|read|find|delete|remove|send|scan|upload)" + _Z
+    + r".{0,20}" + _A + r"(?:settings?|history|conversations?|files?|folders?|documents?|calendar|messages?|photos?|spreadsheets?|presentations?)" + _Z
+    + "|" + _A + r"(?:turn on|switch on|open|start)" + _Z + r".{0,12}" + _A + r"camera" + _Z
+    + "|" + _A + r"(?:take|snap)" + _Z + r".{0,12}" + _A + r"(?:photos?|pictures?|selfies?)" + _Z
+    + "|" + _A + r"(?:send|write)" + _Z + r".{0,16}" + _A + r"(?:messages?|texts?|letter)" + _Z
+    + "|" + _A + r"(?:print|printer|log ?(?:out|off))" + _Z
+    + r"|電子郵件|郵件|信箱|網路|上網|網站|網頁|瀏覽器|臉書|抖音|列印|印表機|印出來|相簿|對話紀錄|歷史紀錄|登出|試算表|簡報"
+    r"|(?:打開|開啟|看|改|進入|讀|念|刪除|刪掉|找).{0,6}(?:設定|文件|檔案|資料夾|行事曆|訊息|簡訊)|(?:打開|開啟|開).{0,2}(?:相機|鏡頭)"
+    r"|幫我(?:拍照|拍張)|傳(?:訊息|簡訊)", re.I)
+
+# Questions about the world ("why does it rain", 「什麼是網路」) are answered even when they contain such a word ...
+_WONDER = re.compile(
+    r"^(?:(?:hey|so|um+|but|and|please|tell me|can you tell me|do you know)[\s,]+)*(?:why|how (?:do|does|did|come|can|are|is|was|were|long|many|much|big|far|high|"
+    r"old|fast)|who|where|when|what (?:do|does|did|are|happens|happened)|what(?:'s| is) (?:an?|the)?|is there|are there|do|does|did|can) "
+    r"|為什麼|為何|怎麼會|怎麼來的|什麼是|是什麼|是誰|有幾|有多", re.I)
+# ... but not questions about the real weather, the day's update or the device itself.
+_NOT_WONDER = re.compile(
+    _A + r"(?:weather|forecast|temperature|update|briefing|news|uv|my|me|today|tomorrow|tonight|this weekend|settings?)" + _Z
+    + "|" + _A + r"(?:can|could|do) you" + _Z + r"|天氣|氣溫|紫外線|今天|明天|後天|週末|新聞|我的|幫我|設定", re.I)
+
+
+def wonders(text: str) -> bool:
+    return _WONDER.search(text) is not None and _NOT_WONDER.search(text) is None
 
 
 @dataclass
@@ -61,10 +80,10 @@ def classify(text: str, child: dict, match_draw: Callable[[str], Any], music_act
     if intent.kind == "control" and music_active:
         return "control", intent
     cmd = parse_command(text)
-    if cmd is not None:
-        return ("command", cmd) if cmd.kind in KIDS_COMMANDS else ("feature", None)
-    if (parse_office(text) or parse_memory(text) is not None or parse_docs(text, pending=False, known=[]) is not None
-            or _FEATURE.search(text)):
+    if cmd is not None and cmd.kind in KIDS_COMMANDS:
+        return "command", cmd
+    if not wonders(text) and (cmd is not None or parse_office(text) or parse_memory(text) is not None
+                              or parse_docs(text, pending=False, known=[]) is not None or _FEATURE.search(text)):
         return "feature", None
     if intent.kind == "maybe" and child.get("music"):
         return "maybe_music", intent

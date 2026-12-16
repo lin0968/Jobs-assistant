@@ -751,7 +751,7 @@ async def turn(request: Request,
             log.exception("turn failed")
             yield _line({"type": "error", "message": "Something went wrong. Please try again."})
         finally:
-            if user_text and reply:
+            if user_text and reply and sess.kids is None:   # Kids mode switched on meanwhile: not into the child's conversation
                 if voice is None and draw is None and kids_cmd is None:   # "make it bold" -> "Done." in the context teaches the chat model to claim edits
                     _remember(sess, user_text, reply)
                 if intent is None and not taken and cmd is None and voice is None:   # music, command and memory-command turns are not stored
