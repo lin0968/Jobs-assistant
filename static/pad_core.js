@@ -564,7 +564,8 @@
         return { i, pts, p, ux: (p.x - back.x) / r, uy: (p.y - back.y) / r };
       }));
       const ends = all.filter((e) => {
-        let free = touch(e.p, tail(e.pts, 3 * TOUCH)) > TOUCH;
+        // not open: a line that comes back to its own start, like the crown of a tree (its gap is closed anyway)
+        let free = dist(e.p, e.pts[e.pts.length - 1]) > 0.12 * lines[e.i].len && touch(e.p, tail(e.pts, 3 * TOUCH)) > TOUCH;
         for (let k = 0; k < n; k++) if (k !== e.i && touch(e.p, lines[k].pts) <= TOUCH) {
           const o = all.slice(2 * k, 2 * k + 2).find((q) => dist(q.p, e.p) <= 1.6 * TOUCH);
           joined[find(joined, e.i)] = find(joined, k);
@@ -591,7 +592,7 @@
           const arch = far <= 0.6 * min;
           const same = find(joined, a.i) === find(joined, c.i), turn = arch ? 0 : same ? 0.1 : 0.7;
           if (a.ux * c.ux + a.uy * c.uy < turn || Math.abs(a.ux * vx + a.uy * vy) > 0.93) continue;
-          if (l > (arch || same ? 0.8 : 0.6) * size || l > 1.5 * min) continue;
+          if (l > (arch ? 0.8 : 0.6) * size || l > (arch || !same ? 1.5 : 0.7) * min) continue;
           // two lines side by side are a trunk or an arm, many are rays, whiskers or legs: what lies between those is background
           const like = loose.filter((e) => lines[e.i].len > 0.4 * min), mx = a.ux + c.ux, my = a.uy + c.uy, m = Math.hypot(mx, my) || 1;
           if (loose.some((e) => e.i === a.i) && loose.some((e) => e.i === c.i) && (like.length >= 5 && l > 0.5 * min ||

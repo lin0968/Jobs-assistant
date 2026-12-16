@@ -296,6 +296,25 @@ test("fill: shapes open on one side are closed by an invisible straight wall", (
   assert.ok(!peak.background && peak.area < 62000);                            // polylines may be flat lists as well
 });
 
+test("fill: a band is closed although the feet of its arcs end at different heights", () => {
+  const arc = (r, up) => [{ x: 300 - r, y: 560 + up }, ...circle(300, 500, r, Math.PI, 2 * Math.PI, 60), { x: 300 + r, y: 600 - up }];
+  const arcs = [arc(250, 0), arc(170, 40), arc(100, 10)], opt = { w: W, h: H, lines: draw(...arcs), strokes: [arcs] };
+  for (const y of [290, 365]) {
+    const r = C.fill({ ...opt, x: 300, y });
+    assert.ok(!r.background && r.area < 80000, `${y}: ${r.area}`);
+  }
+  assert.ok(C.fill({ ...opt, x: 300, y: 700 }).background);
+});
+
+test("fill: a ring painted with the brush holds the colour too, even with a gap", () => {
+  const lines = new Uint8Array(W * H), paint = new Uint32Array(W * H), blue = C.colorKey("#0000ff");
+  C.rasterLines([circle(300, 400, 120, 0.15, 6.2)], W, H, 24).forEach((v, i) => { if (v) paint[i] = blue; });
+  const r = C.fill({ w: W, h: H, lines, paint, x: 300, y: 400 }), m = maskOf(r, W, H);
+  assert.ok(!r.background && r.area < Math.PI * 125 * 125 && !at(m, W, 300, 100));
+  const out = C.fill({ w: W, h: H, lines, paint, x: 50, y: 50 });
+  assert.ok(out.background && !at(maskOf(out, W, H), W, 300, 400));
+});
+
 test("fill: between sun rays is sky, not a closed area", () => {
   const ray = (a) => line(300 + 110 * Math.cos(a), 400 + 110 * Math.sin(a), 300 + 200 * Math.cos(a), 400 + 200 * Math.sin(a));
   const sun = [circle(300, 400, 100), ...Array.from({ length: 10 }, (_, i) => ray(i * Math.PI / 5))];
