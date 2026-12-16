@@ -49,6 +49,8 @@ clips with a small room, noise at 15 dB and a random microphone colour. The corp
   7 of 10,112 adult-child pairs were ever confused. Expect this per family, not per sentence: most families never see it, an unlucky
   adult sees it again and again (then delete the voiceprint). Two sentences in a row are missed in 2 % (clean) to 6 % (tablet).
 - **Other microphone**: enrolled with clean clips but spoken in the tablet condition, 59 % of the child's sentences are missed.
+- Short sentences: from 1.0 s of loud speech (about 1.2 s in all; "We call it bear"). Between 1.0 and 1.4 s the child is missed in 22 %
+  (clean), and none of 14,615 adult trials was accepted. 「畫一隻貓」 alone is usually too short, then nothing happens.
 - Another child who is not enrolled is taken for the enrolled one in 0.8 % (clean) to 1.5 % (tablet) of the sentences.
 - Margin 0.08 between two enrolled children of the same sex and similar age: the wrong child in 0.04 % (clean) and 0.02 % (tablet) of
   the sentences, instead of 0.16 % and 0.30 % without a margin. It costs at most 1 point of recognition.

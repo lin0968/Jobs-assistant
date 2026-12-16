@@ -21,7 +21,7 @@ log = logging.getLogger("vision-voice.kids")
 SAMPLE_RATE = 16000
 MODEL = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 MODEL_SIZE = 28281165            # the limits below are only valid for exactly this model
-MIN_SPEECH_S = 1.2               # less speech than this says too little about a voice
+MIN_SPEECH_S = 1.0               # loud frames only, so about 1.2 s of speech; less says too little about a voice
 MAX_SPEECH_S = 6.0               # more hardly helps and costs time
 CLIPS = 3                        # clips per enrolment
 # Cosine limits, measured with 79 children (6-10 years) and 128 adults. Strict on purpose: an adult locked in Kids mode
