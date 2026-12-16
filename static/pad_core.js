@@ -8,7 +8,9 @@
 //  + flatten(segments, step = 5) -> [{x,y},…]: the smoothed line as a dense polyline. Animate that one, so that the line never
 //    moves behind the pencil: dense = placed.map(s => flatten(smooth(s))); tl = timeline(dense); partial(dense[i], frac).
 //  + rasterLines(polylines, w, h, width, out?) -> Uint8Array mask (1 = line); a polyline is [{x,y},…] or [x,y,x,y,…].
-//  + rasterOps(ops, w, h) -> {lines, paint}: both masks for fill() straight from doc.ops(), without reading a canvas back.
+//  + rasterOps(ops, w, h) -> {lines, paint, strokes}: all that fill() needs straight from doc.ops(), without reading a canvas back.
+//  + fill({…, strokes}): the polylines in `lines`, one list per drawing. With them shapes that are open on a whole side (rainbow,
+//    mountain, tree trunk, hand) are closed by a straight invisible wall between their line ends, else a tap fills the page.
 //  + bounds(placed) -> {x,y,w,h}: the real extent of placed strokes, better than the item's box for freeBox().
 //  + createDoc.fromJSON(json) (also api.fromJSON) throws an Error when the saved drawing is not valid.
 //  + doc.page, doc.pageOp() (the last page op or null), doc.size (number of ops), INK (line width of the doodle).
@@ -342,15 +344,19 @@
   const colorKey = (c) => 0x1000000 + parseInt(String(c).slice(1), 16);
 
   function rasterOps(ops, w, h) {
-    const ink = new Uint8Array(w * h), pen = new Uint8Array(w * h), paint = new Uint32Array(w * h);
+    const ink = new Uint8Array(w * h), pen = new Uint8Array(w * h), paint = new Uint32Array(w * h), strokes = [], own = [];
     for (const o of ops) {
       if (o.t === "page" || o.t === "add") {
-        for (const it of o.items) rasterLines(place(it.strokes, it.box).map((s) => flatten(smooth(s))), w, h, INK, ink);
+        for (const it of o.items) {
+          const g = place(it.strokes, it.box).map((s) => flatten(smooth(s)));
+          rasterLines(g, w, h, INK, ink); strokes.push(g);
+        }
       } else if (o.t === "fill") {
         const c = colorKey(o.color), s = o.spans;
         for (let i = 0; i < s.length; i += 3) paint.fill(c, s[i] * w + s[i + 1], s[i] * w + s[i + 2]);
       } else if (o.t === "stroke") {
         const c = colorKey(o.color);
+        if (o.tool === "pen") own.push(o.pts);
         rows(o.pts, w, h, o.size, (y, x0, x1) => {
           const a = y * w + x0, b = y * w + x1;
           if (o.tool === "pen") pen.fill(1, a, b);
@@ -359,7 +365,8 @@
       }
     }
     for (let i = 0; i < ink.length; i++) ink[i] |= pen[i];
-    return { lines: ink, paint };
+    if (own.length) strokes.push(own);
+    return { lines: ink, paint, strokes };
   }
 
   // ---------------------------------------------------------------- fill with gap closing
@@ -367,121 +374,142 @@
   // nearest line is a landscape (wide places are high), it is flooded from the page border with the widest ways first. Where
   // the flood has to pass a narrow place (the gap) and it becomes much wider behind it, a new area begins. So an area is closed
   // when its opening is small compared with its own size, and nothing leaks through the gap in either direction.
-  // Work arrays have one extra pixel around the page (no range checks). Distances are chamfer distances, 3 = one pixel.
-  const FAR = 60000, OUT = 1, WALL = 65535, MAX_AREAS = 60000;
-  let S = null;
-  function arrays(N) {
-    if (!S || S.N !== N) S = { N, key: null, d: new Uint16Array(N), lab: new Uint16Array(N), next: new Int32Array(N), m: new Uint8Array(N) };
-    return S;
+  // This runs on a page of half size (a cell is a wall when one of its 4 pixels is one), the edges are then exact again.
+  // Work arrays have one extra cell around the page (no range checks). Distances are chamfer distances, 3 = one cell.
+  // The hot loops are small plain functions that run once per row or per few thousand cells: so the browser keeps their fast code.
+  const FAR = 60000, OUT = 1, WALL = 65535, MAX_AREAS = 20000, CHUNK = 4096;
+  const pool = new Map();
+  function arrays(w, h) {
+    const key = w + "x" + h, N = (w + 2) * (h + 2);
+    if (!pool.has(key)) {
+      if (pool.size > 5) pool.clear();
+      const ints = () => new Int32Array(MAX_AREAS);
+      pool.set(key, { d: new Uint16Array(N), lab: new Uint16Array(N), next: new Int32Array(N), m: new Uint8Array(N),
+        T: { n: 0, entry: ints(), parent: ints(), peak: ints(), gate: ints(), root: ints() } });
+    }
+    return pool.get(key);
   }
 
-  // wall: 1 = line, page size; d: with the extra border
-  function distances(wall, w, h, d) {
-    const W = w + 2;
-    d.fill(FAR, 0, W); d.fill(FAR, (h + 1) * W, (h + 2) * W);
-    for (let y = 0, i = 0; y < h; y++) {
-      let k = (y + 1) * W;
-      d[k] = FAR; d[k + w + 1] = FAR;
-      for (let left = FAR, x = 0; x < w; x++, i++) {
-        k++;
-        if (wall[i]) { left = d[k] = 0; continue; }
-        let v = left + 3;
+  function rowDown(d, wall, k, i, w, W) {
+    for (let left = FAR, x = 0; x < w; x++, i++, k++) {
+      let v = 0;
+      if (wall[i] === 0) {
+        v = left + 3;
         const a = d[k - W] + 3, b = d[k - W - 1] + 4, c = d[k - W + 1] + 4;
         if (a < v) v = a;
         if (b < v) v = b;
         if (c < v) v = c;
-        left = d[k] = v < FAR ? v : FAR;
+        if (v > FAR) v = FAR;
       }
-    }
-    for (let y = h; y > 0; y--) {
-      let k = y * W + w + 1;
-      for (let right = FAR, x = 0; x < w; x++) {
-        k--;
-        let v = d[k];
-        if (v) {
-          const a = d[k + W] + 3, b = d[k + W - 1] + 4, c = d[k + W + 1] + 4;
-          if (right + 3 < v) v = right + 3;
-          if (a < v) v = a;
-          if (b < v) v = b;
-          if (c < v) v = c;
-          d[k] = v;
-        }
-        right = v;
-      }
+      d[k] = v; left = v;
     }
   }
+  function rowUp(d, k, w, W) {
+    for (let right = FAR, x = 0; x < w; x++, k--) {
+      let v = d[k];
+      if (v !== 0) {
+        const a = d[k + W] + 3, b = d[k + W - 1] + 4, c = d[k + W + 1] + 4;
+        if (right + 3 < v) v = right + 3;
+        if (a < v) v = a;
+        if (b < v) v = b;
+        if (c < v) v = c;
+        d[k] = v;
+      }
+      right = v;
+    }
+  }
+  function distances(wall, w, h, d) {
+    const W = w + 2;
+    d.fill(FAR, 0, W); d.fill(FAR, (h + 1) * W, (h + 2) * W);
+    for (let y = 1; y <= h; y++) { d[y * W] = d[y * W + w + 1] = FAR; rowDown(d, wall, y * W + 1, (y - 1) * w, w, W); }
+    for (let y = h; y > 0; y--) rowUp(d, y * W + w, w, W);
+  }
 
-  // -> {lab (area number per pixel, 0 = line), root (area number -> number of the joined area), peak}
-  function segment(wall, w, h, maxGap) {
-    const W = w + 2, N = W * (h + 2), { d, lab, next } = arrays(N), cap = 3 * 2 * maxGap;
-    const head = new Int32Array(cap + 1), entry = [0, cap], parent = [0, OUT], peak = [0, FAR], gate = [0, 0];
+  // Up to CHUNK steps of the flood at this level; new areas begin where it gets wider again behind a narrow place.
+  function flow(d, lab, next, head, T, W, level) {
+    const { entry, parent, peak, gate } = T;
+    for (let n = 0; n < CHUNK; n++) {
+      const i = head[level];
+      if (i === 0) return false;
+      head[level] = next[i];
+      const b = lab[i];
+      for (let k = 0; k < 4; k++) {
+        const j = k === 0 ? i - 1 : k === 1 ? i + 1 : k === 2 ? i - W : i + W, v = d[j];
+        if (v === 0 || lab[j] !== 0) continue;
+        let c = b, l = v;
+        if (v > level) {
+          if (entry[b] !== level && T.n < MAX_AREAS) { c = T.n++; parent[c] = b; entry[c] = level; peak[c] = v; gate[c] = i; }
+          else if (v > peak[b]) peak[b] = v;
+          l = level;
+        }
+        lab[j] = c; next[j] = head[l]; head[l] = j;
+      }
+    }
+    return true;
+  }
+  // First cell in [from, to) that the flood from the page border did not reach, or -1.
+  function unreached(d, lab, m, from, to) {
+    for (let i = from; i < to; i++) if (lab[i] === 0 && d[i] !== 0 && m[i] === 0) return i;
+    return -1;
+  }
+  // The widest place of the closed area around s.
+  function widest(d, lab, m, q, s, W) {
+    let n = 1, top = s;
+    q[0] = s; m[s] = 1;
+    while (n > 0) {
+      const i = q[--n];
+      if (d[i] > d[top]) top = i;
+      for (let k = 0; k < 4; k++) {
+        const j = k === 0 ? i - 1 : k === 1 ? i + 1 : k === 2 ? i - W : i + W;
+        if (m[j] === 0 && d[j] !== 0 && lab[j] === 0) { m[j] = 1; q[n++] = j; }
+      }
+    }
+    return top;
+  }
+
+  // wall: 1 = line, w * h cells of `px` page units each -> {at(x, y) -> number of the area (OUT = background, 0 = wall), lab, root}
+  // The result is valid until the next call with the same size.
+  function segment(wall, w, h, px, maxGap) {
+    const W = w + 2, N = W * (h + 2), { d, lab, next, m, T } = arrays(w, h), cap = Math.round(3 * 2 * maxGap / px);
+    const head = new Int32Array(cap + 1), { entry, parent, peak, gate, root } = T;
     distances(wall, w, h, d);
     lab.fill(0);
     lab.fill(WALL, 0, W); lab.fill(WALL, N - W, N);
     for (let y = 1; y <= h; y++) lab[y * W] = lab[y * W + w + 1] = WALL;
-    let level = 0;
-    const visit = (j, i, b) => {
-      const v = d[j];
-      let l = v;
-      if (v > level) {                         // it gets wider again: a new area, or still the inside of this one
-        if (entry[b] !== level && entry.length < MAX_AREAS) {
-          parent.push(b); entry.push(level); peak.push(v); gate.push(i);
-          b = entry.length - 1;
-        } else if (v > peak[b]) peak[b] = v;
-        l = level;
-      }
-      lab[j] = b; next[j] = head[l]; head[l] = j;
-    };
-    const run = (from) => {
-      for (level = from; level > 0; level--) {
-        let i;
-        while ((i = head[level])) {
-          head[level] = next[i];
-          const b = lab[i];
-          if (!lab[i - 1] && d[i - 1]) visit(i - 1, i, b);
-          if (!lab[i + 1] && d[i + 1]) visit(i + 1, i, b);
-          if (!lab[i - W] && d[i - W]) visit(i - W, i, b);
-          if (!lab[i + W] && d[i + W]) visit(i + W, i, b);
-        }
-      }
-    };
-    const seed = (i, b) => { if (d[i] && !lab[i]) { const l = Math.min(cap, d[i]); lab[i] = b; next[i] = head[l]; head[l] = i; } };
-    for (let x = 1; x <= w; x++) { seed(W + x, OUT); seed(h * W + x, OUT); }
-    for (let y = 1; y <= h; y++) { seed(y * W + 1, OUT); seed(y * W + w, OUT); }
+    entry[0] = parent[0] = peak[0] = gate[0] = gate[OUT] = 0;
+    entry[OUT] = cap; parent[OUT] = OUT; peak[OUT] = FAR;
+    T.n = 2;
+    const run = (from) => { for (let level = from; level > 0; level--) while (flow(d, lab, next, head, T, W, level)); };
+    const seed = (i) => { if (d[i] && !lab[i]) { const l = Math.min(cap, d[i]); lab[i] = OUT; next[i] = head[l]; head[l] = i; } };
+    for (let x = 1; x <= w; x++) { seed(W + x); seed(h * W + x); }
+    for (let y = 1; y <= h; y++) { seed(y * W + 1); seed(y * W + w); }
     run(cap);
     // closed areas: the same from their widest place
-    const m = S.m;
     m.fill(0);
-    for (let s = W; s < N - W; s++) if (!lab[s] && d[s] && !m[s]) {
-      let n = 1, top = s;
-      next[0] = s; m[s] = 1;
-      while (n) {
-        const i = next[--n];
-        if (d[i] > d[top]) top = i;
-        if (!m[i - 1] && d[i - 1] && !lab[i - 1]) { m[i - 1] = 1; next[n++] = i - 1; }
-        if (!m[i + 1] && d[i + 1] && !lab[i + 1]) { m[i + 1] = 1; next[n++] = i + 1; }
-        if (!m[i - W] && d[i - W] && !lab[i - W]) { m[i - W] = 1; next[n++] = i - W; }
-        if (!m[i + W] && d[i + W] && !lab[i + W]) { m[i + W] = 1; next[n++] = i + W; }
-      }
-      const l = Math.min(cap, d[top]);
-      parent.push(0); entry.push(l); peak.push(d[top]); gate.push(0);
-      lab[top] = entry.length - 1; next[top] = 0; head[l] = top;
+    for (let y = 1; y <= h; y++) for (let s = y * W + 1; (s = unreached(d, lab, m, s, (y + 1) * W)) >= 0 && T.n < MAX_AREAS;) {
+      const top = widest(d, lab, m, next, s, W), l = Math.min(cap, d[top]), c = T.n++;
+      parent[c] = 0; entry[c] = l; peak[c] = d[top]; gate[c] = 0;
+      lab[top] = c; next[top] = 0; head[l] = top;
       run(l);
     }
     // Join what is not divided by a real gap, widest passages first (that is the order of creation). Towards the outside every
     // narrow opening closes an area; between two areas of the drawing only a short one does: a long narrow passage is not a
     // gap in a line but for example the car body beside a window.
-    const root = Array.from(parent, (_, i) => i), find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
-    for (let i = 2; i < entry.length; i++) {
+    const n = T.n, find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+    for (let i = 0; i < n; i++) root[i] = i;
+    for (let i = 2; i < n; i++) {
       if (!parent[i]) continue;
       const a = find(parent[i]), b = find(i), small = Math.min(peak[a], peak[b]), e = entry[i];
-      if (small - e >= 6 && (a === OUT || b === OUT ? e < 0.5 * small : e < 0.35 * small && neck(gate[i], e, b) <= 12 + 2.8 * e / 3)) continue;
+      if (small - e >= 6 / px && (a === OUT || b === OUT ? e < 0.5 * small : e < 0.35 * small && neck(gate[i], e, b) <= 12 / px + 2.8 * e / 3)) continue;
       root[Math.max(a, b)] = Math.min(a, b);
       peak[Math.min(a, b)] = Math.max(peak[a], peak[b]);
     }
-    // Length of the narrow place at pixel g (distance e) up to where it is clearly wider, on both sides, in pixels.
+    for (let i = 0; i < n; i++) root[i] = find(i);
+    return { lab, root, peak, n, at: (x, y) => { const l = lab[(y + 1) * W + x + 1]; return l ? root[l] : 0; } };
+
+    // Length of the narrow place at cell g (distance e) up to where it is clearly wider, on both sides, in cells.
     function neck(g, e, b) {
-      const max = 14 + e, wide = 1.35 * e + 4;
+      const max = 14 / px + e, wide = 1.35 * e + 4 / px;
       let total = 0;
       for (const side of [0, 1]) {
         const seen = new Set([g]), mine = (j) => lab[j] && lab[j] !== WALL && (find(lab[j]) === b) === (side === 1);
@@ -500,65 +528,217 @@
       }
       return total;
     }
-    for (let i = 0; i < root.length; i++) root[i] = find(i);
-    return { lab, root, peak, entry, gate };
   }
 
-  function fill({ w, h, lines, paint = null, x, y, maxGap = 24, lineHalf = 4 }) {
-    x = Math.floor(x); y = Math.floor(y);
-    if (!(x >= 0 && y >= 0 && x < w && y < h) || !lines) return null;
-    const s = nearestFree(lines, w, h, x, y);
-    if (s < 0) return null;
-    const own = paint ? paint[s] : 0, n = w * h, W = w + 2;
-    let wall = lines;
-    if (paint) { wall = new Uint8Array(n); for (let i = 0; i < n; i++) wall[i] = lines[i] || paint[i] !== own ? 1 : 0; }
-    const { lab, root } = segment(wall, w, h, maxGap);
-    const start = (y + 1) * W + x + 1 + (s - y * w - x) + 2 * (((s / w) | 0) - y);
-    const id = root[lab[start]], m = S.m;
-    m.fill(0);
-    // the part of the area that is connected to the tap
-    const q = S.next;
-    let k = 1;
-    q[0] = start; m[start] = 1;
-    while (k) {
-      const i = q[--k];
-      for (const j of [i - 1, i + 1, i - W, i + W]) if (!m[j] && lab[j] && lab[j] !== WALL && root[lab[j]] === id) { m[j] = 1; q[k++] = j; }
+  // A smaller page for segment(): a cell is a wall when one of its 4 pixels is a line or has another paint colour than `own`.
+  function rowLines(lines, i, w, wall, o) { for (let x = 0; x < w; x++, i++) if (lines[i] !== 0) wall[o + (x >> 1)] = 1; }
+  function rowPaint(lines, paint, own, i, w, wall, o) { for (let x = 0; x < w; x++, i++) if (lines[i] !== 0 || paint[i] !== own) wall[o + (x >> 1)] = 1; }
+  function shrink(lines, paint, own, w, h, px = 2) {
+    const cw = (w + 1) >> 1, ch = (h + 1) >> 1, wall = new Uint8Array(cw * ch);
+    for (let y = 0; y < h; y++) if (paint) rowPaint(lines, paint, own, y * w, w, wall, (y >> 1) * cw); else rowLines(lines, y * w, w, wall, (y >> 1) * cw);
+    return { wall, w: cw, h: ch, px };
+  }
+  const areas = (g, maxGap) => segment(g.wall, g.w, g.h, g.px, maxGap);
+  const addWalls = (g, walls) => {
+    const out = { ...g, wall: g.wall.slice() };
+    rasterLines(walls.map((v) => v.map((c) => c / g.px)), g.w, g.h, 1.5, out.wall);
+    return out;
+  };
+
+  // ---------------------------------------------------------------- shapes with one side open (rainbow, mountain, trunk, hand)
+  // Straight walls between free line ends: the two ends of one open line (or chain of lines), and the ends of two lines that
+  // point to the same side. -> [[x0,y0,x1,y1],…], shortest first. strokes: one list of polylines per drawing.
+  const TOUCH = 18;
+  function openSides(strokes) {
+    const out = [];
+    for (const group of strokes || []) {
+      const lines = group.map((p) => (typeof p[0] === "number" ? Array.from({ length: p.length >> 1 }, (_, i) => ({ x: p[2 * i], y: p[2 * i + 1] })) : p))
+        .map((pts) => ({ pts, len: lengthOf(pts) })).filter((l) => l.len > 40).slice(0, 60);
+      const b = bounds(lines.map((l) => l.pts));
+      if (!b) continue;
+      const size = Math.hypot(b.w, b.h), n = lines.length, find = (a, i) => { while (a[i] !== i) i = a[i]; return i; };
+      const chain = lines.map((_, i) => i), joined = chain.slice();            // end to end; touching in any way
+      // ends with their direction, seen from a third of the line back (a trunk often bends outwards at the roots)
+      const all = lines.flatMap((l, i) => [l.pts, l.pts.slice().reverse()].map((pts) => {
+        const p = pts[0], back = pts.find((q) => dist(p, q) > Math.max(40, l.len / 3)) || pts[pts.length - 1], r = dist(back, p) || 1;
+        return { i, pts, p, ux: (p.x - back.x) / r, uy: (p.y - back.y) / r };
+      }));
+      const ends = all.filter((e) => {
+        // not open: a line that comes back to its own start, like the crown of a tree (its gap is closed anyway)
+        let free = dist(e.p, e.pts[e.pts.length - 1]) > 0.12 * lines[e.i].len && touch(e.p, tail(e.pts, 3 * TOUCH)) > TOUCH;
+        for (let k = 0; k < n; k++) if (k !== e.i && touch(e.p, lines[k].pts) <= TOUCH) {
+          const o = all.slice(2 * k, 2 * k + 2).find((q) => dist(q.p, e.p) <= 1.6 * TOUCH);
+          joined[find(joined, e.i)] = find(joined, k);
+          if (o && o.ux * e.ux + o.uy * e.uy > 0.5) continue;                  // side by side like the feet of two arcs: still open
+          if (o) chain[find(chain, e.i)] = find(chain, k);
+          free = false;
+        }
+        return free;
+      });
+      const bend = (i) => {
+        const a = lines[i].pts[0], c = lines[i].pts[lines[i].pts.length - 1], l = dist(a, c) || 1;
+        return Math.max(...lines[i].pts.map((q) => Math.abs((q.x - a.x) * (c.y - a.y) - (q.y - a.y) * (c.x - a.x)))) / (l * l);
+      };
+      const open = lines.map((_, i) => ends.filter((e) => e.i === i).length), bent = lines.map((_, i) => bend(i) >= 0.22);
+      const loose = ends.filter((e, k) => (open[e.i] === 1 || !bent[e.i]) && ends.findIndex((q) => q.i === e.i) === k);
+      for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
+        const a = ends[i], c = ends[j], l = dist(a.p, c.p), vx = (c.p.x - a.p.x) / (l || 1), vy = (c.p.y - a.p.y) / (l || 1);
+        if (l < 8 || l > 0.95 * size) continue;
+        if (a.i === c.i) {
+          if (!bent[a.i]) continue;            // nothing to fill beside a straight line
+        } else if (find(chain, a.i) !== find(chain, c.i)) {
+          const min = Math.min(lines[a.i].len, lines[c.i].len), far = dist(a.pts[a.pts.length - 1], c.pts[c.pts.length - 1]);
+          // the legs of an arch (their other ends are close together) may point apart, other lines must point the same way
+          const arch = far <= 0.6 * min;
+          const same = find(joined, a.i) === find(joined, c.i), turn = arch ? 0 : same ? 0.1 : 0.7;
+          if (a.ux * c.ux + a.uy * c.uy < turn || Math.abs(a.ux * vx + a.uy * vy) > 0.93) continue;
+          if (l > (arch ? 0.8 : 0.6) * size || l > (arch || !same ? 1.5 : 0.7) * min) continue;
+          // two lines side by side are a trunk or an arm, many are rays, whiskers or legs: what lies between those is background
+          const like = loose.filter((e) => lines[e.i].len > 0.4 * min), mx = a.ux + c.ux, my = a.uy + c.uy, m = Math.hypot(mx, my) || 1;
+          if (loose.some((e) => e.i === a.i) && loose.some((e) => e.i === c.i) && (like.length >= 5 && l > 0.5 * min ||
+            like.filter((e) => ends.some((q) => q.i === e.i && (q.ux * mx + q.uy * my) / m > 0.75)).length >= 3)) continue;
+        }
+        out.push([a.p.x, a.p.y, c.p.x, c.p.y, l]);
+      }
     }
-    return collect(lines, m, q, w, h, lineHalf, id === OUT);
+    return out.sort((a, b) => a[4] - b[4]).slice(0, 64).map((v) => v.slice(0, 4));
   }
-
-  // Nearest pixel (as y * w + x) that is not a line, at most 24 away.
-  function nearestFree(lines, w, h, x, y) {
-    if (!lines[y * w + x]) return y * w + x;
-    let best = -1, bd = 24 * 24 + 1;
-    for (let j = Math.max(0, y - 24); j <= Math.min(h - 1, y + 24); j++) for (let i = Math.max(0, x - 24); i <= Math.min(w - 1, x + 24); i++) {
-      const e = (i - x) * (i - x) + (j - y) * (j - y);
-      if (e < bd && !lines[j * w + i]) { bd = e; best = j * w + i; }
+  // the polyline without its first `skip` units
+  function tail(pts, skip) {
+    let i = 1;
+    for (let l = 0; i < pts.length && (l += dist(pts[i - 1], pts[i])) < skip; i++);
+    return pts.slice(i);
+  }
+  function touch(p, pts) {
+    let best = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1] || a, dx = b.x - a.x, dy = b.y - a.y, q = dx * dx + dy * dy;
+      const t = q ? clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / q, 0, 1) : 0;
+      best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y));
     }
     return best;
   }
 
-  // Region 1 of m plus lineHalf steps under the lines, as spans.
-  function collect(lines, m, q, w, h, lineHalf, background) {
-    const W = w + 2, isLine = (i) => { const y = (i / W) | 0, x = i - y * W; return x > 0 && x <= w && y > 0 && y <= h && lines[(y - 1) * w + x - 1]; };
-    let a = 0, b = 0;
-    for (let y = 1; y <= h; y++) for (let x = 1, i = y * W + 1; x <= w; x++, i++) {
-      if (m[i] && !(m[i - 1] && m[i + 1] && m[i - W] && m[i + W])) q[b++] = i;
+  // Lists of walls to try, the fewest and shortest that close the area around (x, y) first. Searched on a quarter-size page.
+  function closeSides(g, walls, x, y, maxGap) {
+    if (!walls.length) return [];
+    const small = shrink(g.wall, null, 0, g.w, g.h, 2 * g.px);
+    const cx = Math.floor(x / small.px), cy = Math.floor(y / small.px);
+    const closed = (list) => { const a = areas(addWalls(small, list), maxGap).at(cx, cy); return a > OUT; };
+    if (!closed(walls)) return [];
+    let lo = 0, hi = walls.length;             // the first lo walls do not close it, the first hi do
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (closed(walls.slice(0, mid))) hi = mid; else lo = mid; }
+    let list = walls.slice(0, hi);
+    if (hi <= 9) for (let i = hi - 2; i >= 0; i--) { const less = list.filter((v) => v !== walls[i]); if (closed(less)) list = less; }
+    return [list, ...[hi, hi + 1, hi + 2, hi + 4].filter((k) => k < walls.length).map((k) => walls.slice(0, k)), walls];
+  }
+
+  function fill({ w, h, lines, paint = null, strokes = null, x, y, maxGap = 24, lineHalf = 4 }) {
+    x = Math.floor(x); y = Math.floor(y);
+    if (!(x >= 0 && y >= 0 && x < w && y < h) || !lines) return null;
+    let g = shrink(lines, null, 0, w, h), a = areas(g, maxGap);
+    const t = pick(a, g, x, y);
+    if (!t) return null;
+    let id = t.id;
+    const cx = t.x, cy = t.y, own = paint ? paint[Math.min(h - 1, 2 * cy) * w + Math.min(w - 1, 2 * cx)] : 0;
+    const mixed = paint && paint.some((v) => v !== own) ? shrink(lines, paint, own, w, h) : null;
+    if (id === OUT) {
+      // The background: lines of the child's brush close an area too, and so do the open sides of the drawing.
+      if (mixed) { g = mixed; a = areas(g, maxGap); id = a.at(cx, cy) || OUT; }
+      if (id === OUT && strokes) {
+        const tries = closeSides(g, openSides(strokes), 2 * cx, 2 * cy, maxGap);
+        for (const walls of tries) { a = areas(addWalls(g, walls), maxGap); id = a.at(cx, cy) || OUT; if (id !== OUT) break; }
+        if (id === OUT && tries.length) a = areas(g, maxGap);
+      }
     }
-    for (let step = 0; step < lineHalf; step++) for (const end = b; a < end; a++) {
-      const i = q[a];
-      for (const j of [i - 1, i + 1, i - W, i + W]) if (!m[j] && isLine(j)) { m[j] = 1; q[b++] = j; }
+    return collect(a, id, g, mixed && mixed.wall, lines, paint, own, cx, cy, w, h, lineHalf);
+  }
+
+  // The area a tap means: the one under the finger; on a line or right beside it the nearest one, rather an area of the drawing
+  // than the background, rather a real area than a sliver between two lines. -> {id, x, y} (cell)
+  function pick(a, g, x, y) {
+    const R = 24 / g.px, tx = (x + 0.5) / g.px - 0.5, ty = (y + 0.5) / g.px - 0.5;
+    let best = null;
+    for (let j = Math.max(0, Math.ceil(ty - R)); j <= Math.min(g.h - 1, ty + R); j++) {
+      for (let i = Math.max(0, Math.ceil(tx - R)); i <= Math.min(g.w - 1, tx + R); i++) {
+        const id = a.at(i, j);
+        if (!id) continue;
+        const cost = Math.hypot(i - tx, j - ty) * g.px + (id === OUT ? 13 : a.peak[id] < 9 / g.px ? 10 : 0);
+        if (!best || cost < best.cost) best = { id, x: i, y: j, cost };
+      }
     }
-    const spans = [];
-    let area = 0;
-    for (let y = 0; y < h; y++) for (let x = 0, i = (y + 1) * W + 1; x < w; x++, i++) if (m[i]) {
+    return best;
+  }
+
+  // Up to CHUNK steps of the flood through the cells of one area; returns the new length of the stack.
+  function takeCells(cell, lab, is, q, n, W) {
+    for (let t = 0; t < CHUNK && n > 0; t++) {
+      const i = q[--n];
+      for (let k = 0; k < 4; k++) {
+        const j = k === 0 ? i - 1 : k === 1 ? i + 1 : k === 2 ? i - W : i + W;
+        if (cell[j] === 0 && is[lab[j]] === 1) { cell[j] = 1; q[n++] = j; }
+      }
+    }
+    return n;
+  }
+  // Two rows of pixels from a row of cells; the pixels of cells at the edge go to the list. Returns the new length of the list.
+  function rowCells(cell, c, CW, m, r, w, q, e) {
+    for (let x = 0; x < w; x++) {
+      const i = c + (x >> 1);
+      if (cell[i] !== 1) continue;
+      m[r + x] = 1;
+      if (cell[i - 1] !== 1 || cell[i + 1] !== 1 || cell[i - CW] !== 1 || cell[i + CW] !== 1) q[e++] = r + x;
+    }
+    return e;
+  }
+  function rowSpans(m, i, w, y, out, n) {
+    for (let x = 0; x < w; x++) if (m[i + x] === 1) {
       const x0 = x;
-      while (x < w && m[i]) { x++; i++; }
-      spans.push(y, x0, x); area += x - x0;
+      while (x < w && m[i + x] === 1) x++;
+      out[n++] = y; out[n++] = x0; out[n++] = x;
     }
-    return area ? { spans: Int32Array.from(spans), area, background } : null;
+    return n;
+  }
+
+  // Area `id` around the cell (cx, cy) in full resolution, as spans: the cells first, then pixel by pixel through the cells at its
+  // edge up to the lines and lineHalf steps under them. other: cells that contain another paint colour (or null).
+  function collect(a, id, g, other, lines, paint, own, cx, cy, w, h, lineHalf) {
+    const { lab, root } = a, CW = g.w + 2, { m: cell, next: cq } = arrays(g.w, g.h), W = w + 2;
+    const is = new Uint8Array(WALL + 1);       // area number -> belongs to the region
+    for (let i = 1; i < a.n; i++) is[i] = root[i] === id ? 1 : 0;
+    cell.fill(0);                              // 1 = region, 2 = not allowed
+    if (other) for (let y = 0; y < g.h; y++) for (let x = 0, i = y * g.w, c = (y + 1) * CW + 1; x < g.w; x++, i++, c++) if (other[i] !== 0) cell[c] = 2;
+    const first = (cy + 1) * CW + cx + 1;
+    if (cell[first] === 0 && is[lab[first]]) {
+      cell[first] = 1; cq[0] = first;
+      for (let n = 1; n > 0;) n = takeCells(cell, lab, is, cq, n, CW);
+    }
+    const { m, next: q } = arrays(w, h);
+    m.fill(0);                                 // 1 = region, 3 = edge of the page
+    m.fill(3, 0, W); m.fill(3, (h + 1) * W, (h + 2) * W);
+    for (let y = 1; y <= h; y++) m[y * W] = m[y * W + w + 1] = 3;
+    let e = 0, b = 0;
+    for (let y = 0; y < h; y++) e = rowCells(cell, ((y >> 1) + 1) * CW + 1, CW, m, (y + 1) * W + 1, w, q, e);
+    if (!e) return null;
+    const grow = (under) => {
+      for (const end = e; b < end; b++) for (let k = 0, i = q[b]; k < 4; k++) {
+        const j = k === 0 ? i - 1 : k === 1 ? i + 1 : k === 2 ? i - W : i + W;
+        if (m[j] !== 0) continue;
+        const y = (j / W | 0) - 1, x = j - (y + 1) * W - 1, p = y * w + x;
+        // a free pixel in a cell with a line or another colour; then the pixels of the line itself
+        if (under ? lines[p] === 1 : !lines[p] && (!paint || paint[p] === own) && (lab[((y >> 1) + 1) * CW + (x >> 1) + 1] === 0 || cell[((y >> 1) + 1) * CW + (x >> 1) + 1] === 2)) { m[j] = 1; q[e++] = j; }
+      }
+    };
+    grow(false); grow(false);
+    b = 0;
+    for (let k = 0; k < lineHalf; k++) grow(true);
+    let n = 0, area = 0;
+    for (let y = 0; y < h; y++) n = rowSpans(m, (y + 1) * W + 1, w, y, q, n);
+    const spans = q.slice(0, n);
+    for (let i = 0; i < n; i += 3) area += spans[i + 2] - spans[i + 1];
+    return { spans, area, background: id === OUT };
   }
 
   return { pageFor, fit, boxesFor, freeBox, place, bounds, smooth, flatten, timeline, visibleAt, partial, createDoc, fromJSON, rasterLines,
-    rasterOps, colorKey, fill, segment, INK, SHORT };
+    rasterOps, colorKey, fill, areas, shrink, openSides, INK, SHORT };
 });

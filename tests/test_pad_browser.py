@@ -18,7 +18,7 @@ browser = pytest.mark.skipif(os.environ.get("VV_UI_BROWSER") != "1", reason="set
 
 
 @browser
-@pytest.mark.parametrize("device", ["tablet", "portrait", "phone", "desktop", "kids", "errors"])
+@pytest.mark.parametrize("device", ["tablet", "portrait", "phone", "desktop", "kids", "sizes", "errors"])
 def test_pad_screens(device, tmp_path):
     r = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "pad_screens.py"), "--only", device, "--shots", str(tmp_path)],
                        cwd=ROOT, capture_output=True, text=True, timeout=600)

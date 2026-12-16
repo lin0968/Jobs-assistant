@@ -15,17 +15,17 @@
   const INK = "#2f3a54", INK_W = 8, MAX_PX = 2048, SAVE_PX = 1200;
   const SIZES = { brush: [30, 54, 92], pen: [7, 13, 22], eraser: [40, 72, 120] };
   const TOOLS = ["fill", "brush", "pen", "eraser"];
-  const COLORS = [["red", "#e53935"], ["orange", "#fb8c00"], ["yellow", "#fdd835"], ["lime", "#9ccc65"], ["green", "#43a047"],
+  const COLORS = [["red", "#e53935"], ["orange", "#fb8c00"], ["yellow", "#fdd835"], ["green", "#4caf50"],
     ["sky", "#4fc3f7"], ["blue", "#1e70e5"], ["purple", "#8e44cc"], ["pink", "#f48fb1"], ["peach", "#ffcba4"],
-    ["brown", "#8d5a3b"], ["black", "#3b3f4a"]];
+    ["brown", "#8d5a3b"], ["grey", "#a3acb9"], ["black", "#3b3f4a"]];
   const HEX = Object.fromEntries(COLORS);
   // a nice first colour for the body of well-known things (everything else: orange)
   const BODY = {
     red: "apple,strawberry,firetruck,car,crab,lobster,stop sign,mushroom,barn,rollerskates,ant,dragon,lipstick,mailbox,hot air balloon",
     yellow: "sun,star,moon,banana,duck,giraffe,lightning,school bus,crown,smiley face,light bulb,lion,bee,pineapple,bus,submarine,trumpet",
-    green: "tree,frog,crocodile,cactus,leaf,grass,peas,broccoli,bush,string bean,tractor,asparagus,snake,palm tree,garden",
-    lime: "pear,sea turtle,parrot,watermelon,caterpillar,tent",
-    sky: "cloud,fish,whale,airplane,ocean,rain,dolphin,snowflake,pool,river,pond,umbrella,bird,helicopter,bathtub",
+    green: "tree,frog,crocodile,cactus,leaf,grass,peas,broccoli,bush,string bean,tractor,asparagus,snake,palm tree,garden,pear,sea turtle,parrot,watermelon,tent",
+    sky: "cloud,fish,whale,airplane,ocean,rain,snowflake,pool,river,pond,umbrella,bird,helicopter,bathtub",
+    grey: "elephant,mouse,rhinoceros,dolphin,hammer,key,fork,spoon,knife,mountain,castle,saw,anvil",
     blue: "blueberry,police car,shark,pants,t-shirt,sailboat,train,cup,jacket,truck,speedboat,shorts",
     purple: "grapes,butterfly,octopus,blackberry,sweater,scooter",
     pink: "pig,flamingo,flower,cake,birthday cake,ice cream,donut,lollipop,popsicle,hat,bowtie,sock,mermaid,cookie cutter",
@@ -39,24 +39,27 @@
   const STRINGS = {
     "pad.title": { en: "Drawing pad", zh: "畫圖板" },
     "pad.what": { en: "What shall we draw?", zh: "要畫什麼？" },
+    "pad.pick": { en: "Pictures", zh: "選圖畫" },
     "pad.which": { en: "Which one?", zh: "要畫哪一個？" },
     "pad.fill": { en: "Fill", zh: "填色" },
-    "pad.brush": { en: "Brush", zh: "水彩" },
-    "pad.pen": { en: "Pen", zh: "畫線" },
+    "pad.brush": { en: "Brush", zh: "水彩筆" },
+    "pad.pen": { en: "Pencil", zh: "鉛筆" },
     "pad.eraser": { en: "Eraser", zh: "橡皮擦" },
     "pad.size": { en: "Size", zh: "粗細" },
     "pad.undo": { en: "Undo", zh: "上一步" },
     "pad.redo": { en: "Redo", zh: "下一步" },
-    "pad.clear": { en: "New page", zh: "新的紙" },
+    "pad.clear": { en: "New page", zh: "換一張新的紙" },
+    "pad.clearShort": { en: "New", zh: "新的紙" },
     "pad.again": { en: "Again", zh: "再看一次" },
-    "pad.another": { en: "Another", zh: "換一張" },
+    "pad.another": { en: "Another one", zh: "換另一個畫法" },
+    "pad.anotherShort": { en: "Another", zh: "換一個" },
     "pad.save": { en: "Save", zh: "存起來" },
     "pad.gallery": { en: "My drawings", zh: "我的畫" },
     "pad.galleryShort": { en: "My art", zh: "我的畫" },
     "pad.close": { en: "Close", zh: "關閉" },
     "pad.back": { en: "Back to the drawing", zh: "回到畫紙" },
     "pad.blank": { en: "Blank page", zh: "空白紙" },
-    "pad.surprise": { en: "Surprise!", zh: "猜猜看" },
+    "pad.surprise": { en: "Surprise!", zh: "驚喜！" },
     "pad.hint": { en: "Say “draw a cat”, or draw with your finger!", zh: "說「畫一隻貓」，或用手指畫畫！" },
     "pad.saved": { en: "Saved!", zh: "存好了！" },
     "pad.saveEmpty": { en: "Draw something first!", zh: "先畫一點東西吧！" },
@@ -68,7 +71,7 @@
     "pad.tools": { en: "Tools", zh: "工具" },
     "pad.paper": { en: "Paper", zh: "畫紙" },
     "pad.c.red": { en: "Red", zh: "紅色" }, "pad.c.orange": { en: "Orange", zh: "橘色" },
-    "pad.c.yellow": { en: "Yellow", zh: "黃色" }, "pad.c.lime": { en: "Light green", zh: "淺綠色" },
+    "pad.c.yellow": { en: "Yellow", zh: "黃色" }, "pad.c.grey": { en: "Grey", zh: "灰色" },
     "pad.c.green": { en: "Green", zh: "綠色" }, "pad.c.sky": { en: "Light blue", zh: "淺藍色" },
     "pad.c.blue": { en: "Blue", zh: "藍色" }, "pad.c.purple": { en: "Purple", zh: "紫色" },
     "pad.c.pink": { en: "Pink", zh: "粉紅色" }, "pad.c.peach": { en: "Peach", zh: "膚色" },
@@ -85,7 +88,7 @@
     eraser: svg('<path class="f4" d="M18.500 39 7.200 27.700a3.600 3.600 0 0 1 0-5.100L16.500 13.300 33.200 30l-9 9z"/><path class="f6" d="M16.500 13.300l7.800-7.800a3.600 3.600 0 0 1 5.100 0L41 17.100a3.600 3.600 0 0 1 0 5.100L33.200 30z"/><path class="nf" d="M12 43.500h30"/>'),
     undo: svg('<path class="nf w" d="M15 10 6 19l9 9"/><path class="nf w" d="M7.500 19H29a11 11 0 0 1 0 22H18"/>'),
     redo: svg('<path class="nf w" d="M33 10l9 9-9 9"/><path class="nf w" d="M40.500 19H19a11 11 0 0 0 0 22h11"/>'),
-    clear: svg('<path class="f0" d="M12 4.500h17L39 14.500V40a3.500 3.500 0 0 1-3.500 3.500h-23.500A3.500 3.500 0 0 1 8.500 40V8A3.500 3.500 0 0 1 12 4.500z"/><path class="f2" d="M29 4.500V11a3.500 3.500 0 0 0 3.500 3.500H39z"/><path class="nf" d="M24 21.500v15M16.500 29h15"/>'),
+    clear: svg('<path class="f0" d="M12 4.500h17L39 14.500V40a3.500 3.500 0 0 1-3.500 3.500h-23.500A3.500 3.500 0 0 1 8.500 40V8A3.500 3.500 0 0 1 12 4.500z"/><path class="f2" d="M29 4.500V11a3.500 3.500 0 0 0 3.500 3.500H39z"/><path class="dk" d="M24 21.500v15M16.500 29h15"/>'),
     picker: svg('<circle class="f4" cx="14" cy="14" r="8.500"/><rect class="f6" x="26.500" y="5.500" width="17" height="17" rx="4"/><path class="f3" d="M14 26l9.500 16.500h-19z"/><path class="f7" d="M35 42.500c-5.500-3.600-8.800-6.600-8.800-10.200a4.500 4.500 0 0 1 8.800-1.500 4.500 4.500 0 0 1 8.800 1.500c0 3.600-3.300 6.600-8.800 10.200z"/>'),
     another: svg('<path class="nf w" d="M40.500 22A17 17 0 0 0 10 14.500M7.500 26A17 17 0 0 0 38 33.500"/><path class="nf w" d="M9 5.500V15h9.500M39 42.500V33h-9.500"/>'),
     again: svg('<circle class="f7" cx="24" cy="24" r="19"/><path class="f0" d="M19 14.500 34.500 24 19 33.500z"/>'),
@@ -101,10 +104,10 @@
   let C = null;                          // VVPadCore
   let el = null;                         // DOM nodes, built on first use
   let doc = null, isOpenNow = false, seq = 0;
-  let tool = "fill", color = HEX.orange, picked = false;   // picked: the child or the voice chose the colour
+  let tool = "pen", paintTool = "fill", color = HEX.orange, picked = false;    // picked: the child or the voice chose the colour
   const sizeIx = { brush: 1, pen: 1, eraser: 1 };
   const vis = {}, base = {};             // {cv, ctx} of each layer
-  let mk = null, warmT = 0;              // masks for the fill tool, null = out of date
+  let mk = null, warmT = 0, warmed = false;   // masks for the fill tool, null = out of date
   let view = { k: 1, s: 1, w: 0, h: 0, pw: 0, ph: 0 };
   let anim = null, live = null, penAt = -1e9;
   let words = null, sheetKind = "", lastSay = null, savedKey = "", savedBusy = false, toastT = 0;
@@ -188,8 +191,8 @@
     el.says = h("div", "pad-says", el.status, el.cap);
 
     const B = el.btn;
-    B.picker = button("pad-pick", ICON.picker, "pad.what", () => (sheetKind === "picker" ? closeSheet() : showPicker()));
-    B.another = button("", ICON.another, "pad.another", another);
+    B.picker = button("pad-pick", ICON.picker, "pad.what", () => (sheetKind === "picker" ? closeSheet() : showPicker()), "pad.pick");
+    B.another = button("", ICON.another, "pad.another", another, "pad.anotherShort");
     B.again = button("", ICON.again, "pad.again", replay);
     B.save = button("", ICON.save, "pad.save", save);
     B.gallery = button("", ICON.gallery, "pad.gallery", () => (sheetKind === "gallery" ? closeSheet() : showGallery()), "pad.galleryShort");
@@ -200,7 +203,7 @@
     B.size = button("pad-size", '<span class="pad-dots" aria-hidden="true"><i></i><i></i><i></i></span>', "pad.size", () => setSize((sizeIx[sizeTool()] + 1) % 3));
     B.undo = button("", ICON.undo, "pad.undo", undo);
     B.redo = button("", ICON.redo, "pad.redo", redo);
-    B.clear = button("", ICON.clear, "pad.clear", clearPage);
+    B.clear = button("", ICON.clear, "pad.clear", clearPage, "pad.clearShort");
     el.tools = h("div", "pad-tools", B.fill, B.brush, B.pen, B.eraser, B.size, B.undo, B.redo, B.clear);
     el.tools.setAttribute("role", "toolbar"); text(el.tools, "pad.tools", "aria");
 
@@ -426,12 +429,20 @@
   // ready before the finger comes back, so that a tap answers at once
   function warm() {
     clearTimeout(warmT);
-    warmT = setTimeout(() => { if (isOpenNow && doc && !live && !anim && tool === "fill") masks(); }, 120);
+    warmT = setTimeout(() => {
+      if (!isOpenNow || !doc || live || anim || tool !== "fill") return;
+      const m = masks();
+      // one fill for nothing: the browser compiles the code now and not under the child's first tap
+      if (!warmed && !isBlank()) { warmed = true; C.fill({ w: m.w, h: m.h, lines: m.lines, paint: m.paint, strokes: m.strokes, x: m.w >> 1, y: m.h >> 1, lineHalf: INK_W / 2 }); }
+    }, 120);
   }
   function fillOp(x, y) {
     const m = masks(), px = Math.max(0, Math.min(m.w - 1, Math.floor(x))), py = Math.max(0, Math.min(m.h - 1, Math.floor(y)));
-    const r = C.fill({ w: m.w, h: m.h, lines: m.lines, paint: m.paint, x: px, y: py, lineHalf: INK_W / 2 });
-    return r && r.spans.length ? { t: "fill", x: px, y: py, color, spans: r.spans } : null;
+    const r = C.fill({ w: m.w, h: m.h, lines: m.lines, paint: m.paint, strokes: m.strokes, x: px, y: py, lineHalf: INK_W / 2 });
+    if (!r || !r.spans.length) return null;
+    const c = C.colorKey(color), q = r.spans;
+    for (let i = 0; i < q.length; i += 3) for (let j = q[i] * m.w + q[i + 1], e = q[i] * m.w + q[i + 2]; j < e; j++) if (m.paint[j] !== c) return { t: "fill", x: px, y: py, color, spans: q };
+    return null;                          // it has this colour already: no empty undo step
   }
 
   // ---------------------------------------------------------------- finger, pen, mouse on the paper
@@ -446,13 +457,15 @@
     else if (e.pointerType === "touch" && now() - penAt < 900) return;         // the palm next to a pen
     if (live) {
       if (e.pointerType === "pen" && live.type === "touch") endLive(false);     // the pen wins over a finger or palm
+      else if (live.type === "touch" && now() - live.t > 700 && rests(live.pts)) endLive(false);   // a thumb that holds the tablet
       else { if (live.tool === "fill") live.extra = true; return; }             // a second finger does nothing
     }
     finishAnim();
     if (sheetKind) closeSheet();
-    try { el.paper.setPointerCapture(e.pointerId); } catch (_) { /* a script's event */ }
     const rect = el.paper.getBoundingClientRect(), [x, y] = at(e, rect);
-    live = { id: e.pointerId, type: e.pointerType, tool, color, size: SIZES[tool] ? SIZES[tool][sizeIx[tool]] : 0, rect, pts: [x, y], op: null };
+    if (tool === "fill" && (x < -12 || y < -12 || x > view.pw + 12 || y > view.ph + 12)) return;
+    try { el.stage.setPointerCapture(e.pointerId); } catch (_) { /* a script's event */ }
+    live = { id: e.pointerId, type: e.pointerType, tool, color, size: SIZES[tool] ? SIZES[tool][sizeIx[tool]] : 0, rect, pts: [x, y], op: null, t: now() };
     el.hint.hidden = true;
     if (tool === "fill") {
       splash(x, y);
@@ -463,6 +476,7 @@
     for (const c of liveLayers(tool)) { c.ctx.setTransform(view.k, 0, 0, view.k, 0, 0); brushUp(c.ctx, live); dot(c.ctx, x, y, live.size / 2); }
     ring(x, y);
   }
+  const rests = (p) => { for (let i = 2; i < p.length; i += 2) if (Math.hypot(p[i] - p[0], p[i + 1] - p[1]) > 12) return false; return true; };
   const liveLayers = (t) => (t === "brush" ? [vis.paint] : t === "pen" ? [vis.lines] : [vis.paint, vis.lines]);
   function onMove(e) {
     if (!live || e.pointerId !== live.id) return;
@@ -514,7 +528,7 @@
   }
 
   function wire() {
-    const p = el.paper, stop = (e) => { if (e.cancelable) e.preventDefault(); };
+    const p = el.stage, stop = (e) => { if (e.cancelable) e.preventDefault(); };   // strokes may start beside the paper
     p.addEventListener("pointerdown", onDown);
     p.addEventListener("pointermove", onMove);
     p.addEventListener("pointerup", onUp);
@@ -544,17 +558,19 @@
   function setTool(t) {
     if (!TOOLS.includes(t)) return;
     tool = t;
+    if (t !== "eraser") paintTool = t;
+    if (t === "fill") warm();
     for (const k of TOOLS) el.btn[k].setAttribute("aria-pressed", String(k === t));
     el.root.dataset.tool = t;
     showSize();
   }
   function setColor(hex) {
-    let best = null, bd = 1600;                 // a spoken colour close to a button uses the button's colour
+    let best = null, bd = 3600;                 // a spoken colour close to a button uses the button's colour
     const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
     if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return;
     for (const [, c] of COLORS) { const a = rgb(c), b = rgb(hex), d = a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0); if (d < bd) { bd = d; best = c; } }
     color = best || hex.toLowerCase();
-    if (tool === "eraser") setTool("fill");
+    if (tool === "eraser") setTool(paintTool);   // a colour after the eraser: go on with the tool used before
     for (const b of el.colors) b.setAttribute("aria-pressed", String(b.dataset.color === color));
     el.root.style.setProperty("--pc", color);
   }
@@ -605,7 +621,7 @@
     redraw();
     const all = items();
     animate(all.slice(had.length), all.slice(0, had.length));
-    if (col) { picked = true; setColor(col); } else if (!picked) setColor(FIRST[list[0].word] || HEX.orange);
+    if (col) { picked = true; setColor(col); } else if (!add && FIRST[list[0].word]) setColor(FIRST[list[0].word]); else if (!picked) setColor(HEX.orange);
     setTool("fill");
   }
   function replay() { settle(); const all = items(); if (all.length) { closeSheet(); animate(all, []); } else showPicker(); }
@@ -730,6 +746,7 @@
   function renderOffer(list) {
     openSheet("offer", T("pad.which"));
     const grid = h("div", "pad-cards big");
+    grid.style.setProperty("--n", Math.max(1, (list || []).length));
     for (const w of list || []) grid.append(wordCard(w, "big"));
     el.sheetBody.append(grid);
   }
@@ -757,10 +774,12 @@
     try {
       const j = await api("/api/draw/saved/" + encodeURIComponent(id));
       if (my !== seq) return;
-      const d = C.fromJSON(j.doc);
+      const d = C.fromJSON(j.doc), ops = d.ops();
       settle(); closeSheet();
-      doc = d; savedKey = JSON.stringify(toJSON());
-      view.w = -1;
+      // on top of the present drawing: undo leads back to it, nothing is lost
+      if (!ops.length || ops[0].t !== "page") doc.push({ t: "page", page: d.page, items: [] });
+      for (const o of ops) doc.push(o.t === "page" ? Object.assign({}, o, { page: d.page }) : o);
+      savedKey = JSON.stringify(toJSON());
       redraw();
       setTool("fill");
     } catch (err) { if (my === seq) oops(err); }
@@ -796,8 +815,10 @@
       el.root.hidden = false;
       D.documentElement.classList.add("vv-pad-open");
       moveVoice(true);
-      view.w = 0;
-      layout(); renderAll(); changed();
+      if (!doc) doc = C.createDoc(freshPage());
+      view.w = vis.ink.cv.width = 0;
+      if (!layout()) renderAll();
+      changed();
       try { el.root.focus({ preventScroll: true }); } catch (_) { /* not focusable yet */ }
       if (opts.onOpen) opts.onOpen();
     }
@@ -828,6 +849,8 @@
     if (!el) return;
     el.cap.textContent = String(txt || "").trim().slice(0, 300);
     el.cap.hidden = !el.cap.textContent;
+    const wide = [...el.cap.textContent].reduce((n, c) => n + (c > "\u2e80" ? 1.9 : 1), 0);
+    el.says.classList.toggle("long", wide > 62);
     el.cap.dataset.who = who || "";
   }
   function context() {
