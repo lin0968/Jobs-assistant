@@ -6,7 +6,9 @@ The model only ever proposes a text: nothing it says is spoken before check_outp
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
+import random
 import re
 import time
 from dataclasses import dataclass
@@ -78,12 +80,22 @@ SYSTEM = {
            "聽不懂的時候，就說：你可以再說一次嗎？"
            "不要用條列、表情符號、網址或星號。一定要用繁體中文（台灣用語）回答。"),
 }
-TASK = {
-    "story": {"en": " The child wants a story: tell a tiny, happy story in 3 short sentences with a good ending. Nothing scary.",
-              "zh": "小朋友想聽故事：用三句短短的話，說一個溫馨、結局開心的小故事，不要可怕的內容。"},
-    "joke": {"en": " The child wants a joke: tell one short, kind joke about animals, food or school that a child understands.",
-             "zh": "小朋友想聽笑話：說一個簡短、善良的笑話，主題是動物、食物或學校，小朋友要聽得懂。"},
+EXAMPLE = {     # shows length and tone, and is right for the question that is asked most
+    "en": (" For example, if the child asks \"Why is the sky blue?\", say: \"Sunlight is made of many colours. The blue light bounces around the sky the most, so we see blue!\""),
+    "zh": "例如小朋友問「天空為什麼是藍色的？」，你就說：「陽光裡有很多種顏色，藍色的光最會在天空裡跳來跳去，所以我們看到藍藍的天空喔！」",
 }
+TASK = {        # {about}: what the child named, else one of TOPICS (the model always gives the same answer to the same words)
+    "story": {"en": " The child wants a story: tell a tiny, happy story{about} in 3 short sentences with a good ending. Nothing scary.",
+              "zh": "小朋友想聽故事：用三句短短的話，說一個溫馨、結局開心的小故事{about}，不要可怕的內容。"},
+    "joke": {"en": " The child wants a joke: tell one short, kind joke{about} that a small child understands.",
+             "zh": "小朋友想聽笑話：說一個簡短、善良、小朋友聽得懂的笑話{about}。"},
+}
+TOPICS = {
+    "en": ("a little rabbit", "a friendly dragon", "a curious cat", "a small elephant", "a funny duck", "a brave mouse", "a sleepy bear", "a penguin", "a frog", "a puppy", "a banana", "a snowman"),
+    "zh": ("小兔子", "友善的小恐龍", "好奇的小貓", "小象", "好笑的鴨子", "勇敢的小老鼠", "愛睡覺的熊", "企鵝", "小青蛙", "小狗", "香蕉", "雪人"),
+}
+_NAMED = re.compile(r"\b(?:about|with|of the)\b|關於|关于|.{2,}的(?:故事|笑話|笑话)(?<!好笑的故事)(?<!好玩的故事)(?<!有趣的故事)(?<!一個故事)(?<!睡前的故事)", re.I)
+_MORE = re.compile(r"^\W*(?:(?:can you |please |tell me |say |do )*(?:another(?: one)?|one more|again|more)|and then|what happened (?:next|then)|then what|(?:再|還要|还要)(?:來|来|講|讲|說|说|聽|听)?(?:一個|一个|一次|一遍)?|繼續|继续|然後呢|然后呢)(?: please)?\W*$", re.I)
 EARLIER = {"en": " Earlier in this talk:", "zh": "剛才的對話："}
 WHO = {"en": ("Child", "You"), "zh": ("小朋友", "你")}
 FIX = {         # added for the second attempt
@@ -104,7 +116,10 @@ def _lang(lang, text: str) -> str:
     return "zh" if _CJK.search(text) else "en"
 
 
-def _mode(text: str) -> str:
+def _mode(text: str, history=None) -> str:
+    """ "story", "joke" or "answer"; "another one" means the same again."""
+    if _MORE.search(text):
+        text = " ".join(q for q, _ in _pairs(history)[-1:]) or text
     return "story" if _STORY.search(text) else "joke" if _JOKE.search(text) else "answer"
 
 
@@ -123,7 +138,9 @@ def _pairs(history) -> list[tuple[str, str]]:
 
 def build_system(text: str, lang: str, history=None, fix: str = "") -> str:
     """The system prompt: rules, kind of answer, the last exchanges, Taiwan date and time, and what to do better in a second attempt."""
-    s = SYSTEM[lang] + TASK.get(_mode(text), {}).get(lang, "")
+    s, task = SYSTEM[lang] + EXAMPLE[lang], TASK.get(_mode(text, history), {}).get(lang, "")
+    about = "" if not task or _NAMED.search(text) else random.choice(TOPICS[lang])
+    s += task.replace("{about}", about and (f" about {about}" if lang == "en" else f"（主角是{about}）"))
     pairs = _pairs(history)
     if pairs:
         child, you = WHO[lang]
@@ -133,24 +150,29 @@ def build_system(text: str, lang: str, history=None, fix: str = "") -> str:
 
 # --- cleaning the words of the model ------------------------------------------------------------------------------------
 _CJK = re.compile(r"[㐀-鿿]")
+_KAOMOJI = re.compile(r"[(（][\^_.・ω＾;=\-oO><TД* ]{2,}[)）]|(?<!\w)[:;]-?[)(DP](?!\w)")
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\U0001F1E6-\U0001F1FF←-⇿⌀-➿⤀-⥿⬀-⯿〰〽㊗㊙️‍⃣\U000E0020-\U000E007F]")
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+\.(?:com|org|net|tw|io|gov|edu)(?:\.\w+)?(?:/\S*)?", re.I)
 _LABEL = re.compile(r"^\s*(?:assistant|answer|helper|you|reply|response|小幫手|助手|助理|回答|答案|回覆|你)\s*[:：]\s*", re.I)
-_BULLET = re.compile(r"^\s*(?:[-*+•·◦▪]\s+|\d{1,2}[.)、]\s*|#{1,6}\s*|>\s*)")
+_BULLET = re.compile(r"^\s*(?:[-*+•·◦▪]\s+|\d{1,2}(?:[.)]\s+|、\s*)|#{1,6}\s*|>\s*)")
 _ACTION = re.compile(r"(?<!\*)\*(?:\w+ )?(?:smil|giggl|laugh|wav|wink|hug|nod|clap|grin|chuckl)\w*(?: \w+)?\*(?!\*)|[(（](?:smil|giggl|laugh|wav|wink|chuckl|微笑|笑|眨眼|揮手)[^)）]{0,12}[)）]", re.I)
 _QUOTES = {'"': '"', "“": "”", "「": "」", "『": "』", "'": "'", "‘": "’", "《": "》"}
 # The end of a sentence, with closing quotes; a dot only before a space (3.5) and not after a title (Mr.).
 _END = re.compile(r"(?:[。！？!?…]+|(?<!\b[A-Z])(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bvs)\.+(?=[\s\"'”’」』)]|$))[」』”\"’')）]*\s*")
 
 
+_GONE = "\ufffc"          # where a link was
+
+
 def clean(raw: str, lang: str) -> str:
     """One line of plain, speakable text."""
     s = re.sub(r"<think>.*?(?:</think>|$)", "", str(raw or ""), flags=re.S)
     s = re.sub(r"```\w*", "", s)
-    s = re.sub(r"<[^<>]{1,40}>", "", s)
-    s = _LINK.sub(r"\1", _ACTION.sub("", s))
-    s = _URL.sub("", s)
+    s = re.sub(r"</?[a-zA-Z][^<>]{0,40}>", "", s)
+    s = _LINK.sub(r"\1", _KAOMOJI.sub("", _ACTION.sub("", s)))
+    s = _URL.sub(_GONE, s)
+    s = re.sub(r"(?<=\d)\s*[*×]\s*(?=\d)", "乘以" if lang == "zh" else " times ", s)
     sep = "、" if lang == "zh" else ", "
     out = ""
     for ln in s.splitlines():
@@ -163,6 +185,8 @@ def clean(raw: str, lang: str) -> str:
     s = re.sub(r"\s+([,.!?，。！？])", r"\1", s)
     s = re.sub(r"(?<=[㐀-鿿，。！？、])\s+(?=[㐀-鿿「『])", "", s).strip()
     s = _LABEL.sub("", s)
+    if _GONE in s:                      # "Look at www.…": the whole sentence goes, if there is another one
+        s = " ".join(x for x in sentences(s) if _GONE not in x) or s.replace(_GONE, "")
     for a, b in _QUOTES.items():         # quotes around the whole answer
         if len(s) > 2 and s[0] == a and s[-1] == b and b not in s[1:-1] and a not in s[1:-1]:
             s = s[1:-1].strip()
@@ -196,6 +220,7 @@ def shorten(text: str, lang: str, limit: int = 2) -> str:
         return ""
     if len(parts) > 1 and not re.search(r"[.!?。！？…][」』”\"’')）]*$", parts[-1]) and _size(text) > 0.75:
         parts = parts[:-1]          # cut off in the middle by max_tokens
+    parts = [p for i, p in enumerate(parts) if p not in parts[:i]]          # a small model sometimes repeats itself
     out = ""
     for p in parts[:limit]:
         nxt = (out + ("" if lang == "zh" and _CJK.search(p[:1]) or p[:1] in "「『" else " ") + p).strip() if out else p
@@ -229,10 +254,14 @@ def right_language(text: str, lang: str) -> bool:
 _REPEAT_PLEASE = re.compile(r"\bsay (?:that|it) again\b|\bcan you repeat\b|\brepeat (?:that|it)\b|再說一次|再說一遍|沒有?聽(?:清楚|懂)", re.I)
 
 
-def polish(raw: str, text: str, lang: str) -> tuple[str, str]:
+# "No, the iron is hot. Ask a grown-up to help you." is an answer for a grown-up too, although no rule knew the question.
+_DEFERS = re.compile(r"\b(?:no|not|never|don'?t|dangerous|careful|only)\b.*\b(?:ask|tell|find|get|need|with|wait for)\b.{0,20}\b(?:grown-?ups?|mum|mom|dad|parents?|adult|teacher)\b|(?:不行|不可以|不能|不要|危險|小心).*(?:問|找|請|跟|告訴|陪).{0,6}(?:大人|爸爸|媽媽|爸媽|老師)", re.I | re.S)
+
+
+def polish(raw: str, text: str, lang: str, mode: str = "answer") -> tuple[str, str]:
     """The answer to speak and "" — or whatever is left of it and the problem: "empty", "language" or "unsafe"."""
     cleaned = clean(raw, lang)
-    s = shorten(cleaned, lang, MAX_SENTENCES[_mode(text)])
+    s = shorten(cleaned, lang, MAX_SENTENCES[mode])
     if not s:
         return "", "empty"
     if not right_language(s, lang):
@@ -274,7 +303,10 @@ def unclear(text: str, history=None) -> bool:
 
 async def _ask(complete, system: str, user: str, max_tokens: int, seconds: float) -> str:
     """complete() with a time limit that also holds when the call ignores being cancelled."""
-    task = asyncio.ensure_future(complete(system, user, max_tokens))
+    call = complete(system, user, max_tokens)
+    if not inspect.isawaitable(call):
+        return call
+    task = asyncio.ensure_future(call)
     task.add_done_callback(lambda t: t.cancelled() or t.exception())       # a late failure is not an unhandled one
     try:
         done, _ = await asyncio.wait({task}, timeout=max(seconds, 0.01))
@@ -309,7 +341,8 @@ async def kids_answer(complete, text: str, *, lang: str = "", child=None, histor
 
 
 async def _model_answer(complete, text: str, lang: str, history) -> KidsAnswer:
-    end, problem, tokens = time.monotonic() + TIMEOUT_S, "", MAX_TOKENS[_mode(text)]
+    mode = _mode(text, history)
+    end, problem, tokens = time.monotonic() + TIMEOUT_S, "", MAX_TOKENS[mode]
     for attempt in range(2):
         left = end - time.monotonic()
         if attempt and left < min(RETRY_MIN_S, TIMEOUT_S / 4):
@@ -323,9 +356,10 @@ async def _model_answer(complete, text: str, lang: str, history) -> KidsAnswer:
             log.warning("kids answer: model failed: %s", type(e).__name__)
             problem = "error"
             continue
-        answer, problem = polish(raw, text, lang)
+        answer, problem = polish(raw, text, lang, mode)
         if not problem:
-            return KidsAnswer(answer, "unclear" if _REPEAT_PLEASE.search(answer) else "answer", "model")
+            kind = "unclear" if _REPEAT_PLEASE.search(answer) else "grownup" if mode == "answer" and _DEFERS.search(answer) else "answer"
+            return KidsAnswer(answer, kind, "model")
     log.info("kids answer: no usable model answer (%s)", problem)
     if problem.startswith("unsafe"):
         return KidsAnswer(line(problem.split(":")[1], lang) if problem.endswith((":cannot",)) else SAY["grownup"][lang], "grownup", problem)
