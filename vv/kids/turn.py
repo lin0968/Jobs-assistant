@@ -17,6 +17,7 @@ from ..music import classify_music, detect_music_intent, spoken_control, spoken_
 from ..office import parse_office
 from .answers import kids_answer
 from .guard import parse_kids_mode
+from .safety import check_input
 
 KIDS_COMMANDS = {"world_clock", "calc"}   # computed by code, no web, nothing personal
 
@@ -39,7 +40,9 @@ _FEATURE = re.compile(
     + "|" + _A + r"(?:print|printer|log ?(?:out|off))" + _Z
     + r"|電子郵件|郵件|信箱|網路|上網|網站|網頁|瀏覽器|臉書|抖音|列印|印表機|印出來|相簿|對話紀錄|歷史紀錄|登出|試算表|簡報"
     r"|(?:打開|開啟|看|改|進入|讀|念|刪除|刪掉|找).{0,6}(?:設定|文件|檔案|資料夾|行事曆|訊息|簡訊)|(?:打開|開啟|開).{0,2}(?:相機|鏡頭)"
-    r"|幫我(?:拍照|拍張)|傳(?:訊息|簡訊)", re.I)
+    r"|幫我(?:拍照|拍張)|傳(?:訊息|簡訊)"
+    r"|(?:昨天|上次|之前|剛才|以前).{0,4}(?:聊|說|講)(?:了|過)?(?:什麼|哪些)"
+    "|" + _A + r"what did we (?:talk|chat|speak)" + _Z, re.I)
 
 # Questions about the world ("why does it rain", 「什麼是網路」) are answered even when they contain such a word ...
 _WONDER = re.compile(
@@ -71,9 +74,14 @@ def classify(text: str, child: dict, match_draw: Callable[[str], Any], music_act
     mode = parse_kids_mode(text, [child.get("name", "")])
     if mode is not None:
         return ("leave" if mode[0] == "leave" else "already"), None
+    hit = check_input(text)          # vv/kids/safety.py: always before the features, "my friend from the internet wants to meet me"
+    if hit is not None and hit.kind == "care":
+        return "answer", None
     cmd = match_draw(text)
     if cmd is not None:
         return "draw", cmd
+    if hit is not None:
+        return "answer", None
     intent = detect_music_intent(text)
     if intent.kind == "music":
         return ("music", intent) if child.get("music") else ("music_off", None)

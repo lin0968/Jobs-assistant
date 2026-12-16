@@ -34,7 +34,7 @@ class FakeAssistant:
         self.asr = FakeASR()
         self.calls: list[dict] = []
 
-    async def transcribe(self, pcm, language=None):
+    async def transcribe(self, pcm, language=None, hint=""):
         lang = language or "en"  # auto: English when unclear (vv/asr.py pick_language)
         return Transcript({"zh": "你好", "en": "hello", "nan": "汝好"}[lang], lang, len(pcm) / 16000, 0.01)
 

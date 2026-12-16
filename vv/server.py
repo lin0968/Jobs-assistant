@@ -33,6 +33,7 @@ from .docs.routes import make_docs_router  # docs-library
 from .docqa.routes import make_docqa, make_docqa_router  # docs-qa
 from .routes_history import (make_history_router, memory_command_reply, memory_prompt,  # data-history
                              record_turn, reset_conv)
+from .auth import now as auth_now
 from .auth import USERNAME_RE, RateLimiter, Session, SessionStore, UserStore, client_address
 from .config import CONFIG
 from .health import make_health_router
@@ -322,7 +323,7 @@ def _kids_enter(sess: Session, pid: str) -> None:
 
 
 def _kids_leave(sess: Session) -> None:
-    sess.kids = None
+    sess.kids, sess.kids_left = None, auth_now()
     _kids_fresh(sess)
     log.info("kids mode off")
 
@@ -630,8 +631,8 @@ async def turn(request: Request,
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
-                who = asyncio.create_task(asyncio.to_thread(_voice_child, sess.user, pcm))   # optional voiceprint, next to the ASR
-                tr = await a.transcribe(pcm, lang or None)
+                who = asyncio.create_task(asyncio.to_thread(_voice_child, sess, pcm))   # optional voiceprint, next to the ASR
+                tr = await (_hear(a, pcm, lang, sess, pad) if pad is not None else a.transcribe(pcm, lang or None))
                 user_text, asr_s = tr.text, tr.seconds_asr
                 voice_child = await who
                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
@@ -767,7 +768,7 @@ async def turn(request: Request,
         try:
             if pcm is not None:
                 WAKE.utterance(id(sess))
-                tr = await a.transcribe(pcm, lang or None)
+                tr = await _hear(a, pcm, lang, sess, pad)
                 user_text, asr_s, reply_lang = tr.text, tr.seconds_asr, tr.language
                 yield _line({"type": "transcript", "text": tr.text, "language": tr.language})
                 if not tr.text:
@@ -800,6 +801,19 @@ async def turn(request: Request,
 
     return StreamingResponse(kids_events() if child is not None else events(), media_type="application/x-ndjson",
                              headers={"X-Accel-Buffering": "no"})
+
+
+async def _hear(a: Assistant, pcm, lang: str, sess: Session, pad: dict | None):
+    """Speech recognition while the drawing pad is open or in Kids mode: with example sentences for short commands, and with a
+    second attempt in the other language when the first one was a guess and gave no command."""
+    tr = await a.transcribe(pcm, lang or None, hint="draw")
+    if lang or tr.language not in ("zh", "en") or getattr(tr, "sure", True) or S.draw.knows(tr.text, key=sess.token, pad=pad):
+        return tr
+    two = await a.transcribe(pcm, "en" if tr.language == "zh" else "zh", hint="draw")
+    if S.draw.knows(two.text, key=sess.token, pad=pad) or two.score > tr.score:
+        two.seconds_asr += tr.seconds_asr
+        return two
+    return tr
 
 
 async def _reply_lines(gen, fin: dict):
@@ -855,14 +869,17 @@ def _kids_enter_event(child: dict | None, lang: str) -> tuple[dict, str] | None:
             f"好，幫{child['name']}開啟兒童模式。" if lang == "zh" else f"OK, Kids mode for {child['name']}.")
 
 
-def _voice_child(user: str, pcm) -> dict | None:
+KIDS_VOICE_PAUSE_S = 10 * 60   # after a parent has left Kids mode the child's voice does not switch it on again for a while
+
+
+def _voice_child(sess: Session, pcm) -> dict | None:
     """The child whose stored voiceprint matches this recording (only when a parent has set one up), else None."""
     try:
-        voices = S.kids.voices(user)
-        if not voices or not S.kids.pin_set(user):
+        voices = S.kids.voices(sess.user)
+        if not voices or not S.kids.pin_set(sess.user) or (sess.kids_left and auth_now() - sess.kids_left < KIDS_VOICE_PAUSE_S):
             return None
         hit = S.voiceprints.match(pcm, voices)
-        return S.kids.profile(user, hit[0]) if hit else None
+        return S.kids.profile(sess.user, hit[0]) if hit else None
     except Exception:  # noqa: BLE001 - optional: never in the way of a turn
         log.exception("voiceprint failed")
         return None

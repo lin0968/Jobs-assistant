@@ -56,7 +56,7 @@ def quiet_audio(seconds: float, sr: int = 24000) -> np.ndarray:
 
 
 class SlowFakeV3(FakeAssistant):
-    async def transcribe(self, pcm, language=None):
+    async def transcribe(self, pcm, language=None, hint=""):
         lang = language or "en"
         if SAY_MUSIC:
             return Transcript("Play Yellow by Coldplay", "en", len(pcm) / 16000, 0.01)

@@ -97,10 +97,15 @@ class Run:
         return self.page.evaluate(code, arg)
 
     def wait(self, code, what, timeout=10000):
-        try:
-            self.page.wait_for_function(code, timeout=timeout)
-        except Exception:  # noqa: BLE001
-            raise Fail(f"timeout: {what}") from None
+        end = time.time() + timeout / 1000   # own polling: wait_for_function needs eval, which the page's CSP forbids
+        while time.time() < end:
+            try:
+                if self.page.evaluate(f"!!({code})"):
+                    return
+            except Exception:  # noqa: BLE001 - the page is reloading
+                pass
+            time.sleep(0.15)
+        raise Fail(f"timeout: {what}")
 
     def login(self):
         p = self.page
@@ -333,8 +338,10 @@ def main():
     else:
         for view in args.only.split(","):   # a fresh server (and users file) for every view
             args.only = view
-            with v3.Server({"VV_FAKE_THINK_S": "0.2", "VV_FAKE_SPEAK_S": "0.5", "VV_FAKE_SAY_SPEAK_S": "0.5"}):
+            with v3.Server({"VV_FAKE_THINK_S": "0.2", "VV_FAKE_SPEAK_S": "0.5", "VV_FAKE_SAY_SPEAK_S": "0.5"}) as srv:
                 all_views(v3.URL, v3.PASSWORD)
+                if view in failed:
+                    print("   server:\n" + "\n".join(srv.lines[-25:]))
     print("FAILED: " + ", ".join(failed) if failed else "ALL PASS")
     sys.exit(1 if failed else 0)
 
