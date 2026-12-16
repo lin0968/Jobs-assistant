@@ -277,6 +277,32 @@ test("fill: a tap on the line, a tiny eye, corners, the page border", () => {
   assert.equal(C.fill({ w: W, h: H, lines: new Uint8Array(W * H), x: 5, y: 10 }).area, W * H);
 });
 
+test("fill: shapes open on one side are closed by an invisible straight wall", () => {
+  const arc = (r) => circle(300, 600, r, Math.PI, 2 * Math.PI, 60);
+  const rainbow = [arc(250), arc(180), arc(110)], lines = draw(...rainbow), opt = { w: W, h: H, lines, strokes: [rainbow] };
+  assert.ok(C.fill({ w: W, h: H, lines, x: 300, y: 385 }).background);        // without the strokes nobody knows
+  const band = C.fill({ ...opt, x: 300, y: 385 }), m = maskOf(band, W, H);
+  assert.ok(!band.background && at(m, W, 85, 590) && at(m, W, 515, 590) && !at(m, W, 300, 450) && !at(m, W, 300, 640));
+  assert.ok(Math.abs(band.area - Math.PI / 2 * (250 * 250 - 180 * 180)) < 4000, band.area);
+  const under = C.fill({ ...opt, x: 300, y: 560 });
+  assert.ok(!under.background && under.area < 25000);
+  for (const [x, y] of [[300, 700], [20, 20], [590, 590], [300, 630]]) assert.ok(C.fill({ ...opt, x, y }).background, `${x},${y}`);
+
+  const trunk = [circle(300, 250, 120), line(270, 360, 260, 600), line(330, 360, 340, 600)], tree = { w: W, h: H, lines: draw(...trunk), strokes: [trunk] };
+  const t = C.fill({ ...tree, x: 300, y: 500 });
+  assert.ok(!t.background && t.area > 12000 && t.area < 20000, t.area);
+  assert.ok(C.fill({ ...tree, x: 150, y: 500 }).background);
+  const flat = [[100, 500, 300, 200, 500, 500]], peak = C.fill({ w: W, h: H, lines: draw(...flat), strokes: [flat], x: 300, y: 400 });
+  assert.ok(!peak.background && peak.area < 62000);                            // polylines may be flat lists as well
+});
+
+test("fill: between sun rays is sky, not a closed area", () => {
+  const ray = (a) => line(300 + 110 * Math.cos(a), 400 + 110 * Math.sin(a), 300 + 200 * Math.cos(a), 400 + 200 * Math.sin(a));
+  const sun = [circle(300, 400, 100), ...Array.from({ length: 10 }, (_, i) => ray(i * Math.PI / 5))];
+  const r = C.fill({ w: W, h: H, lines: draw(...sun), strokes: [sun], x: 300 + 160 * Math.cos(0.3), y: 400 + 160 * Math.sin(0.3) });
+  assert.ok(r.background && r.area > 300000);
+});
+
 test("fill: recolours a filled area and stops at other colours", () => {
   const lines = draw(circle(300, 400, 150)), paint = new Uint32Array(W * H), first = C.fill({ w: W, h: H, lines, x: 300, y: 400 });
   const red = C.colorKey("#ff0000"), m = maskOf(first, W, H);
@@ -294,7 +320,8 @@ test("rasterOps: both masks from the document", () => {
   d.push({ t: "stroke", tool: "brush", color: "#112233", size: 30, pts: [50, 700, 500, 700] });
   d.push({ t: "stroke", tool: "pen", color: "#000000", size: 8, pts: [50, 600, 500, 600] });
   d.push({ t: "stroke", tool: "eraser", color: null, size: 40, pts: [300, 50, 300, 790] });
-  const { lines, paint } = C.rasterOps(d.ops(), W, H);
+  const { lines, paint, strokes } = C.rasterOps(d.ops(), W, H);
+  assert.deepEqual(strokes.map((g) => g.length), [2, 1]);                // the doodle and the child's own pen lines
   assert.ok(at(lines, W, 100, 600) && !at(lines, W, 300, 600) && at(lines, W, 103, 103));
   assert.equal(at(paint, W, 100, 700), C.colorKey("#112233"));
   assert.equal(at(paint, W, 300, 700), 0);
