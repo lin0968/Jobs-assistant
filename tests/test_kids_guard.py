@@ -7,7 +7,7 @@ import pytest
 from starlette.routing import Route, WebSocketRoute
 
 import vv.server as server
-from vv.kids.guard import _ZH_ENTER, _ZH_LEAVE, KidsGuard, active, allowed_request, parse_kids_mode
+from vv.kids.guard import KidsGuard, active, allowed_request, parse_kids_mode
 from vv.kids.store import KidsStore
 
 NOTHING = {"id": "a", "music": False, "save": False}
@@ -242,15 +242,76 @@ def test_without_names_and_with_odd_names():
     assert parse_kids_mode("start kids mode for Joanna", ["Joanna", "Ann"]) == ("enter", "Joanna")
 
 
-def test_the_chinese_patterns_are_in_simplified_characters():
-    from vv.textnorm import to_simplified
-    for p in _ZH_ENTER + _ZH_LEAVE:
-        assert to_simplified(p) == p
+# More ways to say it, one per "|". Enter sentences that contain a known name must also return it.
+MORE_ENTER = """
+start the kids mode|start kid mode|start child mode|start children mode|activate children's mode|enable kid mode for Leo|turn on child mode|
+turn on the kids mode for Leo please|can you switch on kids mode|could you please enable kids mode for Emma|put the tablet in kids mode|
+put this in kids mode|set it to kids mode|set kids mode on|switch over to kids mode|change to kids mode|go into kids mode|enter kids mode for Emma|
+Emma wants to use kids mode|Emma wants to play, start kids mode|let Emma use kids mode|let's go to kids mode|hey, start kids mode|launch kids mode|
+lock it in kids mode|please start the children's mode for my son Leo|I need kids mode|we need kids mode now|give me kids mode|begin kids mode|
+start kids mode with Emma|start kids mode, Emma|start kids mode Emma|switch to Emma's kids mode|turn kids mode on for Emma|turn it to kids mode|
+I'd like kids mode for Emma|can I have kids mode|can we have kids mode please|it's time for kids mode|make it kids mode|start kits mode|start kidsmode|
+Please turn on kids mode.|switch the tablet to kids mode|put the iPad into kids mode for Leo|Emma's kids mode please|okay kids mode|
+it's Emma's turn, start kids mode|Could we go to kids mode?|I want to start kids mode for Emma|kid mode on|children's mode on please|
+Hey Jarvis, start kids mode|hey Nova start kids mode for Emma|Jarvis, turn on kids mode|
+開兒童模式|啟動兒童模式|切到兒童模式|切換成兒童模式|換成兒童模式|轉成兒童模式|改成兒童模式|設定成兒童模式|調成兒童模式|幫我開兒童模式|請開兒童模式|
+麻煩開兒童模式|請你幫我打開兒童模式|可不可以開兒童模式|能不能幫我切換到兒童模式|給安安開兒童模式|幫我女兒開兒童模式|幫我兒子開兒童模式|幫妹妹開兒童模式|
+給小朋友用兒童模式|開兒童模式給安安用|進入安安的兒童模式|切換到安安的兒童模式|安安要玩，開兒童模式|安安要玩兒童模式|現在開兒童模式|我們來開兒童模式|
+兒童模式開一下|兒童模式打開|把平板切換成兒童模式|把手機換成兒童模式|平板切到兒童模式|切換小朋友模式|小孩模式打開|兒童模式啟動|來開兒童模式吧|打開孩子模式|
+開啟幼兒模式|切換到小孩子的模式|打開小孩用的模式|打開給小朋友用的模式|幫我把兒童模式打開|你可以開兒童模式嗎|請切換到兒童模式，謝謝|兒童模式，麻煩你|
+幫我開一下兒童模式好不好|我要進入兒童模式|開啟 Emma 的兒童模式|幫 Leo 開兒童模式|啟用兒童模式|打開兒童專用模式|请打开儿童模式|帮安安开儿童模式|安安的兒童模式|
+兒童模式給安安|把模式切換成兒童模式|幫小朋友開兒童模式|讓小孩用兒童模式|賈維斯，開啟兒童模式|嘿，小幫手，幫安安開兒童模式
+"""
+MORE_LEAVE = """
+quit kids mode|disable kids mode|deactivate kids mode|switch off kids mode|kids mode off|back to normal mode|switch to normal mode|go back to the normal mode|
+I want to get out of kids mode|we're finished with kids mode|we are done with kids mode|unlock kids mode|switch to adult mode|go to parent mode|grown-up mode|
+leave child mode|exit children's mode|turn the kids mode off please|let me out of kids mode|take it out of kids mode|no more kids mode|cancel kids mode|
+I'm done with kids mode|please turn off kids mode for Emma|can you turn off kids mode|could you please exit kids mode|I'd like to leave kids mode|
+switch kids mode off|change back to normal mode|return to normal mode|exit from kids mode|let's leave kids mode|bring me back to normal mode|
+Hey Jarvis, exit kids mode|取消兒童模式|停止兒童模式|關兒童模式|兒童模式關掉|兒童模式結束|幫我離開兒童模式|我要關掉兒童模式|我不要兒童模式了|不用兒童模式了|
+回到一般模式|回一般模式|切回大人模式|換回大人模式|切換到大人模式|回到正常模式|恢復正常模式|跳出兒童模式|離開安安的兒童模式|從兒童模式出來|解鎖兒童模式|
+不要再用兒童模式|停用兒童模式|幫我解除兒童模式|請幫我把兒童模式關掉|兒童模式可以關掉了|可以離開兒童模式了嗎|我要出去兒童模式|兒童模式關一下|幫安安離開兒童模式|
+賈維斯，離開兒童模式|回去一般模式
+"""
+MORE_NEITHER = """
+what does kids mode do|how does kids mode work|is there a kids mode|do you have a kids mode|when does kids mode end|kids mode is great|I like kids mode|
+who turned on kids mode|did you turn off kids mode|is kids mode off|why can't I leave kids mode|how to exit kids mode|don't leave kids mode|
+don't turn off kids mode|hey don't start kids mode|please do not start kids mode|I don't want to start kids mode|what's the PIN for kids mode|can I draw in kids mode|
+I don't want kids mode|are we in kids mode|explain kids mode|how can I turn on kids mode|what happens in kids mode|play a song in kids mode|
+draw a cat in kids mode|stop talking about kids mode|set a timer in kids mode|turn on airplane mode|start the model|what is normal mode|is normal mode better|
+離開兒童模式要怎麼做|離開兒童模式需要密碼嗎|兒童模式可以聽音樂嗎|兒童模式可以畫畫嗎|兒童模式開著嗎|兒童模式有什麼功能|兒童模式是給誰用的|兒童模式安全嗎|
+有沒有兒童模式|什麼時候要用兒童模式|不要離開兒童模式|不要關掉兒童模式|別關兒童模式|嘿不要開兒童模式|我不想開兒童模式|先不要開兒童模式|我不喜歡兒童模式|
+誰開了兒童模式|為什麼開兒童模式|不用開兒童模式|為什麼不能離開兒童模式|現在是兒童模式嗎|可以開兒童模式了嗎|兒童模式的密碼是什麼|忘記兒童模式的密碼|
+打開夜間模式|兒童模式很好玩|你知道兒童模式嗎|介紹一下兒童模式|什么是儿童模式|儿童模式怎么开|一般模式是什麼|兒童模式跟一般模式有什麼不同|可以在兒童模式畫畫嗎|
+幫我畫兒童模式|離開兒童模式會怎樣
+"""
 
 
-def test_long_input_is_fast():
+def _more(text):
+    return [t.strip() for t in text.split("|") if t.strip()]
+
+
+def test_more_ways_to_say_it():
+    wrong = []
+    for t in _more(MORE_ENTER):
+        want = next((n for n in NAMES if n in t), None)
+        if parse_kids_mode(t, NAMES) != ("enter", want):
+            wrong.append((t, parse_kids_mode(t, NAMES)))
+    wrong += [(t, parse_kids_mode(t, NAMES)) for t in _more(MORE_LEAVE) if parse_kids_mode(t, NAMES) != ("leave", None)]
+    wrong += [(t, parse_kids_mode(t, NAMES)) for t in _more(MORE_NEITHER) if parse_kids_mode(t, NAMES) is not None]
+    assert not wrong
+
+
+def test_no_input_is_slow():
     import time
-    t0 = time.perf_counter()
-    for t in ("please " * 16 + "mode", "start kids mode for " + "a " * 49, "幫我" * 50 + "兒童模式", "可以" * 50 + "模式", "給" * 100 + "兒童模式嗎"):
-        parse_kids_mode(t, NAMES)
-    assert time.perf_counter() - t0 < 1.0
+    parse_kids_mode("兒童模式"), parse_kids_mode("kids mode")
+    worst = 0.0
+    words = ("請 幫我 給我 我 你 要 想 好的 嘿 喂 安安 小朋友 兒童 幫安安 把 平板 開 打開 離開 關掉 兒童模式 的 一下 謝謝你 嗎 了 "
+             "please hey can_you we_want_to for emma the kids it_is_emmas_turn switch turn on off to now mode kids_mode").split()
+    for w in words:
+        w = w.replace("_", " ") + (" " if w.isascii() else "")
+        for end in ("模式", "兒童模式", "兒童模式x", "mode", "kids mode", "kids mode xy"):
+            t0 = time.perf_counter()
+            parse_kids_mode((w * 100)[:56 if not w.isascii() else 108] + end, [*NAMES, "a", "我"])
+            worst = max(worst, time.perf_counter() - t0)
+    assert worst < 0.25    # about 0.02 s on a free CPU
