@@ -68,8 +68,9 @@ test("nextTabIndex: arrows wrap, Home/End, others ignored", () => {
 });
 
 test("tabs in the contract order; validTab", () => {
-  assert.deepEqual(P.TABS, ["settings", "device", "user", "conversations", "memory", "report"]);
+  assert.deepEqual(P.TABS, ["settings", "device", "user", "kids", "conversations", "memory", "report"]);
   assert.equal(P.validTab("report"), "report");
+  assert.equal(P.validTab("kids"), "kids");
   assert.equal(P.validTab("nope"), "settings");
   assert.equal(P.validTab(null), "settings");
 });
