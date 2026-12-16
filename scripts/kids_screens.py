@@ -212,6 +212,11 @@ def wait(p, js: str, timeout: int = 6000) -> None:
 SIZES = {"tablet": (1024, 768), "tabletp": (768, 1024), "phone": (390, 844), "phonel": (844, 390), "desktop": (1440, 900)}
 
 # Everything that can be seen or operated outside the parts that belong to Kids mode.
+# the pad's buttons under the lock button (only what is really there: cards scrolled out of sight do not count)
+UNDER_LOCK = """() => { const a = document.querySelector('#vvKidsLock').getBoundingClientRect(), hit = new Set();
+  for (const fx of [0.02, 0.25, 0.5, 0.75, 0.98]) for (const fy of [0.02, 0.25, 0.5, 0.75, 0.98])
+    for (const e of document.elementsFromPoint(a.left + a.width * fx, a.top + a.height * fy)) { const b = e.closest('#vvPad button'); if (b) hit.add(b.className); }
+  return [...hit]; }"""
 LEAKS = """() => {
   const ok = '#vvPad, #vvKidsLock, #vvKidsPin, #vvKidsMusic, #gate, #home .center';
   const seen = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
@@ -363,6 +368,8 @@ class Tour:
             p.evaluate("document.querySelector('#vvk-start').scrollIntoView()")
             self.shot(p, f"tab_{size}_start")
             p.evaluate("document.querySelector('#vvk-draw').scrollIntoView()")
+            if self.s.state.draw:
+                wait(p, "[...document.querySelectorAll('.vvk-thumb img')].every((i) => i.complete && i.naturalWidth > 0)")
             self.shot(p, f"tab_{size}_draw")
             p.context.close()
 
@@ -390,6 +397,9 @@ class Tour:
         self.open_tab(p)
         p.wait_for_selector(".vvk-thumb img")
         check(p.locator(".vvk-thumb").count() == 2, "the parent sees the child's drawings", p.locator("#vvk-draw").inner_text())
+        p.locator(".vvk-thumb").last.scroll_into_view_if_needed()
+        wait(p, "[...document.querySelectorAll('.vvk-thumb img')].every((i) => i.complete && i.naturalWidth > 0)")
+        check(True, "the thumbnails load")
         self.tap(p, ".vvk-thumb")
         p.wait_for_selector(".vvk-view[open] img")
         wait(p, "document.querySelector('.vvk-view img').naturalWidth > 0")
@@ -423,7 +433,7 @@ class Tour:
         check(p.locator(".vvk-dots i.on").count() == 4, "a dot for each digit")
         p.evaluate("window.__shake = 0; document.querySelector('.vvk-pin-card').addEventListener('animationstart', (e) => { if (e.animationName === 'vvk-shake') window.__shake++; })")
         self.tap(p, "[data-key=ok]")
-        wait(p, "document.querySelector('.vvk-pin-msg').textContent !== ''")
+        wait(p, "document.querySelector('.vvk-pin-msg').textContent !== '' && window.__shake > 0")
         check("not right" in p.locator(".vvk-pin-msg").inner_text() and p.evaluate("window.__shake") == 1 and p.locator(".vvk-dots i.on").count() == 0,
               "a wrong PIN shakes and clears", p.locator(".vvk-pin-msg").inner_text())
         check(p.evaluate("document.body.classList.contains('kids')"), "still in Kids mode")
@@ -497,6 +507,25 @@ class Tour:
         check(set(codes.values()) == {403}, f"{name}: the server refuses the rest", codes)
         cam = p.evaluate("navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({video: true}).then(() => 'on', (e) => e.name) : 'none'")
         check(cam in ("NotAllowedError", "none"), f"{name}: the camera stays off", cam)
+        keys = p.evaluate("""() => { const out = {};
+          const press = (o) => { const e = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...o}); document.body.dispatchEvent(e); return e.defaultPrevented; };
+          for (const key of ['p', 's', 'o', 'u']) out['Ctrl+' + key] = press({key, ctrlKey: true});
+          out.m = press({key: 'm'});
+          for (const t of ['dragover', 'drop']) { const e = new DragEvent(t, {bubbles: true, cancelable: true, dataTransfer: new DataTransfer()});
+            document.body.dispatchEvent(e); out[t] = e.defaultPrevented; }
+          out.window = window.open('/') === null; return out; }""")
+        check(all(keys.values()), f"{name}: print, save, open, mute, file drops and new windows are blocked", keys)
+
+    def first_paint(self):
+        """The server's page and the style sheets alone (scripts off) already show nothing of the grown-up interface."""
+        self.kids_on("Emma")
+        ctx = self.b.new_context(viewport={"width": 1024, "height": 768}, java_script_enabled=False)
+        p = ctx.new_page()
+        p.goto(URL + "/")
+        left = p.evaluate(LEAKS)
+        check(p.evaluate("document.body.classList.contains('kids') && !window.VVKids") and not left, "first paint: nothing of the grown-up interface without any script", left)
+        ctx.close()
+        self.s.state.sess.kids = None
 
     def kids_looks(self):
         for size, dark, who in (("tablet", False, "Emma"), ("tabletp", False, "小安"), ("phone", False, "Emma"), ("phonel", False, "小安"), ("desktop", True, "Emma")):
@@ -505,10 +534,14 @@ class Tour:
             p.goto(URL + "/#/documents")
             self.locked(p, size)
             self.shot(p, f"home_{size}")
-            over = p.evaluate("""() => { const a = document.querySelector('#vvKidsLock').getBoundingClientRect();
-              return [...document.querySelectorAll('#vvPad button')].filter((b) => b.checkVisibility()).filter((b) => { const r = b.getBoundingClientRect();
-                return r.left < a.right - 1 && r.right > a.left + 1 && r.top < a.bottom - 1 && r.bottom > a.top + 1; }).map((b) => b.className + ' ' + b.textContent.slice(0, 20)); }""")
+            over = p.evaluate(UNDER_LOCK)
             check(not over, f"{size}: the lock covers no button of the pad", over)
+            p.evaluate("for (const k of ['--sat', '--sar', '--sab', '--sal']) document.documentElement.style.setProperty(k, '47px')")   # a notch on any side
+            p.wait_for_timeout(250)
+            over = p.evaluate(UNDER_LOCK)
+            check(not over, f"{size}: also beside a notch", over)
+            p.evaluate("for (const k of ['--sat', '--sar', '--sab', '--sal']) document.documentElement.style.removeProperty(k)")
+            p.wait_for_timeout(250)
             self.tap(p, "#vvKidsLock")
             p.wait_for_selector("#vvKidsPin[open]")
             box = p.evaluate("(() => { const r = document.querySelector('.vvk-pin-card').getBoundingClientRect(), d = document.querySelector('#vvKidsPin'); return [r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, d.scrollHeight - d.clientHeight]; })()")
@@ -575,6 +608,25 @@ class Tour:
         p.context.close()
         self.s.state.sess.kids = None
 
+    def frozen_tab(self):
+        """A parent's tab that missed the message (a tablet freezes tabs in the background) is checked when it is shown."""
+        self.s.state.sess.kids = None
+        p = self.page("tablet")
+        p.add_init_script("delete window.BroadcastChannel;")
+        p.goto(URL + "/")
+        wait(p, "window.VVKids && window.VVPanel && document.querySelector('#settingsBtn')")
+        check(not p.evaluate("document.body.classList.contains('kids')"), "frozen tab: the parent's page is open")
+        self.kids_on("Emma")
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait(p, "window.VVKids && VVKids.active() && document.readyState === 'complete' && !document.querySelector('#settingsBtn')")
+        left = p.evaluate(LEAKS)
+        check(not left, "frozen tab: it turns into the Kids mode page as soon as it is shown", left)
+        self.s.state.sess.kids = None
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait(p, "!document.body.classList.contains('kids') && !!window.VVPanel")
+        check(True, "frozen tab: and back when Kids mode has ended")
+        p.context.close()
+
     def enter_by_voice(self):
         """VVKids.enter() for the voice command: a problem is shown, then Kids mode starts."""
         p = self.page("phone")
@@ -585,7 +637,9 @@ class Tour:
         check("choose a child" in p.locator("#vvKidsToast").inner_text(), "enter(): the server's message is shown")
         p.evaluate("(id) => { VVKids.enter(id); }", self.pid("小安"))
         wait(p, "document.body.classList.contains('kids')")
-        check(p.evaluate("document.documentElement.lang") == "zh-Hant-TW", "the page speaks the child's language")
+        wait(p, "!document.querySelector('#settingsBtn') && VVI18n.getLang() === 'zh'")
+        title = p.evaluate("document.querySelector('#vvKidsLock').title")
+        check(p.evaluate("document.documentElement.lang") == "zh-Hant-TW" and title.startswith(p.evaluate("VVKids.STRINGS['kids.lock'].zh")), "the page speaks the child's language", title)
         saved = p.evaluate("JSON.parse(localStorage.getItem('vv.settings.v1')).uiLang")
         check(saved == "en", "the parent's own language setting is unchanged", saved)
         self.s.state.sess.kids = None
@@ -626,7 +680,7 @@ def main() -> int:
     with Server() as s, sync_playwright() as pw:
         browser = pw.chromium.launch(env=emoji_env(s.tmp), args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         tour = Tour(s, browser)
-        for step in ("parents_tab", "start_and_lock", "enter_by_voice", "drawings", "voice", "tab_looks", "kids_looks", "music", "timers"):
+        for step in ("parents_tab", "start_and_lock", "first_paint", "frozen_tab", "enter_by_voice", "drawings", "voice", "tab_looks", "kids_looks", "music", "timers"):
             if only and step not in only:
                 continue
             if step != "parents_tab":

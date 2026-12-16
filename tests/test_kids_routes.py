@@ -297,6 +297,37 @@ def test_the_old_cookie_is_worthless_after_leaving(app):
     assert app.store.device_profile("alice", token) is None
 
 
+def test_a_lost_lock_cookie_is_sent_again(app, clock):
+    """The answer to "enter" can get lost on a bad connection: the session is locked, the device must be too."""
+    c = app.client()
+    pid = setup(c)
+    enter(c, pid)
+    token = c.cookies[COOKIE]
+    assert "set-cookie" not in c.get("/api/kids").headers
+    for lost in (None, "x" * 43):
+        c.cookies.delete(COOKIE)
+        if lost:
+            c.cookies.set(COOKIE, lost, domain="testserver.local", path="/")
+        assert c.get("/api/kids").json()["active"]["id"] == pid
+        assert token in c.cookies.jar._cookies["testserver.local"]["/"][COOKIE].value
+    assert len(app.store._load("alice")["devices"]) == 1                 # no second lock
+    clock[0] += 13 * 3600
+    login(c)
+    assert c.get("/api/docs").status_code == 403
+    c.cookies.delete(COOKIE)
+    assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 200
+    login(c)
+    assert c.get("/api/docs").status_code == 200
+
+
+def test_leaving_removes_the_lock_also_without_the_cookie(app):
+    c = app.client()
+    enter(c, setup(c))
+    c.cookies.delete(COOKIE)
+    assert c.post("/api/kids/leave", json={"pin": PIN}).status_code == 200
+    assert app.store._load("alice")["devices"] == []
+
+
 def test_deleting_the_profile_elsewhere_keeps_the_tablet_locked(app):
     c = app.client()
     pid = setup(c, music=True, save=True)

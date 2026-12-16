@@ -38,7 +38,7 @@ PUBLIC_FIELDS = ("id", "name", "avatar", "lang", "music", "save")
 MAX_CLIPS = 3
 MAX_CLIP_BYTES = 2 * 1024 * 1024
 MAX_CLIP_S = 10.0
-WRONG_PASSWORD = "The account password is wrong. 帳號密碼錯誤。"
+WRONG_PASSWORD = "The account password is wrong. 帳號密碼不對。"
 VOICE_MAX_BYTES = MAX_CLIPS * MAX_CLIP_BYTES + 256 * 1024   # for vv/limits.py: the whole multipart body
 
 
@@ -171,7 +171,11 @@ def make_kids_router(get_session: Callable[[Request], Any], store: KidsStore | C
         s = get_session(request)
         child = active(s, kids())
         if child is not None:
-            return {"active": public(child)}
+            resp = JSONResponse({"active": public(child)})
+            token = getattr(s, "kids_lock", None)
+            if token and request.cookies.get(COOKIE) != token:   # the answer to enter got lost, or the cookie did
+                set_lock_cookie(resp, token)
+            return resp
         st = kids()
         return {"active": None, "pin_set": st.pin_set(s.user), "voice_available": voiceprints() is not None,
                 "profiles": st.profiles(s.user), "avatars": list(AVATARS), "max_profiles": MAX_PROFILES}
@@ -280,7 +284,7 @@ def make_kids_router(get_session: Callable[[Request], Any], store: KidsStore | C
             return _err("Please set a parent PIN first; it is needed to leave Kids mode. 請先設定家長密碼，離開兒童模式時需要它。",
                         409, pin_set=False)
         await asyncio.to_thread(st.unlock_device, s.user, request.cookies.get(COOKIE))   # an old lock of this device
-        token = await asyncio.to_thread(st.lock_device, s.user, pid)
+        token = s.kids_lock = await asyncio.to_thread(st.lock_device, s.user, pid)
         s.kids = pid
         await _call(on_enter, s, pid)
         log.info("kids: enter")
@@ -297,13 +301,14 @@ def make_kids_router(get_session: Callable[[Request], Any], store: KidsStore | C
             if isinstance(password, str):
                 bad = await checked(s.user, "password", lambda: verify_password(s.user, password), WRONG_PASSWORD)
             elif isinstance(pin, str):
-                bad = await checked(s.user, "pin", lambda: kids().check_pin(s.user, pin), "Wrong PIN. 密碼不對。")
+                bad = await checked(s.user, "pin", lambda: kids().check_pin(s.user, pin), "Wrong PIN. 家長密碼不對。")
             else:
                 return _err(BAD_REQUEST)
             if bad:
                 return bad
-        await asyncio.to_thread(kids().unlock_device, s.user, request.cookies.get(COOKIE))
-        s.kids = None
+        for token in {request.cookies.get(COOKIE), getattr(s, "kids_lock", None)}:
+            await asyncio.to_thread(kids().unlock_device, s.user, token)
+        s.kids = s.kids_lock = None
         await _call(on_leave, s)
         log.info("kids: leave")
         resp = JSONResponse({"ok": True})
